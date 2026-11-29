@@ -1257,8 +1257,8 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '100mb' }));
-app.use(express.urlencoded({ extended: true, limit: '100mb' }));
+app.use(express.json({ limit: '25mb' }));
+app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 /* Handle client JSON parse / payload size errors gracefully without dropping socket connection */
 app.use((err, req, res, next) => {
   if (err && (err.type === 'entity.too.large' || err.status === 413)) {
@@ -9681,7 +9681,7 @@ if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
     setInterval(recoverStaleGenerations, 60_000);
 
     // Automated Self Keep-Alive: Pings server public URL every 10 minutes to prevent Render idle spin-down
-    const KEEP_ALIVE_URL = process.env.KEEP_ALIVE_URL || process.env.VITE_API_URL || 'https://shivnaresh-api.onrender.com';
+    const KEEP_ALIVE_URL = process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL || process.env.VITE_API_URL || 'https://shivnaresh-9o5q.onrender.com';
     if (KEEP_ALIVE_URL && !KEEP_ALIVE_URL.includes('localhost') && !KEEP_ALIVE_URL.includes('127.0.0.1')) {
       const PING_INTERVAL = 10 * 60 * 1000; // 10 minutes (Render sleeps after 15 minutes of inactivity)
       setInterval(async () => {

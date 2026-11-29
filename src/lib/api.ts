@@ -476,9 +476,11 @@ async function request<T>(url: string, init?: RequestInit, retries = 4): Promise
   if (token) headers.set('Authorization', `Bearer ${token}`);
 
   const targetUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const method = (init?.method || 'GET').toUpperCase();
   const isHeavyEndpoint = url.includes('/generate') || url.includes('/generations') || url.includes('/upload') || url.includes('/job');
   const timeoutMs = isHeavyEndpoint ? 90000 : 35000;
-  const effectiveRetries = url.includes('/generate') ? 1 : retries;
+  // Never auto-retry non-idempotent mutations (POST/PUT/PATCH/DELETE)
+  const effectiveRetries = method !== 'GET' && method !== 'HEAD' ? 0 : retries;
 
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= effectiveRetries; attempt++) {
@@ -527,7 +529,7 @@ async function request<T>(url: string, init?: RequestInit, retries = 4): Promise
       throw new Error('Studio render request timed out. The server is processing your render — please check My Sets or click Generate again.');
     }
     if (msg.includes('failed to fetch') || lastError.name === 'TypeError') {
-      throw new Error('Server connection was momentarily interrupted. Please try again.');
+      throw new Error(`Server connection was momentarily interrupted (${targetUrl}). Please try again.`);
     }
     if (lastError instanceof ApiError && lastError.status === 429) {
       throw new Error('Server is temporarily busy (429). Please wait a moment and try again.');
