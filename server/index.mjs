@@ -1217,6 +1217,10 @@ app.use((req, res, next) => {
   if (req.method === 'OPTIONS') {
     return res.sendStatus(200);
   }
+  // Some proxies/browsers block PUT in CORS preflight; accept POST on admin/order update routes
+  if (req.method === 'POST' && /^\/api\/(admin\/(settings|plans|developer-profile|users\/[^/]+)|upi-gateway\/(admin\/settings|orders\/[^/]+))\/?$/.test(req.path)) {
+    req.method = 'PUT';
+  }
   next();
 });
 

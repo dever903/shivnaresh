@@ -711,7 +711,7 @@ export const api = {
     mobile?: string;
     avatar?: string;
     bio?: string;
-  }) => request<{ ok: boolean; profile: Record<string, string> }>('/api/admin/developer-profile', { ...json(body), method: 'PUT' }),
+  }) => request<{ ok: boolean; profile: Record<string, string> }>('/api/admin/developer-profile', json(body)),
 
   /* user generations library (images & videos in My Sets) */
   userGenerations: () => request<{ items: UserGeneration[] }>('/api/user/generations'),
@@ -741,7 +741,7 @@ export const api = {
   /* admin user management */
   adminUsers: () => request<{ items: AdminUser[]; total: number }>('/api/admin/users'),
   adminSaveUser: (id: string, body: Partial<AdminUser>) =>
-    request<{ ok: boolean; user: AdminUser }>(`/api/admin/users/${id}`, { ...json(body), method: 'PUT' }),
+    request<{ ok: boolean; user: AdminUser }>(`/api/admin/users/${id}`, json(body)),
   updateUserCredits: (id: string, credits: number) =>
     request<{ ok: boolean; id: string; credits: number }>(`/api/admin/users/${id}/credits`, json({ credits })),
   toggleUserLock: (id: string) =>
@@ -944,13 +944,10 @@ export const api = {
   hostStatus: () => request<HostStatus>('/api/admin/host'),
   startHostSync: () => request<{ started: boolean; running: boolean }>('/api/admin/host', { method: 'POST' }),
   saveAdminSettings: (patch: Record<string, unknown>) =>
-    request<{ ok: boolean }>('/api/admin/settings', { ...json(patch), method: 'PUT' }),
+    request<{ ok: boolean }>('/api/admin/settings', json(patch)),
   plans: () => request<{ ok: boolean; plans: Record<string, PlanConfig> }>('/api/plans'),
   adminUpdatePlans: (plans: Record<string, Partial<PlanConfig>>) =>
-    request<{ ok: boolean; message: string; plans: Record<string, PlanConfig> }>('/api/admin/plans', {
-      ...json({ plans }),
-      method: 'PUT',
-    }),
+    request<{ ok: boolean; message: string; plans: Record<string, PlanConfig> }>('/api/admin/plans', json({ plans })),
 
   /* upi gateway (compatible with mynkdev-21/upi-gateway) */
   gatewayConfig: () => request<GatewayConfig>('/api/upi-gateway/config'),
@@ -1000,7 +997,7 @@ export const api = {
   adminUpdateGatewayOrder: (orderNo: string, patch: Record<string, any>) =>
     request<{ success: boolean; message: string; data: GatewayOrder }>(
       `/api/upi-gateway/orders/${encodeURIComponent(orderNo)}`,
-      { ...json(patch), method: 'PUT' }
+      json(patch)
     ),
   adminDeleteGatewayOrder: (orderNo: string) =>
     request<{ success: boolean; message: string }>(
@@ -1020,7 +1017,7 @@ export const api = {
       accounts: any[];
     }>('/api/upi-gateway/admin/settings'),
   saveAdminGatewaySettings: (patch: Record<string, unknown>) =>
-    request<{ success: boolean; message: string }>('/api/upi-gateway/admin/settings', { ...json(patch), method: 'PUT' }),
+    request<{ success: boolean; message: string }>('/api/upi-gateway/admin/settings', json(patch)),
 
   getAdminStorageStatus: () =>
     request<{
