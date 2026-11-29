@@ -931,6 +931,14 @@ async function toDataUri(src) {
     } catch { }
   }
 
+  // Handle /api/models/asset?id=... URLs (relative or absolute) so toDataUri resolves the underlying model path
+  if (rawPath.includes('/api/models/asset')) {
+    try {
+      const assetId = new URL(src, 'http://localhost').searchParams.get('id');
+      if (assetId) rawPath = `/models/${assetId.replace(/^\/+/, '')}`;
+    } catch { }
+  }
+
   const cleanPath = decodeURIComponent(rawPath.split('?')[0]).replace(/^\//, '');
   const basename = path.basename(cleanPath);
 

@@ -13274,7 +13274,7 @@ return (
                               : (isLight ? 'border-gray-200 hover:border-gray-400' : 'border-transparent hover:border-white/30')
                               }`}
                           >
-                            <img src={item.url} alt="" className="aspect-[3/4] w-full object-cover" />
+                            <img src={resolveImageUrl(item.url)} alt="" className="aspect-[3/4] w-full object-cover" />
                           </button>
                         ))}
                       </div>
@@ -13449,7 +13449,7 @@ return (
                           <div key={garment.url} className={`group relative rounded-xl border overflow-hidden ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/15 bg-black/40'
                             }`}>
                             <div className="aspect-[3/4] relative bg-black/40 rounded-t-xl overflow-hidden">
-                              <img src={garment.preview ?? garment.url} alt={garment.name} className="h-full w-full object-contain p-1" />
+                              <img src={resolveImageUrl(garment.preview ?? garment.url)} alt={garment.name} className="h-full w-full object-contain p-1" />
                               <div className="absolute top-1 right-1 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                 <button
                                   type="button"
@@ -13565,7 +13565,7 @@ return (
                           <div className={`rounded-xl border p-2 flex items-center gap-2.5 ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-black/40'}`}>
                             {topFrontGarment ? (
                               <>
-                                <img src={topFrontGarment.preview ?? topFrontGarment.url} alt="" className="h-12 w-10 rounded-lg object-cover shrink-0" />
+                                <img src={resolveImageUrl(topFrontGarment.preview ?? topFrontGarment.url)} alt="" className="h-12 w-10 rounded-lg object-cover shrink-0" />
                                 <div className="min-w-0 flex-1">
                                   <span className="block text-[9px] font-bold uppercase text-emerald-600">👕 Top Garment</span>
                                   <p className="text-[10px] font-semibold truncate">{topFrontGarment.name}</p>
@@ -13580,7 +13580,7 @@ return (
                           <div className={`rounded-xl border p-2 flex items-center gap-2.5 ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-black/40'}`}>
                             {bottomGarment ? (
                               <>
-                                <img src={bottomGarment.preview ?? bottomGarment.url} alt="" className="h-12 w-10 rounded-lg object-cover shrink-0" />
+                                <img src={resolveImageUrl(bottomGarment.preview ?? bottomGarment.url)} alt="" className="h-12 w-10 rounded-lg object-cover shrink-0" />
                                 <div className="min-w-0 flex-1">
                                   <span className="block text-[9px] font-bold uppercase text-blue-600">👖 Bottom Garment</span>
                                   <p className="text-[10px] font-semibold truncate">{bottomGarment.name}</p>
@@ -14109,7 +14109,7 @@ return (
                                 : 'border-white/15 bg-black/40 hover:border-white/30'
                               }`}
                           >
-                            <img src={item.preview ?? item.url} alt={item.name} className="h-full w-full object-contain p-1" />
+                            <img src={resolveImageUrl(item.preview ?? item.url)} alt={item.name} className="h-full w-full object-contain p-1" />
                             <span className={`absolute top-1.5 left-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold ${isCurrent ? 'bg-[#e5373f] text-white shadow' : 'bg-black/75 text-white/90'
                               }`}>
                               {isCurrent ? 'Active Try-On' : `Model ${idx + 1}`}
@@ -14178,7 +14178,7 @@ return (
                 ) : model ? (
                   <div className={`mt-4 flex items-center justify-between rounded-xl border p-2.5 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/15 bg-white/[0.04]'}`}>
                     <div className="flex items-center gap-3">
-                      <img src={model.preview ?? model.url} alt="" className="h-14 w-11 rounded-md object-contain bg-black/40 p-0.5" />
+                      <img src={resolveImageUrl(model.preview ?? model.url)} alt="" className="h-14 w-11 rounded-md object-contain bg-black/40 p-0.5" />
                       <div className="text-xs">
                         <p className={`font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>Selected Model</p>
                         <p className={isLight ? 'text-slate-800' : 'text-white/40'}>{model.name}</p>
@@ -14250,7 +14250,7 @@ return (
                                 }`}
                               title={`Select ${item.name}`}
                             >
-                              <img src={item.url} alt={item.name} className="w-full h-full object-cover" />
+                              <img src={resolveImageUrl(item.url)} alt={item.name} className="w-full h-full object-cover" />
                               {isSelected && (
                                 <span className="absolute top-1 right-1 rounded-full bg-[#e5373f] text-white w-4 h-4 flex items-center justify-center text-[9px] font-bold shadow">
                                   ✓
@@ -14393,7 +14393,7 @@ return (
                                     : 'border-transparent hover:border-white/30'
                                   }`}
                               >
-                                <img src={item.url} alt="" className="aspect-[3/4] w-full object-cover" />
+                                <img src={resolveImageUrl(item.url)} alt="" className="aspect-[3/4] w-full object-cover" />
                                 {isSelected && (
                                   <span className="absolute top-1 right-1 rounded-full bg-[#e5373f] text-white w-4 h-4 flex items-center justify-center text-[10px] font-bold shadow">
                                     ✓
@@ -16207,7 +16207,7 @@ return (
                     {editRefImage ? (
                       <div className={`flex items-center justify-between rounded-xl border p-2 ${isLight ? 'border-gray-200 bg-gray-50 text-gray-900' : 'border-white/10 bg-black/30'}`}>
                         <div className="flex items-center gap-2 min-w-0">
-                          <img src={editRefImage.url} alt="Ref" className="h-10 w-8 rounded object-cover" />
+                          <img src={resolveImageUrl(editRefImage.url)} alt="Ref" className="h-10 w-8 rounded object-cover" />
                           <span className="text-xs truncate">{editRefImage.name}</span>
                         </div>
                         <button
