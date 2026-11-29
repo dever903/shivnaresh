@@ -1227,9 +1227,34 @@ app.get(['/api/health', '/health', '/api/ping'], (_req, res) => {
     ok: true,
     status: 'online',
     uptime: Math.round(process.uptime()),
+    memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
     timestamp: Date.now(),
     service: 'shivnaresh-augmented-studio',
   });
+});
+
+// 490 MB RSS memory guard: reject heavy write/AI requests cleanly before Render 512 MB OOM kill
+const MAX_RSS_BYTES = 490 * 1024 * 1024;
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return next();
+  }
+  const rss = process.memoryUsage().rss;
+  if (rss >= MAX_RSS_BYTES) {
+    if (typeof global.gc === 'function') {
+      try { global.gc(); } catch {}
+    }
+    const postGcRss = process.memoryUsage().rss;
+    if (postGcRss >= MAX_RSS_BYTES) {
+      const mb = Math.round(postGcRss / (1024 * 1024));
+      console.warn(`[memory-guard] Rejected ${req.method} ${req.originalUrl} — RSS ${mb} MB >= 490 MB`);
+      return res.status(503).json({
+        error: 'memory_limit_guard',
+        message: `Server memory guard active (${mb} MB / 490 MB). Please retry in a few seconds.`,
+      });
+    }
+  }
+  next();
 });
 
 app.use(express.json({ limit: '100mb' }));
