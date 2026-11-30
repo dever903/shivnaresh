@@ -10993,11 +10993,7 @@ async function runActualGeneration() {
       const singlePayload: Record<string, unknown> = {
         ...payload,
         ...(singleModel?.url ? { model: singleModel.url } : {}),
-        ...(singleModel?.url ? { model: singleModel.url } : {}),
-      ...(singleCloth?.url && !payload.cloth ? { cloth: singleCloth.url, source: singleCloth.url } : {}),
-      };
-        ...(singleModel?.url ? { model: singleModel.url } : {}),
-      ...(singleCloth?.url && !payload.cloth ? { cloth: singleCloth.url, source: singleCloth.url } : {}),
+        ...(singleCloth?.url && !payload.cloth ? { cloth: singleCloth.url, source: singleCloth.url } : {}),
       };
       const singleIsBack = /(?:^|[\s_/-])(back|rear|reverse|peche|dorsal)(?:[\s_/-]|$)/i.test(
         `${singleModel?.name || ''} ${singleModel?.url || ''}`

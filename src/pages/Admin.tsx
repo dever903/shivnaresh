@@ -1837,8 +1837,7 @@ ${log.stack || 'None'}
       maxVideos: edits.maxVideos !== undefined ? edits.maxVideos : (user.maxVideos ?? (chosenTier === 'ultra' ? 30 : chosenTier === 'pro' ? 15 : chosenTier === 'ondemand' ? 10 : 3)),
       maxModels: edits.maxModels !== undefined ? edits.maxModels : (user.maxModels ?? (chosenTier === 'ultra' ? 100 : chosenTier === 'pro' ? 50 : chosenTier === 'ondemand' ? 25 : 5)),
       creditsLocked: edits.creditsLocked !== undefined ? edits.creditsLocked : Boolean(user.creditsLocked),
-      watermarkAccess: edits.watermarkAccess !== undefined ? edits.watermarkAccess : (user.watermarkAccess !== false),
-      allowedTabs: edits.allowedTabs !== undefined ? edits.allowedTabs : (Array.isArray(user.allowedTabs) ? user.allowedTabs : ['studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'watermark', 'compare']),
+      allowedTabs: edits.allowedTabs !== undefined ? edits.allowedTabs : (Array.isArray(user.allowedTabs) ? user.allowedTabs : ['studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'compare']),
       features: edits.features !== undefined ? {
         ...edits.features,
         customRequests: Boolean(edits.features.customRequests !== undefined ? edits.features.customRequests : isUltra),
