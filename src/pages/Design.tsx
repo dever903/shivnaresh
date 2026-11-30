@@ -66,7 +66,6 @@ import {
   type User,
   type UserGeneration,
 } from '../lib/api';
-import { WatermarkRemoverContent } from './RemoveLogo';
 import ColorSwapStudio from '../components/ColorSwapStudio';
 import DescriptionStudio from '../components/DescriptionStudio';
 
@@ -7536,13 +7535,12 @@ const handleSendToDescription = (targets: UserGeneration[]) => {
 };
 
 /* Page view tabs */
-const [pageView, setPageView] = useState<'studio' | 'color-swap' | 'my-sets' | 'description' | 'custom-requests' | 'deliveries' | 'video' | 'watermark' | 'compare'>(() => {
+const [pageView, setPageView] = useState<'studio' | 'color-swap' | 'my-sets' | 'description' | 'custom-requests' | 'deliveries' | 'video' | 'compare'>(() => {
   try {
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
     if (tab === 'description') return 'description';
     if (tab === 'color-swap') return 'color-swap';
-    if (tab === 'watermark' || window.location.hash === '#watermark') return 'watermark';
     if (tab === 'video') return 'video';
     if (tab === 'my-sets') return 'my-sets';
     if (tab === 'custom-requests') return 'custom-requests';
@@ -9050,7 +9048,6 @@ const allStudioTabs = useMemo(() => [
   { id: 'custom-requests', label: 'Send Request' },
   { id: 'deliveries', label: 'Receive Deliveries' + (userDeliveriesCount ? ` (${userDeliveriesCount})` : ''), unread: deliveriesUnreadCount },
   { id: 'video', label: 'Video Studio' },
-  { id: 'watermark', label: 'Remove Watermark' },
   { id: 'compare', label: 'Split Compare' },
 ], [uploadSets.length, userDeliveriesCount, deliveriesUnreadCount]);
 
@@ -10999,6 +10996,9 @@ async function runActualGeneration() {
         ...(singleModel?.url ? { model: singleModel.url } : {}),
       ...(singleCloth?.url && !payload.cloth ? { cloth: singleCloth.url, source: singleCloth.url } : {}),
       };
+        ...(singleModel?.url ? { model: singleModel.url } : {}),
+      ...(singleCloth?.url && !payload.cloth ? { cloth: singleCloth.url, source: singleCloth.url } : {}),
+      };
       const singleIsBack = /(?:^|[\s_/-])(back|rear|reverse|peche|dorsal)(?:[\s_/-]|$)/i.test(
         `${singleModel?.name || ''} ${singleModel?.url || ''}`
       );
@@ -11865,13 +11865,6 @@ return (
         onClose={() => setPageView('studio')}
         onSetCloth={setCloth}
       />
-    )}
-
-    {/* ============= WATERMARK REMOVER VIEW ============= */}
-    {pageView === 'watermark' && (
-      <div className="mx-auto max-w-4xl px-5 py-8 sm:px-8">
-        <WatermarkRemoverContent user={user} isLight={isLight} />
-      </div>
     )}
 
     {/* ============= STUDIO VIEW ============= */}

@@ -137,7 +137,7 @@ export default function Admin() {
   const [categorySeasonMap, setCategorySeasonMap] = useState<Record<string, string>>({});
   const [savingCategorySeason, setSavingCategorySeason] = useState<string | null>(null);
   const [globalAllowedTabs, setGlobalAllowedTabs] = useState<string[]>([
-    'studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'watermark', 'compare',
+    'studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'compare',
   ]);
   const [savingGlobalTabs, setSavingGlobalTabs] = useState(false);
 
@@ -230,7 +230,6 @@ export default function Admin() {
   const [headerLinks, setHeaderLinks] = useState<Record<string, boolean>>({
     home: true,
     design: true,
-    removeLogo: true,
     pricing: true,
     about: true,
     contact: true,
@@ -4299,25 +4298,6 @@ ${log.stack || 'None'}
                             >
                               Custom {currentFeatures.customRequests ? 'On' : 'Off'}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const current = edits.watermarkAccess !== undefined ? edits.watermarkAccess : (user.watermarkAccess !== false);
-                                setUserRowEdits((prev) => ({
-                                  ...prev,
-                                  [user.id]: { ...(prev[user.id] || {}), watermarkAccess: !current },
-                                }));
-                              }}
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase transition ${(edits.watermarkAccess !== undefined ? edits.watermarkAccess : (user.watermarkAccess !== false))
-                                ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/40'
-                                : isLight
-                                  ? 'bg-[#2E473C] text-slate-700 border border-[#C9A468]/35'
-                                  : 'bg-white/5 text-white/30 border border-white/10'
-                                }`}
-                              title="Enable or Disable Logo / Watermark Remover"
-                            >
-                              Logo {(edits.watermarkAccess !== undefined ? edits.watermarkAccess : (user.watermarkAccess !== false)) ? 'On' : 'Off'}
-                            </button>
                           </div>
                         );
                       })()}
@@ -4326,7 +4306,7 @@ ${log.stack || 'None'}
                     {/* Tabs Access Control (User Panel) */}
                     <td className="py-4 px-3">
                       {(() => {
-                        const allTabKeys = ['studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'watermark', 'compare'];
+                        const allTabKeys = ['studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'compare'];
                         const currentAllowed = edits.allowedTabs !== undefined
                           ? edits.allowedTabs
                           : (Array.isArray(user.allowedTabs) ? user.allowedTabs : allTabKeys);
@@ -4339,7 +4319,6 @@ ${log.stack || 'None'}
                           { id: 'custom-requests', label: 'Send Req' },
                           { id: 'deliveries', label: 'Deliveries' },
                           { id: 'video', label: 'Video' },
-                          { id: 'watermark', label: 'Watermark' },
                           { id: 'compare', label: 'Compare' },
                         ];
 
@@ -5018,7 +4997,6 @@ ${log.stack || 'None'}
           {[
             { key: 'home', label: 'Home' },
             { key: 'design', label: 'Design' },
-            { key: 'removeLogo', label: 'Remove Logo' },
             { key: 'pricing', label: 'Pricing' },
             { key: 'about', label: 'About' },
             { key: 'contact', label: 'Contact' },
@@ -5086,7 +5064,6 @@ ${log.stack || 'None'}
             { id: 'custom-requests', label: 'Send Request' },
             { id: 'deliveries', label: 'Receive Deliveries' },
             { id: 'video', label: 'Video Studio' },
-            { id: 'watermark', label: 'Remove Watermark' },
             { id: 'compare', label: 'Split Compare' },
           ].map((t) => {
             const active = globalAllowedTabs.includes(t.id);

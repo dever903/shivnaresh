@@ -1036,44 +1036,6 @@ export const api = {
         totalHostedImages: number;
       };
     }>('/api/admin/storage-status'),
-
-  /* watermark remover */
-  watermarkHealth: () => request<{ ok: boolean; service?: string }>('/api/watermark/health'),
-  watermarkRemove: async (formData: FormData): Promise<{ job_id: string; status: string; kind?: string }> => {
-    const token = getToken();
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    const targetUrl = API_BASE ? `${API_BASE}/api/watermark/remove` : '/api/watermark/remove';
-    const res = await fetch(targetUrl, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!res.ok) {
-      if (res.status === 429) {
-        throw new Error('Watermark processing queue is temporarily busy (429). Please wait a moment and try again.');
-      }
-      let errDetail = `Failed to process media (${res.status})`;
-      try {
-        const errJson = await res.json();
-        errDetail = errJson.message || errJson.detail || errJson.error || errDetail;
-      } catch {}
-      throw new Error(errDetail);
-    }
-    return res.json();
-  },
-  watermarkJobStatus: (id: string) =>
-    request<{
-      job_id: string;
-      status: 'queued' | 'processing' | 'done' | 'error';
-      progress: number;
-      output?: string;
-      bytes?: number;
-      error?: string;
-      meta?: any;
-    }>(`/api/watermark/jobs/${encodeURIComponent(id)}`),
-  watermarkDownloadUrl: (id: string) => (API_BASE ? `${API_BASE}/api/watermark/download/${encodeURIComponent(id)}` : `/api/watermark/download/${encodeURIComponent(id)}`),
-  watermarkPreviewUrl: (id: string) => (API_BASE ? `${API_BASE}/api/watermark/preview/${encodeURIComponent(id)}` : `/api/watermark/preview/${encodeURIComponent(id)}`),
 };
 
 export function fileToDataUrl(file: File): Promise<string> {

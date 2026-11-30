@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Design from './pages/Design';
-import RemoveLogo from './pages/RemoveLogo';
 import Admin from './pages/Admin';
 import Login from './pages/Login';
 import Pricing from './pages/Pricing';
@@ -27,7 +26,6 @@ const BRAND_MARK = '/brand-mark-white.png';
 const NAV_LINKS = [
   { key: 'home', label: 'Home', href: '/' },
   { key: 'design', label: 'Design', href: '/design' },
-  { key: 'removeLogo', label: 'Remove Logo', href: '/remove-logo' },
   { key: 'pricing', label: 'Pricing', href: '/pricing' },
   { key: 'about', label: 'About', href: '/about' },
   { key: 'contact', label: 'Contact', href: '/contact' },
@@ -79,7 +77,7 @@ function NavBar() {
       const cached = localStorage.getItem('cached_header_links');
       if (cached) return JSON.parse(cached);
     } catch { }
-    return { home: true, design: true, removeLogo: true, pricing: true, about: true, contact: true, terms: true, startDesign: true };
+    return { home: true, design: true, pricing: true, about: true, contact: true, terms: true, startDesign: true };
   });
 
   useEffect(() => {
@@ -799,7 +797,6 @@ export default function App() {
 
   const renderPage = () => {
     if (path === "/design" || path.startsWith("/design/")) return <Design />;
-    if (path === "/remove-logo" || path.startsWith("/remove-logo/")) return <RemoveLogo />;
     if (path === "/admin" || path.startsWith("/admin/")) return <Admin />;
     if (path === "/login" || path.startsWith("/login/")) return <Login />;
     if (path === "/pricing" || path.startsWith("/pricing/")) return <Pricing />;
