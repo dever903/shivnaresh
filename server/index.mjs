@@ -2306,6 +2306,56 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
 });
 
 /* ---------------------------------------------------- AI Product Description Studio */
+app.post('/api/gemini-relay', async (req, res) => {
+  try {
+    const apiKey = String(req.headers['x-goog-api-key'] || '').trim();
+    const { model, payload } = req.body || {};
+    if (!apiKey || !model || !payload) {
+      return res.status(400).json({ error: { message: 'Missing Gemini relay parameters' } });
+    }
+    const endpoint = apiKey.startsWith('AQ.')
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await upstream.json().catch(() => ({}));
+    return res.status(upstream.status).json(data);
+  } catch (err) {
+    return res.status(502).json({ error: { message: err?.message || 'Gemini relay failed' } });
+  }
+});
+
+async function callGeminiModel(model, apiKey, payload, signal) {
+  const endpoint = apiKey.startsWith('AQ.')
+    ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const directRes = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  const directData = await directRes.json().catch(() => ({}));
+  const errMsg = String(directData?.error?.message || '').toLowerCase();
+  // If Render region is geo-blocked by Google, relay transparently via Vercel US-East (iad1)
+  if (!directRes.ok && errMsg.includes('location is not supported') && !isServerless) {
+    const relayUrl = process.env.GEMINI_RELAY_URL || 'https://shivnaresh.vercel.app/api/gemini-relay';
+    const relayRes = await fetch(relayUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+      body: JSON.stringify({ model, payload }),
+      signal,
+    });
+    const relayData = await relayRes.json().catch(() => ({}));
+    return { ok: relayRes.ok, status: relayRes.status, data: relayData };
+  }
+  return { ok: directRes.ok, status: directRes.status, data: directData };
+}
+
 app.get('/api/description/settings', async (_req, res) => {
   try {
     const s = await readState(true);
@@ -2514,27 +2564,13 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
 
     for (const model of candidateModels) {
       try {
-        const endpoint = effectiveApiKey.startsWith('AQ.')
-          ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
-          : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(effectiveApiKey)}`;
-        const geminiRes = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-goog-api-key': effectiveApiKey,
-          },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 1600,
-            }
-          }),
-          signal: AbortSignal.timeout(9000)
-        });
-
-        const geminiData = await geminiRes.json().catch(() => ({}));
-        if (geminiRes.ok && geminiData.candidates?.[0]?.content?.parts?.[0]?.text) {
+        const { ok, data: geminiData } = await callGeminiModel(
+          model,
+          effectiveApiKey,
+          { contents: [{ parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 1600 } },
+          AbortSignal.timeout(12000)
+        );
+        if (ok && geminiData.candidates?.[0]?.content?.parts?.[0]?.text) {
           generatedText = geminiData.candidates[0].content.parts[0].text;
           break;
         } else if (geminiData.error) {
@@ -2686,15 +2722,13 @@ app.post('/api/ai/assist', auth.requireUser, async (req, res) => {
 
       for (const payloadBody of tryPayloads) {
         try {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-          const geminiRes = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': effectiveApiKey },
-            body: JSON.stringify(payloadBody),
-            signal: AbortSignal.timeout(9000),
-          });
-          const geminiData = await geminiRes.json();
-          if (geminiRes.ok && geminiData.candidates?.[0]?.content?.parts?.[0]?.text) {
+          const { ok, data: geminiData } = await callGeminiModel(
+            model,
+            effectiveApiKey,
+            payloadBody,
+            AbortSignal.timeout(12000)
+          );
+          if (ok && geminiData.candidates?.[0]?.content?.parts?.[0]?.text) {
             text = geminiData.candidates[0].content.parts[0].text.trim();
             modelUsed = model;
             break;
@@ -2854,20 +2888,18 @@ app.post('/api/ai-studio/chat', auth.requireUser, async (req, res) => {
       for (const payloadBody of payloads) {
         if (clientAborted) break;
         try {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-          const geminiRes = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-goog-api-key': effectiveApiKey },
-            body: JSON.stringify(payloadBody),
-            signal: controller.signal,
-          });
-          const geminiData = await geminiRes.json().catch(() => ({}));
+          const { ok, data: geminiData } = await callGeminiModel(
+            model,
+            effectiveApiKey,
+            payloadBody,
+            controller.signal
+          );
           const candidate = geminiData?.candidates?.[0];
           const textParts = (candidate?.content?.parts || [])
             .map((p) => (typeof p?.text === 'string' ? p.text : ''))
             .filter(Boolean);
 
-          if (geminiRes.ok && textParts.length > 0) {
+          if (ok && textParts.length > 0) {
             reply = textParts.join('\n').trim();
             modelUsed = model;
             const chunks = candidate?.groundingMetadata?.groundingChunks;

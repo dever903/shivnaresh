@@ -83,7 +83,6 @@ function isTransientLocalAssetUrl(url: string): boolean {
 
 function normalizeStudioAssetUrl(url: string | null | undefined): string {
   if (!url) return '';
-  if (url.includes('ibb.co') || url.includes('imgbb.com')) return '';
   const cleaned = url.replace(/^https?:\/\/shivnaresh-api\.onrender\.com/i, '');
   return resolveImageUrl(cleaned);
 }
@@ -2345,7 +2344,7 @@ function UserProfileModal({
    ---------------------------------------------------------------- */
 export function getBestGenUrl(g: UserGeneration): string {
   const candidates = [g.highResUrl, g.remoteUrl, g.outputUrl, g.url, (g as any).dataUrl]
-    .filter((u): u is string => typeof u === 'string' && u.length > 0 && !u.includes('ibb.co') && !u.includes('imgbb.com'));
+    .filter((u): u is string => typeof u === 'string' && u.length > 0);
   const cloudinary = candidates.find((u) => u.includes('cloudinary.com'));
   if (cloudinary) return cloudinary;
   if (candidates[0]) return candidates[0];
@@ -3302,7 +3301,7 @@ function MySetsPanel({
                                 const el = e.currentTarget;
                                 const curSrc = el.src || '';
                                 const fallbacks = [gen.remoteUrl, gen.highResUrl, gen.outputUrl, gen.url, (gen as any).dataUrl]
-                                  .filter((u): u is string => typeof u === 'string' && u.length > 0 && !u.includes('ibb.co') && !u.includes('imgbb.com'))
+                                  .filter((u): u is string => typeof u === 'string' && u.length > 0)
                                   .map((u) => resolveImageUrl(u));
                                 const tried = (el.dataset.tried || '').split('|').filter(Boolean);
                                 if (curSrc && !tried.includes(curSrc)) tried.push(curSrc);
