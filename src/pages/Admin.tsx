@@ -1248,11 +1248,15 @@ export default function Admin() {
       setResendApiKey('');
       setBrevoApiKey('');
       setGoogleApiKey('');
-      await loadSettings();
+      const freshSettings = await api.adminSettings().catch(() => null);
+      if (freshSettings) {
+        setSettings(freshSettings);
+        if ((freshSettings as any).descriptionPrompt) setDescriptionPrompt((freshSettings as any).descriptionPrompt);
+      }
       setStatus(`✓ Saved successfully: ${saved.join('· ')}`);
       setTimeout(() => setStatus(''), 4500);
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : 'Save failed');
+      setStatus(`Error: ${e instanceof Error ? e.message : 'Save failed'}`);
     } finally {
       setSaving(false);
     }
@@ -4947,7 +4951,29 @@ ${log.stack || 'None'}
           </div>
 
           <div>
-            <label className="text-[10px] uppercase font-bold tracking-wider opacity-60">Default Description System Prompt</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[10px] uppercase font-bold tracking-wider opacity-60">Default Description System Prompt</label>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  setStatus('');
+                  try {
+                    await api.saveAdminSettings({ descriptionPrompt: descriptionPrompt.trim() });
+                    setStatus('✓ Saved successfully: Description Default Prompt');
+                    setTimeout(() => setStatus(''), 4500);
+                  } catch (err: any) {
+                    setStatus(`Error: ${err?.message || 'Failed to save prompt'}`);
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="px-3 py-1 rounded-lg text-[10px] font-semibold uppercase tracking-wider bg-[#C9A468] hover:bg-[#b59156] text-[#1A1408] transition disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? 'Saving…' : 'Save Prompt'}
+              </button>
+            </div>
             <textarea
               value={descriptionPrompt}
               onChange={(e) => setDescriptionPrompt(e.target.value)}
@@ -5092,7 +5118,9 @@ ${log.stack || 'None'}
       {/* Floating Save Action Bar */}
       <div className={`sticky bottom-6 z-30 flex items-center justify-between rounded-2xl border px-6 py-3.5 shadow-2xl backdrop-blur-md ${isLight ? 'border-gray-300 bg-white/95' : 'border-white/15 bg-[#0e0e13]/95'
         }`}>
-        <span className="text-xs opacity-60">{status || 'Saves all keys, CDN configs, and defaults in one unified request.'}</span>
+        <span className={`text-xs font-medium ${status.startsWith('Error:') ? 'text-red-400' : status.startsWith('✓') ? 'text-emerald-400' : 'opacity-60'}`}>
+          {status || 'Saves all keys, CDN configs, and defaults in one unified request.'}
+        </span>
         <button
           type="button"
           onClick={() => void saveSettings()}
