@@ -4533,10 +4533,21 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
         await writeGenerations(genList);
       }
 
-      // Sync MongoDB record so watchdog never flags completed generations
+      // Sync MongoDB record so watchdog never flags completed generations (and store dataUrl backup if no CDN URL)
       try {
         const db = await getMongoDb();
         if (db) {
+          let backupDataUrl = null;
+          if (!localOutputs[0]?.startsWith('http') && primaryUrl?.startsWith('/generated/')) {
+            try {
+              const localFile = path.join(GENERATED, path.basename(primaryUrl));
+              const buf = await fs.readFile(localFile);
+              if (buf.byteLength > 0 && buf.byteLength <= 4 * 1024 * 1024) {
+                const ext = path.extname(localFile).toLowerCase();
+                backupDataUrl = `data:${MIME[ext] || 'image/png'};base64,${buf.toString('base64')}`;
+              }
+            } catch { }
+          }
           await db.collection('generations').updateOne(
             { id: jobId },
             {
@@ -4546,6 +4557,7 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
                 outputUrl: primaryUrl,
                 remoteUrl: generatedUrls[0] || primaryUrl,
                 highResUrl: generatedUrls[0] || primaryUrl,
+                ...(backupDataUrl ? { dataUrl: backupDataUrl } : {}),
                 completedAt: Date.now(),
               },
             }
