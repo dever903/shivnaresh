@@ -1381,6 +1381,19 @@ app.use('/generated', async (req, res, next) => {
             return res.send(buf);
           }
         }
+        // Also check user_uploads in case a Manual Upload was referenced under /generated/
+        const uploadFallback = await db.collection('user_uploads').findOne({
+          $or: [{ id: filename }, { id: jobId }, { url: `/uploads/${filename}` }, { url: `/generated/${filename}` }]
+        });
+        if (uploadFallback?.dataUrl && typeof uploadFallback.dataUrl === 'string' && uploadFallback.dataUrl.startsWith('data:image/')) {
+          const m = /^data:(image\/[^;]+);base64,(.+)$/i.exec(uploadFallback.dataUrl);
+          if (m) {
+            const buf = Buffer.from(m[2], 'base64');
+            res.set('Content-Type', m[1]);
+            res.set('Cache-Control', 'public, max-age=86400');
+            return res.send(buf);
+          }
+        }
         let remoteUrl = (gen?.remoteUrl && gen.remoteUrl.startsWith('http') && !gen.remoteUrl.includes('ibb.co')) ? gen.remoteUrl : null;
         if (!remoteUrl && gen?.highResUrl && gen.highResUrl.startsWith('http') && !gen.highResUrl.includes('ibb.co')) {
           remoteUrl = gen.highResUrl;
@@ -2295,7 +2308,7 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
 /* ---------------------------------------------------- AI Product Description Studio */
 app.get('/api/description/settings', async (_req, res) => {
   try {
-    const s = await readState();
+    const s = await readState(true);
     const effectiveKey = s.googleApiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
     res.json({
       ok: true,
@@ -2310,7 +2323,7 @@ app.get('/api/description/settings', async (_req, res) => {
 app.post('/api/description/generate', auth.requireUser, async (req, res) => {
   try {
     const { images = [], prompt = '', apiKey = '' } = req.body || {};
-    const s = await readState();
+    const s = await readState(true);
     const effectiveApiKey = String(apiKey || s.googleApiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
     if (!effectiveApiKey) {
       return res.status(400).json({

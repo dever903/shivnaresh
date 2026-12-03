@@ -453,7 +453,7 @@ export const API_BASE = rawApiBase.includes('shivnaresh-api.onrender.com') ? '' 
 const isGeminiEndpoint = (path: string): boolean =>
   path.startsWith('/api/ai-studio/') ||
   path.startsWith('/api/ai/') ||
-  path.startsWith('/api/description/generate');
+  path.startsWith('/api/description/');
 
 const isHostedBrowserOrigin = (): boolean =>
   typeof window !== 'undefined' &&
@@ -471,17 +471,22 @@ export function getApiUrl(path: string): string {
 
 export function resolveImageUrl(url: string | null | undefined): string {
   if (!url) return '';
-  if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
+  let clean = url.trim();
+  // Rewrite dead suspended Render origin to relative path so it resolves to active API_BASE / Vercel
+  if (clean.startsWith('https://shivnaresh-api.onrender.com')) {
+    clean = clean.slice('https://shivnaresh-api.onrender.com'.length) || '/';
+  }
+  if (clean.startsWith('data:') || clean.startsWith('blob:') || clean.startsWith('http://') || clean.startsWith('https://')) {
+    return clean;
   }
   // Static /models/... assets must always load from the Vercel frontend origin, never Render
-  if (url.startsWith('/models/') || url === '/models') {
-    return url;
+  if (clean.startsWith('/models/') || clean === '/models') {
+    return clean;
   }
-  if (API_BASE && (url.startsWith('/hosted') || url.startsWith('/generated') || url.startsWith('/uploads') || url.startsWith('/hood-presets') || url.startsWith('/data') || url.startsWith('/api'))) {
-    return `${API_BASE}${url}`;
+  if (API_BASE && (clean.startsWith('/hosted') || clean.startsWith('/generated') || clean.startsWith('/uploads') || clean.startsWith('/hood-presets') || clean.startsWith('/data') || clean.startsWith('/api'))) {
+    return `${API_BASE}${clean}`;
   }
-  return url;
+  return clean;
 }
 
 async function request<T>(url: string, init?: RequestInit, retries = 4): Promise<T> {
