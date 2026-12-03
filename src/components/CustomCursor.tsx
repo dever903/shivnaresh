@@ -53,15 +53,25 @@ export function CustomCursor() {
     let isVis = false;
     let lastLabel = '';
 
-    const lerp = 0.38;
+    const lerp = 0.45;
+    let rafActive = false;
 
     const tick = () => {
-      ringX += (targetX - ringX) * lerp;
-      ringY += (targetY - ringY) * lerp;
-
-      if (dotRef.current) {
-        dotRef.current.style.transform = `translate3d(${targetX}px, ${targetY}px, 0)`;
+      const dx = targetX - ringX;
+      const dy = targetY - ringY;
+      if (Math.abs(dx) < 0.35 && Math.abs(dy) < 0.35) {
+        ringX = targetX;
+        ringY = targetY;
+        if (ringRef.current) {
+          ringRef.current.style.transform = `translate3d(${ringX}px, ${ringY}px, 0)`;
+        }
+        rafActive = false;
+        return;
       }
+
+      ringX += dx * lerp;
+      ringY += dy * lerp;
+
       if (ringRef.current) {
         ringRef.current.style.transform = `translate3d(${ringX}px, ${ringY}px, 0)`;
       }
@@ -72,6 +82,8 @@ export function CustomCursor() {
     const resetCursor = () => {
       isVis = false;
       lastLabel = '';
+      rafActive = false;
+      window.cancelAnimationFrame(rafId);
       setVisible(false);
       setLabel('');
     };
@@ -79,10 +91,19 @@ export function CustomCursor() {
     const onMouseMove = (e: MouseEvent) => {
       targetX = e.clientX;
       targetY = e.clientY;
+      if (dotRef.current) {
+        dotRef.current.style.transform = `translate3d(${targetX}px, ${targetY}px, 0)`;
+      }
       if (!hasMoved) {
         hasMoved = true;
         ringX = targetX;
         ringY = targetY;
+        if (ringRef.current) {
+          ringRef.current.style.transform = `translate3d(${ringX}px, ${ringY}px, 0)`;
+        }
+      } else if (!rafActive) {
+        rafActive = true;
+        rafId = window.requestAnimationFrame(tick);
       }
       if (!isVis) {
         isVis = true;

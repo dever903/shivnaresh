@@ -1291,10 +1291,10 @@ app.use('/uploads', async (req, res, next) => {
     if (fsSync.existsSync(candidate3) && fsSync.statSync(candidate3).isFile()) {
       return res.sendFile(candidate3, { maxAge: '7d' });
     }
-    // Fallback: If local file was deleted by a cloud redeploy, redirect to permanent hosted CDN!
+    // Fallback: If local file was deleted by a cloud redeploy, redirect to permanent hosted CDN (skip dead imgbb)!
     const hosted = await readHosted();
     const remoteUrl = hosted.uploads?.[filename] || hosted.models?.[filename];
-    if (remoteUrl && typeof remoteUrl === 'string') {
+    if (remoteUrl && typeof remoteUrl === 'string' && !remoteUrl.includes('ibb.co') && !remoteUrl.includes('imgbb.com')) {
       return res.redirect(302, remoteUrl);
     }
     // Fallback 2: Retrieve persistent dataUrl buffer from MongoDB user_uploads or admin_delivery_files
@@ -1304,14 +1304,14 @@ app.use('/uploads', async (req, res, next) => {
         let doc = await db.collection('user_uploads').findOne({
           $or: [{ id: filename }, { url: `/uploads/${filename}` }]
         });
-        if (doc?.remoteUrl && /^https?:\/\//i.test(doc.remoteUrl)) {
+        if (doc?.remoteUrl && /^https?:\/\//i.test(doc.remoteUrl) && !doc.remoteUrl.includes('ibb.co') && !doc.remoteUrl.includes('imgbb.com')) {
           return res.redirect(302, doc.remoteUrl);
         }
         if (!doc || !doc.dataUrl) {
           doc = await db.collection('admin_delivery_files').findOne({
             $or: [{ id: filename }, { url: `/uploads/${filename}` }]
           });
-          if (doc?.remoteUrl && /^https?:\/\//i.test(doc.remoteUrl)) {
+          if (doc?.remoteUrl && /^https?:\/\//i.test(doc.remoteUrl) && !doc.remoteUrl.includes('ibb.co') && !doc.remoteUrl.includes('imgbb.com')) {
             return res.redirect(302, doc.remoteUrl);
           }
         }
@@ -2494,7 +2494,8 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
       'gemini-flash-lite-latest',
       'gemini-2.5-flash-lite',
       'gemini-3.6-flash',
-      'gemini-3-flash',
+      'gemma-4-26b-a4b-it',
+      'gemma-4-31b-it',
     ];
 
     let generatedText = null;
@@ -2646,7 +2647,8 @@ app.post('/api/ai/assist', auth.requireUser, async (req, res) => {
       'gemini-flash-lite-latest',
       'gemini-2.5-flash-lite',
       'gemini-3.6-flash',
-      'gemini-3-flash',
+      'gemma-4-26b-a4b-it',
+      'gemma-4-31b-it',
     ];
     let text = null;
     let modelUsed = '';
@@ -2815,7 +2817,8 @@ app.post('/api/ai-studio/chat', auth.requireUser, async (req, res) => {
       'gemini-flash-lite-latest',
       'gemini-2.5-flash-lite',
       'gemini-3.6-flash',
-      'gemini-3-flash',
+      'gemma-4-26b-a4b-it',
+      'gemma-4-31b-it',
     ];
 
     let reply = null;
