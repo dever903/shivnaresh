@@ -2236,7 +2236,7 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
   if (body.clearGoogleApiKey) patch.googleApiKey = '';
   if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
     const key = body.apiKey.trim();
-    if (!key.includes('•') && !key.includes('*') && key.length >= 8) {
+    if (!key.includes('•') && !key.includes('*') && key.startsWith('fa-') && key.length >= 12) {
       patch.apiKey = key;
     }
   }

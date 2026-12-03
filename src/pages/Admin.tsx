@@ -1180,7 +1180,7 @@ export default function Admin() {
     try {
       const saved: string[] = [];
       const cleanKey = apiKey.trim();
-      const validApiKey = cleanKey && !cleanKey.includes('•') && !cleanKey.includes('*') && cleanKey.length >= 8 ? cleanKey : undefined;
+      const validApiKey = cleanKey && !cleanKey.includes('•') && !cleanKey.includes('*') && cleanKey.startsWith('fa-') && cleanKey.length >= 12 ? cleanKey : undefined;
 
       const cleanImgbb = imgbbKey.trim();
       const validImgbb = cleanImgbb && !cleanImgbb.includes('•') ? cleanImgbb : undefined;
@@ -4434,10 +4434,11 @@ ${log.stack || 'None'}
           </div>
           <input
             type="password"
+            name="fashn_api_key_token"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             placeholder={settings?.apiKeySet ? 'Paste a new key to replace existing' : 'fa-xxxxxxxxxxxxxxxx'}
-            autoComplete="off"
+            autoComplete="new-password"
             className={inputClass}
           />
           <p className="mt-2 text-[11px] leading-relaxed opacity-50">
