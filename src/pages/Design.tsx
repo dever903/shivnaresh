@@ -2289,10 +2289,11 @@ function UserProfileModal({
    My Sets panel — Production Archive & Generated Media Gallery
    ---------------------------------------------------------------- */
 export function getBestGenUrl(g: UserGeneration): string {
-  const clean = [g.url, g.highResUrl, g.outputUrl, g.remoteUrl]
-    .filter(Boolean)
-    .find((u) => typeof u === 'string' && !u.includes('ibb.co') && !u.includes('imgbb.com'));
-  if (clean) return clean;
+  const candidates = [g.highResUrl, g.remoteUrl, g.outputUrl, g.url, (g as any).dataUrl]
+    .filter((u): u is string => typeof u === 'string' && u.length > 0 && !u.includes('ibb.co') && !u.includes('imgbb.com'));
+  const cloudinary = candidates.find((u) => u.includes('cloudinary.com'));
+  if (cloudinary) return cloudinary;
+  if (candidates[0]) return candidates[0];
   return g.url || g.highResUrl || g.remoteUrl || '';
 }
 
@@ -3245,9 +3246,26 @@ function MySetsPanel({
                               onError={(e) => {
                                 const el = e.currentTarget;
                                 const curSrc = el.src || '';
-                                if (!curSrc.includes('/api/proxy-image') && primary.startsWith('http')) {
-                                  el.src = getProxiedImageUrl(primary);
+                                const fallbacks = [gen.remoteUrl, gen.highResUrl, gen.outputUrl, gen.url, (gen as any).dataUrl]
+                                  .filter((u): u is string => typeof u === 'string' && u.length > 0 && !u.includes('ibb.co') && !u.includes('imgbb.com'))
+                                  .map((u) => resolveImageUrl(u));
+                                const tried = (el.dataset.tried || '').split('|').filter(Boolean);
+                                if (curSrc && !tried.includes(curSrc)) tried.push(curSrc);
+                                const nextAlt = fallbacks.find((u) => u && !tried.includes(u));
+                                if (nextAlt) {
+                                  tried.push(nextAlt);
+                                  el.dataset.tried = tried.join('|');
+                                  el.src = nextAlt;
                                   return;
+                                }
+                                if (!curSrc.includes('/api/proxy-image') && primary.startsWith('http')) {
+                                  const proxied = getProxiedImageUrl(primary);
+                                  if (!tried.includes(proxied)) {
+                                    tried.push(proxied);
+                                    el.dataset.tried = tried.join('|');
+                                    el.src = proxied;
+                                    return;
+                                  }
                                 }
                                 el.style.display = 'none';
                                 const parent = el.parentElement;

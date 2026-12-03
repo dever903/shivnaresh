@@ -1371,6 +1371,16 @@ app.use('/generated', async (req, res, next) => {
             { outputUrl: { $regex: filename, $options: 'i' } }
           ]
         });
+        if (gen?.dataUrl && typeof gen.dataUrl === 'string' && gen.dataUrl.startsWith('data:image/')) {
+          const m = /^data:(image\/[^;]+);base64,(.+)$/i.exec(gen.dataUrl);
+          if (m) {
+            const buf = Buffer.from(m[2], 'base64');
+            try { await fs.writeFile(candidate1, buf); } catch { }
+            res.set('Content-Type', m[1]);
+            res.set('Cache-Control', 'public, max-age=86400');
+            return res.send(buf);
+          }
+        }
         let remoteUrl = (gen?.remoteUrl && gen.remoteUrl.startsWith('http') && !gen.remoteUrl.includes('ibb.co')) ? gen.remoteUrl : null;
         if (!remoteUrl && gen?.highResUrl && gen.highResUrl.startsWith('http') && !gen.highResUrl.includes('ibb.co')) {
           remoteUrl = gen.highResUrl;
@@ -2477,14 +2487,14 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
       { text: finalPromptText }
     ];
 
-    // Try Gemini models cascade (starting with ultra-fast sub-second flash-lite models)
+    // Try Gemini Free-Tier models with real daily quota (skip gemini-pro-latest which has limit 0 on Free Tier)
     const candidateModels = [
-      'gemini-flash-lite-latest',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-flash-latest',
-      'gemini-3.5-flash',
-      'gemini-pro-latest'
+      'gemini-flash-lite-latest',
+      'gemini-2.5-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3-flash',
     ];
 
     let generatedText = null;
@@ -2631,10 +2641,12 @@ app.post('/api/ai/assist', auth.requireUser, async (req, res) => {
     parts.push({ text: `[Real-time IST: ${realTimeStr}]\n${sysInstruction}${ctxText}\n\nUser Request: ${userPrompt}` });
 
     const candidateModels = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
       'gemini-flash-lite-latest',
-      'gemini-flash-latest',
-      'gemini-2.5-flash',
-      'gemini-pro-latest',
+      'gemini-2.5-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3-flash',
     ];
     let text = null;
     let modelUsed = '';
@@ -2798,10 +2810,12 @@ app.post('/api/ai-studio/chat', auth.requireUser, async (req, res) => {
     const fullSystemInstruction = `[Real-time IST: ${realTimeStr}]\n${baseSys}${continueNote}`;
 
     const candidateModels = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
       'gemini-flash-lite-latest',
-      'gemini-3.8-flash',
-      'gemini-flash-latest',
-      'gemini-pro-latest',
+      'gemini-2.5-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3-flash',
     ];
 
     let reply = null;
