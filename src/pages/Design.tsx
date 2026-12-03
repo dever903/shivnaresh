@@ -71,6 +71,61 @@ import DescriptionStudio from '../components/DescriptionStudio';
 
 type Pick = { url: string; name: string; preview?: string } | null;
 
+function isTransientLocalAssetUrl(url: string): boolean {
+  return (
+    url.startsWith('/uploads/') ||
+    url.startsWith('/api/') ||
+    url.startsWith('/hosted/') ||
+    url.startsWith('/generated/') ||
+    url.includes('/uploads/')
+  );
+}
+
+function normalizeStudioAssetUrl(url: string | null | undefined): string {
+  if (!url) return '';
+  if (url.includes('ibb.co') || url.includes('imgbb.com')) return '';
+  const cleaned = url.replace(/^https?:\/\/shivnaresh-api\.onrender\.com/i, '');
+  return resolveImageUrl(cleaned);
+}
+
+function loadCleanedBrokenUrls(): Set<string> {
+  try {
+    if (localStorage.getItem('sn_broken_urls_v') !== '2') {
+      localStorage.removeItem('sn_broken_urls');
+      localStorage.setItem('sn_broken_urls_v', '2');
+      return new Set();
+    }
+    const stored = localStorage.getItem('sn_broken_urls');
+    if (!stored) return new Set();
+    const parsed = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((u): u is string => typeof u === 'string' && !isTransientLocalAssetUrl(u)));
+  } catch {
+    return new Set();
+  }
+}
+
+function persistBrokenUrl(prev: Set<string>, url: string): Set<string> {
+  if (!url || isTransientLocalAssetUrl(url)) return prev;
+  const next = new Set(prev);
+  next.add(url);
+  try {
+    localStorage.setItem('sn_broken_urls', JSON.stringify(Array.from(next)));
+  } catch { }
+  return next;
+}
+
+function handleLibraryImgError(e: React.SyntheticEvent<HTMLImageElement>, rawUrl: string) {
+  const el = e.currentTarget;
+  const resolved = normalizeStudioAssetUrl(rawUrl);
+  if (resolved && resolved.startsWith('http') && !el.dataset.proxiedTried) {
+    el.dataset.proxiedTried = '1';
+    el.src = getProxiedImageUrl(resolved);
+    return;
+  }
+  el.style.display = 'none';
+}
+
 export type GarmentRole =
   | 'top-front'
   | 'top-back'
@@ -3618,8 +3673,15 @@ function MySetsPanel({
 
                         <div className="grid grid-cols-2 gap-2">
                           <div className="overflow-hidden rounded-xl bg-black/40">
-                            {set.clothUrl ? (
-                              <img src={set.clothUrl} alt="Garment" className="aspect-[3/4] w-full object-cover" />
+                            {normalizeStudioAssetUrl(set.clothUrl) ? (
+                              <img
+                                src={normalizeStudioAssetUrl(set.clothUrl)}
+                                alt="Garment"
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => handleLibraryImgError(e, set.clothUrl)}
+                                className="aspect-[3/4] w-full object-cover"
+                              />
                             ) : (
                               <div className="flex aspect-[3/4] w-full items-center justify-center text-xl opacity-20">
                                 <Layers className="h-5 w-5" />
@@ -3629,8 +3691,15 @@ function MySetsPanel({
                           </div>
 
                           <div className="overflow-hidden rounded-xl bg-black/40">
-                            {set.modelUrl ? (
-                              <img src={set.modelUrl} alt="Model" className="aspect-[3/4] w-full object-cover" />
+                            {normalizeStudioAssetUrl(set.modelUrl) ? (
+                              <img
+                                src={normalizeStudioAssetUrl(set.modelUrl)}
+                                alt="Model"
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => handleLibraryImgError(e, set.modelUrl)}
+                                className="aspect-[3/4] w-full object-cover"
+                              />
                             ) : (
                               <div className="flex aspect-[3/4] w-full items-center justify-center text-xl opacity-20">
                                 <UserIcon className="h-5 w-5" />
@@ -3869,25 +3938,10 @@ function CustomRequestsPanel({
   const [saveToSetsNotice, setSaveToSetsNotice] = useState('');
   const [expandedDeliveryIds, setExpandedDeliveryIds] = useState<Set<string>>(new Set());
 
-  const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(() => {
-    try {
-      const stored = localStorage.getItem('sn_broken_urls');
-      return stored ? new Set(JSON.parse(stored)) : new Set();
-    } catch {
-      return new Set();
-    }
-  });
+  const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(loadCleanedBrokenUrls);
 
   const markGlobalBrokenUrl = useCallback((url: string) => {
-    if (!url) return;
-    setBrokenImageUrls((prev) => {
-      const next = new Set(prev);
-      next.add(url);
-      try {
-        localStorage.setItem('sn_broken_urls', JSON.stringify(Array.from(next)));
-      } catch { }
-      return next;
-    });
+    setBrokenImageUrls((prev) => persistBrokenUrl(prev, url));
   }, []);
 
   const toggleDeliveryExpand = (id: string) => {
@@ -6424,25 +6478,11 @@ function CompareStudio({
     }
   });
 
-  const [brokenUrls, setBrokenUrls] = useState<Set<string>>(() => {
-    try {
-      const stored = localStorage.getItem('sn_broken_urls');
-      return stored ? new Set(JSON.parse(stored)) : new Set();
-    } catch {
-      return new Set();
-    }
-  });
+  const [brokenUrls, setBrokenUrls] = useState<Set<string>>(loadCleanedBrokenUrls);
 
   const markUrlBroken = (url: string) => {
     if (!url) return;
-    setBrokenUrls((prev) => {
-      const next = new Set(prev);
-      next.add(url);
-      try {
-        localStorage.setItem('sn_broken_urls', JSON.stringify(Array.from(next)));
-      } catch { }
-      return next;
-    });
+    setBrokenUrls((prev) => persistBrokenUrl(prev, url));
     // Immediately auto-advance if current selection failed
     if (leftUrl === url) {
       const next = refCandidates.find((c) => c.url !== url && !brokenUrls.has(c.url));
@@ -7475,26 +7515,7 @@ const [userGenerations, setUserGenerations] = useState<UserGeneration[]>(() => {
 });
 const [loadingGenerations, setLoadingGenerations] = useState(false);
 
-const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(() => {
-  try {
-    const stored = localStorage.getItem('sn_broken_urls');
-    return stored ? new Set(JSON.parse(stored)) : new Set();
-  } catch {
-    return new Set();
-  }
-});
-
-const markGlobalBrokenUrl = useCallback((url: string) => {
-  if (!url) return;
-  setBrokenImageUrls((prev) => {
-    const next = new Set(prev);
-    next.add(url);
-    try {
-      localStorage.setItem('sn_broken_urls', JSON.stringify(Array.from(next)));
-    } catch { }
-    return next;
-  });
-}, []);
+const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(loadCleanedBrokenUrls);
 
 const { theme, toggleTheme } = useTheme();
 const isLight = theme === 'light';
@@ -8911,13 +8932,15 @@ const previousGarmentsList = (() => {
   const map = new Map<string, { id?: string; url: string; name: string; at: number }>();
   uploads.forEach((u) => {
     const isModel = u.kind === 'model' || u.id?.startsWith('model-') || u.url?.includes('model-');
-    if (!isModel && !brokenImageUrls.has(u.url)) {
-      map.set(u.url, { id: u.id, url: u.url, name: u.name || 'Garment', at: u.at || 0 });
+    const cleanUrl = normalizeStudioAssetUrl(u.url);
+    if (!isModel && cleanUrl && !brokenImageUrls.has(cleanUrl)) {
+      map.set(cleanUrl, { id: u.id, url: cleanUrl, name: u.name || 'Garment', at: u.at || 0 });
     }
   });
   uploadSets.forEach((s) => {
-    if (s.clothUrl && !map.has(s.clothUrl) && !brokenImageUrls.has(s.clothUrl)) {
-      map.set(s.clothUrl, { url: s.clothUrl, name: s.clothName || 'Saved Garment', at: s.createdAt || 0 });
+    const cleanUrl = normalizeStudioAssetUrl(s.clothUrl);
+    if (cleanUrl && !map.has(cleanUrl) && !brokenImageUrls.has(cleanUrl)) {
+      map.set(cleanUrl, { url: cleanUrl, name: s.clothName || 'Saved Garment', at: s.createdAt || 0 });
     }
   });
   // Sort descending by timestamp: newest / most recently uploaded image is ALWAYS FIRST!
@@ -8928,25 +8951,27 @@ const previousModelsList = (() => {
   const map = new Map<string, { id?: string; url: string; name: string; at: number }>();
   uploads.forEach((u) => {
     const isModel = u.kind === 'model' || u.id?.startsWith('model-') || u.url?.includes('model-');
-    if (isModel && !brokenImageUrls.has(u.url)) {
+    const cleanUrl = normalizeStudioAssetUrl(u.url);
+    if (isModel && cleanUrl && !brokenImageUrls.has(cleanUrl)) {
       const rawName = u.name || '';
       const cleanName = rawName.replace(/\.[^/.]+$/, '').trim().toLowerCase();
       // Deduplicate identical model poses (e.g. repeated uploads of 01_three-quarter_hand-at-hip)
-      const key = cleanName && !/^custom model|model|upload$/i.test(cleanName) ? cleanName : u.url;
+      const key = cleanName && !/^custom model|model|upload$/i.test(cleanName) ? cleanName : cleanUrl;
       const existing = map.get(key);
       if (!existing || (u.at || 0) > (existing.at || 0)) {
-        map.set(key, { id: u.id, url: u.url, name: u.name || 'Custom Model', at: u.at || 0 });
+        map.set(key, { id: u.id, url: cleanUrl, name: u.name || 'Custom Model', at: u.at || 0 });
       }
     }
   });
   uploadSets.forEach((s) => {
-    if (s.modelUrl && !brokenImageUrls.has(s.modelUrl)) {
+    const cleanUrl = normalizeStudioAssetUrl(s.modelUrl);
+    if (cleanUrl && !brokenImageUrls.has(cleanUrl)) {
       const rawName = s.modelName || '';
       const cleanName = rawName.replace(/\.[^/.]+$/, '').trim().toLowerCase();
-      const key = cleanName && !/^custom model|model|upload$/i.test(cleanName) ? cleanName : s.modelUrl;
+      const key = cleanName && !/^custom model|model|upload$/i.test(cleanName) ? cleanName : cleanUrl;
       const existing = map.get(key);
       if (!existing || (s.createdAt || 0) > (existing.at || 0)) {
-        map.set(key, { url: s.modelUrl, name: s.modelName || 'Studio Model', at: s.createdAt || 0 });
+        map.set(key, { url: cleanUrl, name: s.modelName || 'Studio Model', at: s.createdAt || 0 });
       }
     }
   });
@@ -13281,7 +13306,14 @@ return (
                               : (isLight ? 'border-gray-200 hover:border-gray-400' : 'border-transparent hover:border-white/30')
                               }`}
                           >
-                            <img src={resolveImageUrl(item.url)} alt="" className="aspect-[3/4] w-full object-cover" />
+                            <img
+                              src={normalizeStudioAssetUrl(item.url)}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                              onError={(e) => handleLibraryImgError(e, item.url)}
+                              className="aspect-[3/4] w-full object-cover"
+                            />
                           </button>
                         ))}
                       </div>
@@ -13810,9 +13842,11 @@ return (
                               title={`Select ${item.name}`}
                             >
                               <img
-                                src={item.url}
+                                src={normalizeStudioAssetUrl(item.url)}
                                 alt={item.name}
-                                onError={() => markGlobalBrokenUrl(item.url)}
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => handleLibraryImgError(e, item.url)}
                                 className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                               />
                               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-1.5 pt-4">
@@ -13850,11 +13884,11 @@ return (
                     onClick={() => setShowAllGarmentsModal(false)}
                   >
                     <div
-                      className={`w-full max-w-4xl max-h-[85vh] rounded-3xl border p-6 flex flex-col shadow-2xl ${isLight ? 'bg-white border-gray-200 text-gray-900' : 'bg-[#121316] border-white/10 text-white'
+                      className={`w-full max-w-4xl h-[85vh] max-h-[85vh] rounded-3xl border p-6 flex flex-col shadow-2xl ${isLight ? 'bg-white border-gray-200 text-gray-900' : 'bg-[#121316] border-white/10 text-white'
                         }`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="flex items-center justify-between pb-4 border-b border-white/10">
+                      <div className={`shrink-0 flex items-center justify-between pb-4 border-b ${isLight ? 'border-gray-200' : 'border-white/10'}`}>
                         <div className="flex items-center gap-2.5">
                           <span className="p-2 rounded-xl bg-[#e5373f]/15 text-[#e5373f]">
                             <Layers className="w-5 h-5" />
@@ -13867,13 +13901,13 @@ return (
                         <button
                           type="button"
                           onClick={() => setShowAllGarmentsModal(false)}
-                          className="p-2 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition cursor-pointer"
+                          className={`p-2 rounded-xl transition cursor-pointer ${isLight ? 'hover:bg-gray-100 text-gray-600 hover:text-gray-900' : 'hover:bg-white/10 text-white/70 hover:text-white'}`}
                         >
                           <X className="w-5 h-5" />
                         </button>
                       </div>
 
-                      <div className="py-3">
+                      <div className="shrink-0 py-3">
                         <input
                           type="text"
                           value={garmentSearchQuery}
@@ -13884,43 +13918,47 @@ return (
                         />
                       </div>
 
-                      <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 auto-rows-max content-start gap-3 py-2">
-                        {previousGarmentsList
-                          .filter((g) => !garmentSearchQuery.trim() || g.name.toLowerCase().includes(garmentSearchQuery.toLowerCase()))
-                          .map((item, idx) => {
-                            const isSelected = classifiedGarments.some((g) => g.url === item.url) || cloth?.url === item.url;
-                            return (
-                              <button
-                                key={item.url || idx}
-                                type="button"
-                                onClick={() => {
-                                  const pick = { url: item.url, preview: item.url, name: item.name };
-                                  addClassifiedGarment(pick);
-                                  setCloth(pick);
-                                  setShowAllGarmentsModal(false);
-                                }}
-                                className={`relative w-full aspect-[3/4] rounded-2xl border overflow-hidden group transition text-left cursor-pointer ${isSelected
-                                  ? 'border-[#e5373f] ring-2 ring-[#e5373f]/60 shadow-lg scale-[1.02]'
-                                  : isLight ? 'border-gray-200 bg-white hover:border-[#e5373f]' : 'border-white/15 bg-black/40 hover:border-[#e5373f]'
-                                  }`}
-                              >
-                                <img
-                                  src={resolveImageUrl(item.url)}
-                                  alt={item.name}
-                                  onError={() => markGlobalBrokenUrl(item.url)}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                                />
-                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2 pt-4">
-                                  <p className="text-[11px] font-bold text-white truncate text-center">{item.name}</p>
-                                </div>
-                                {isSelected && (
-                                  <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shadow">
-                                    ✓
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
+                      <div className="flex-1 min-h-0 overflow-y-auto pr-1 py-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                          {previousGarmentsList
+                            .filter((g) => !garmentSearchQuery.trim() || g.name.toLowerCase().includes(garmentSearchQuery.toLowerCase()))
+                            .map((item, idx) => {
+                              const isSelected = classifiedGarments.some((g) => g.url === item.url) || cloth?.url === item.url;
+                              return (
+                                <button
+                                  key={item.url || idx}
+                                  type="button"
+                                  onClick={() => {
+                                    const pick = { url: item.url, preview: item.url, name: item.name };
+                                    addClassifiedGarment(pick);
+                                    setCloth(pick);
+                                    setShowAllGarmentsModal(false);
+                                  }}
+                                  className={`block relative w-full aspect-[3/4] rounded-2xl border overflow-hidden group transition text-left cursor-pointer ${isSelected
+                                    ? 'border-[#e5373f] ring-2 ring-[#e5373f]/60 shadow-lg scale-[1.02]'
+                                    : isLight ? 'border-gray-200 bg-gray-100 hover:border-[#e5373f]' : 'border-white/15 bg-black/40 hover:border-[#e5373f]'
+                                    }`}
+                                >
+                                  <img
+                                    src={normalizeStudioAssetUrl(item.url)}
+                                    alt={item.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                    onError={(e) => handleLibraryImgError(e, item.url)}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                  />
+                                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2 pt-4">
+                                    <p className="text-[11px] font-bold text-white truncate text-center">{item.name}</p>
+                                  </div>
+                                  {isSelected && (
+                                    <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shadow">
+                                      ✓
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -14257,7 +14295,14 @@ return (
                                 }`}
                               title={`Select ${item.name}`}
                             >
-                              <img src={resolveImageUrl(item.url)} alt={item.name} className="w-full h-full object-cover" />
+                              <img
+                                src={normalizeStudioAssetUrl(item.url)}
+                                alt={item.name}
+                                loading="lazy"
+                                decoding="async"
+                                onError={(e) => handleLibraryImgError(e, item.url)}
+                                className="w-full h-full object-cover"
+                              />
                               {isSelected && (
                                 <span className="absolute top-1 right-1 rounded-full bg-[#e5373f] text-white w-4 h-4 flex items-center justify-center text-[9px] font-bold shadow">
                                   ✓
@@ -14400,7 +14445,14 @@ return (
                                     : 'border-transparent hover:border-white/30'
                                   }`}
                               >
-                                <img src={resolveImageUrl(item.url)} alt="" className="aspect-[3/4] w-full object-cover" />
+                                <img
+                                  src={normalizeStudioAssetUrl(item.url)}
+                                  alt=""
+                                  loading="lazy"
+                                  decoding="async"
+                                  onError={(e) => handleLibraryImgError(e, item.url)}
+                                  className="aspect-[3/4] w-full object-cover"
+                                />
                                 {isSelected && (
                                   <span className="absolute top-1 right-1 rounded-full bg-[#e5373f] text-white w-4 h-4 flex items-center justify-center text-[10px] font-bold shadow">
                                     ✓

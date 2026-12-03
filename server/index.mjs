@@ -2489,7 +2489,6 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
 
     // Try Gemini Free-Tier models (globally supported + high-RPD flash-lite models)
     const candidateModels = [
-      'gemini-2.5-flash-lite',
       'gemini-flash-lite-latest',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
@@ -2518,10 +2517,10 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
               maxOutputTokens: 1600,
             }
           }),
-          signal: AbortSignal.timeout(6000)
+          signal: AbortSignal.timeout(9000)
         });
 
-        const geminiData = await geminiRes.json();
+        const geminiData = await geminiRes.json().catch(() => ({}));
         if (geminiRes.ok && geminiData.candidates?.[0]?.content?.parts?.[0]?.text) {
           generatedText = geminiData.candidates[0].content.parts[0].text;
           break;
@@ -2643,7 +2642,6 @@ app.post('/api/ai/assist', auth.requireUser, async (req, res) => {
     parts.push({ text: `[Real-time IST: ${realTimeStr}]\n${sysInstruction}${ctxText}\n\nUser Request: ${userPrompt}` });
 
     const candidateModels = [
-      'gemini-2.5-flash-lite',
       'gemini-flash-lite-latest',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
@@ -2812,7 +2810,6 @@ app.post('/api/ai-studio/chat', auth.requireUser, async (req, res) => {
     const fullSystemInstruction = `[Real-time IST: ${realTimeStr}]\n${baseSys}${continueNote}`;
 
     const candidateModels = [
-      'gemini-2.5-flash-lite',
       'gemini-flash-lite-latest',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',

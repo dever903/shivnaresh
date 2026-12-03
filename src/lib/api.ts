@@ -450,8 +450,22 @@ const rawApiBase = (import.meta.env.VITE_API_URL || '').trim();
 // Ignore suspended shivnaresh-api.onrender.com so Vercel same-origin /api works without 503 retry hangs
 export const API_BASE = rawApiBase.includes('shivnaresh-api.onrender.com') ? '' : rawApiBase.replace(/\/+$/, '');
 
+const isGeminiEndpoint = (path: string): boolean =>
+  path.startsWith('/api/ai-studio/') ||
+  path.startsWith('/api/ai/') ||
+  path.startsWith('/api/description/generate');
+
+const isHostedBrowserOrigin = (): boolean =>
+  typeof window !== 'undefined' &&
+  window.location.hostname !== 'localhost' &&
+  window.location.hostname !== '127.0.0.1';
+
 export function getApiUrl(path: string): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  // Route Gemini endpoints to same-origin Vercel (US-East iad1) so Render geo-blocks don't trigger
+  if (isGeminiEndpoint(cleanPath) && isHostedBrowserOrigin()) {
+    return cleanPath;
+  }
   return API_BASE && cleanPath.startsWith('/api') ? `${API_BASE}${cleanPath}` : cleanPath;
 }
 
@@ -509,6 +523,19 @@ async function request<T>(url: string, init?: RequestInit, retries = 4): Promise
         throw err;
       }
       if (err instanceof ApiError) {
+        // If Render returns a Gemini geo-block error, fall back once to same-origin Vercel (/api/...)
+        const cleanPath = url.startsWith('/') ? url : `/${url}`;
+        if (
+          !url.startsWith('http') &&
+          targetUrl !== cleanPath &&
+          err.message.toLowerCase().includes('location is not supported')
+        ) {
+          const fallbackRes = await fetch(cleanPath, { ...init, headers, signal: init?.signal || AbortSignal.timeout(timeoutMs) });
+          const fallbackData = await fallbackRes.json().catch(() => null);
+          if (fallbackRes.ok) return fallbackData as T;
+          const fallbackMsg = (fallbackData && (fallbackData.message || fallbackData.error)) || `Request failed (${fallbackRes.status})`;
+          throw new ApiError(fallbackMsg, fallbackRes.status);
+        }
         // Do not retry predictable client errors (400-499) or explicit 500 JSON responses; DO retry 429 & 502/503/504
         if (err.status !== 429 && err.status !== 502 && err.status !== 503 && err.status !== 504) {
           throw err;
