@@ -1291,31 +1291,26 @@ app.use('/uploads', async (req, res, next) => {
     if (fsSync.existsSync(candidate3) && fsSync.statSync(candidate3).isFile()) {
       return res.sendFile(candidate3, { maxAge: '7d' });
     }
-    // Fallback: If local file was deleted by a cloud redeploy, redirect to permanent hosted CDN (skip dead imgbb)!
+    // Fallback: If local file was deleted by a cloud redeploy, redirect to permanent hosted CDN!
     const hosted = await readHosted();
     const remoteUrl = hosted.uploads?.[filename] || hosted.models?.[filename];
-    if (remoteUrl && typeof remoteUrl === 'string' && !remoteUrl.includes('ibb.co') && !remoteUrl.includes('imgbb.com')) {
+    if (remoteUrl && typeof remoteUrl === 'string' && /^https?:\/\//i.test(remoteUrl)) {
       return res.redirect(302, remoteUrl);
     }
-    // Fallback 2: Retrieve persistent dataUrl buffer from MongoDB user_uploads or admin_delivery_files
+    // Fallback 2: Retrieve persistent dataUrl or external URL (doc.remoteUrl / doc.url) from MongoDB user_uploads or admin_delivery_files
     try {
       const db = await getMongoDb();
       if (db) {
         let doc = await db.collection('user_uploads').findOne({
           $or: [{ id: filename }, { url: `/uploads/${filename}` }]
         });
-        if (doc?.remoteUrl && /^https?:\/\//i.test(doc.remoteUrl) && !doc.remoteUrl.includes('ibb.co') && !doc.remoteUrl.includes('imgbb.com')) {
-          return res.redirect(302, doc.remoteUrl);
-        }
-        if (!doc || !doc.dataUrl) {
-          doc = await db.collection('admin_delivery_files').findOne({
+        if (!doc || (!doc.dataUrl && !/^https?:\/\//i.test(doc.remoteUrl || doc.url || ''))) {
+          const deliveryDoc = await db.collection('admin_delivery_files').findOne({
             $or: [{ id: filename }, { url: `/uploads/${filename}` }]
           });
-          if (doc?.remoteUrl && /^https?:\/\//i.test(doc.remoteUrl) && !doc.remoteUrl.includes('ibb.co') && !doc.remoteUrl.includes('imgbb.com')) {
-            return res.redirect(302, doc.remoteUrl);
-          }
+          if (deliveryDoc) doc = deliveryDoc;
         }
-        if (doc && doc.dataUrl) {
+        if (doc?.dataUrl) {
           const m = /^data:(image\/[a-z0-9+.-]+);base64,(.+)$/i.exec(doc.dataUrl);
           if (m) {
             const buf = Buffer.from(m[2], 'base64');
@@ -1324,6 +1319,10 @@ app.use('/uploads', async (req, res, next) => {
             res.set('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, stale-while-revalidate=86400');
             return res.send(buf);
           }
+        }
+        const docUrl = [doc?.remoteUrl, doc?.url].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
+        if (docUrl) {
+          return res.redirect(302, docUrl);
         }
       }
     } catch { }
