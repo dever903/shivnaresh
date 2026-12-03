@@ -84,13 +84,13 @@ export default function About() {
   }, []);
 
   return (
-    <div className={`min-h-screen overflow-x-hidden ${isLight ? 'bg-[#756357] text-[#F5F2EC]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'}`}>
+    <div className={`min-h-screen overflow-x-clip ${isLight ? 'bg-[#756357] text-[#F5F0E7]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'}`}>
       {/* Navigation Header */}
       <header className={`sticky top-0 z-50 border-b transition-all duration-200 ${
         isLight
           ? scrolled
-            ? 'border-gray-300 bg-white/95 backdrop-blur-xl shadow-sm'
-            : 'border-gray-200 bg-white/80 backdrop-blur-md'
+            ? 'border-[#C9A468]/35 bg-[#756357]/95 backdrop-blur-xl shadow-sm'
+            : 'border-[#C9A468]/25 bg-[#756357]/85 backdrop-blur-md'
           : scrolled
           ? 'edge-light border-white/20 bg-[var(--ink-0,#0C0C0E)]/95 backdrop-blur-xl shadow-lg'
           : 'edge-light border-white/10 bg-[var(--ink-0,#0C0C0E)]/80 backdrop-blur-md'
@@ -100,11 +100,11 @@ export default function About() {
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e5373f] text-xs font-semibold text-white">
               SN
             </span>
-            <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-gray-900' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
+            <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
               Shiv-Naresh
             </span>
             <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium border ${
-              isLight ? 'text-[#9e1c23] bg-[#e5373f]/10 border-[#9e1c23]/25' : 'text-[var(--accent,#C9A468)] bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25'
+              isLight ? 'text-[#E7CFA4] bg-[#263B32] border-[#C9A468]/30' : 'text-[var(--accent,#C9A468)] bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25'
             }`}>
               About
             </span>
@@ -114,7 +114,7 @@ export default function About() {
             <button
               type="button"
               onClick={toggleTheme}
-              className={`key-press rounded-lg border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight ? 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100' : 'border-white/10 bg-white/5 text-white/70 hover:text-white'}`}
+              className={`key-press rounded-lg border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight ? 'border-[#C9A468]/30 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4A3E36]' : 'border-white/10 bg-white/5 text-white/70 hover:text-white'}`}
               title="Toggle theme"
             >
               {isLight ? <Moon size={15} /> : <Sun size={15} />}
@@ -134,26 +134,23 @@ export default function About() {
       <main className="mx-auto max-w-5xl px-4 sm:px-6 py-12 sm:py-16">
         {/* Hero Section */}
         <div className="stagger-item text-center space-y-3">
-          <p className={`text-xs font-semibold ${isLight ? 'text-[#9e1c23]' : 'text-[var(--accent,#C9A468)]'}`}>
+          <p className={`text-xs font-semibold ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
             Engineering & background
           </p>
           <h1 className="text-3xl font-medium tracking-tight sm:text-4xl">
             About the Developer & the Studio
           </h1>
-          <p className={`mx-auto max-w-2xl text-xs sm:text-sm leading-relaxed ${isLight ? 'text-slate-900/85' : 'opacity-75'}`}>
+          <p className={`mx-auto max-w-2xl text-xs sm:text-sm leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
             Shiv-Naresh AI Studio was built to streamline athletic apparel previews through realistic fitting, multi-angle poses, and bespoke team kit production.
           </p>
         </div>
 
         {/* Developer Profile Card */}
-        <div className={`stagger-item mt-12 overflow-hidden rounded-2xl border transition-colors shadow-sm ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-          borderColor: isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)',
-          backgroundColor: isLight ? '#f9fafb' : undefined
-        }}>
+        <div className={`stagger-item mt-12 overflow-hidden rounded-2xl border transition-colors shadow-sm ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
           <div className="grid md:grid-cols-3 gap-8 p-6 sm:p-10 items-center">
             {/* Developer Image */}
             <div className="flex flex-col items-center text-center">
-              <div className={`relative h-44 w-44 overflow-hidden rounded-2xl border bg-black/40 ${isLight ? 'border-[#e5373f]/40' : 'border-[var(--accent,#C9A468)]/40'}`}>
+              <div className={`relative h-44 w-44 overflow-hidden rounded-2xl border bg-black/40 ${isLight ? 'border-[#C9A468]/40' : 'border-[var(--accent,#C9A468)]/40'}`}>
                 {profile.avatar ? (
                   <img
                     src={profile.avatar}
@@ -167,7 +164,7 @@ export default function About() {
                   </div>
                 )}
               </div>
-              <span className="mt-3 rounded px-2.5 py-0.5 text-[10px] font-medium text-emerald-600 bg-emerald-500/10 border border-emerald-500/20">
+              <span className={`mt-3 rounded px-2.5 py-0.5 text-[10px] font-medium border ${isLight ? 'text-emerald-300 bg-[#263B32] border-[#C9A468]/30' : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'}`}>
                 Full-Stack Architect
               </span>
             </div>
@@ -176,37 +173,31 @@ export default function About() {
             <div className="md:col-span-2 space-y-4 min-w-0">
               <div>
                 <h2 className="text-xl font-semibold tracking-tight">{profile.name}</h2>
-                <p className={`text-xs font-medium mt-0.5 ${isLight ? 'text-[#e5373f]' : 'text-[var(--accent,#C9A468)]'}`}>
+                <p className={`text-xs font-medium mt-0.5 ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
                   {profile.degree} &middot; {profile.year}
                 </p>
-                <div className="flex items-center gap-1.5 text-xs opacity-75 mt-1 font-normal">
-                  <GraduationCap size={14} className="shrink-0 text-gray-500" />
+                <div className={`flex items-center gap-1.5 text-xs mt-1 font-normal ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
+                  <GraduationCap size={14} className={`shrink-0 ${isLight ? 'text-[#E7CFA4]' : 'text-gray-500'}`} />
                   <span>{profile.college}</span>
                 </div>
               </div>
 
-              <p className="text-xs leading-relaxed opacity-80 pt-2 border-t"style={{ borderColor: isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)' }}>
+              <p className={`text-xs leading-relaxed pt-2 border-t ${isLight ? 'text-[#F5F0E7]/85 border-[#C9A468]/20' : 'opacity-80 border-white/10'}`}>
                 {profile.bio}
               </p>
 
               {/* Verified Contact Details Grid */}
               <div className="grid sm:grid-cols-2 gap-3 pt-2">
-                <div className={`rounded-xl border p-3 text-xs min-w-0 ${!isLight ? 'edge-light bg-[var(--ink-2,#1C1C22)]' : ''}`} style={{
-                  borderColor: isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)',
-                  backgroundColor: isLight ? '#ffffff' : undefined
-                }}>
-                  <p className="text-[11px] font-medium text-gray-500">Direct email</p>
-                  <a href={`mailto:${profile.email}`} data-cursor="OPEN"className={`link-border-draw font-medium truncate block mt-0.5 ${isLight ? 'text-[#e5373f]' : 'text-[var(--accent,#C9A468)]'}`}>
+                <div className={`rounded-xl border p-3 text-xs min-w-0 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-2,#1C1C22)] border-white/10'}`}>
+                  <p className={`text-[11px] font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'text-gray-500'}`}>Direct email</p>
+                  <a href={`mailto:${profile.email}`} data-cursor="OPEN"className={`link-border-draw font-medium truncate block mt-0.5 ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
                     {profile.email}
                   </a>
                 </div>
 
-                <div className={`rounded-xl border p-3 text-xs min-w-0 ${!isLight ? 'edge-light bg-[var(--ink-2,#1C1C22)]' : ''}`} style={{
-                  borderColor: isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)',
-                  backgroundColor: isLight ? '#ffffff' : undefined
-                }}>
-                  <p className="text-[11px] font-medium text-gray-500">Direct phone</p>
-                  <a href={`tel:${profile.mobile}`} data-cursor="OPEN"className="link-border-draw font-medium text-emerald-500 block mt-0.5">
+                <div className={`rounded-xl border p-3 text-xs min-w-0 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-2,#1C1C22)] border-white/10'}`}>
+                  <p className={`text-[11px] font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'text-gray-500'}`}>Direct phone</p>
+                  <a href={`tel:${profile.mobile}`} data-cursor="OPEN"className="link-border-draw font-medium text-emerald-400 block mt-0.5">
                     +91 {profile.mobile}
                   </a>
                 </div>
@@ -225,8 +216,9 @@ export default function About() {
                 <a
                   href="/contact"
                   data-cursor="OPEN"
-                  className="key-press link-border-draw inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
-                  style={{ borderColor: isLight ? '#d1d5db' : 'rgba(255,255,255,0.2)' }}
+                  className={`key-press link-border-draw inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
+                    isLight ? 'border-[#C9A468]/30 text-[#F5F0E7] hover:bg-[#4A3E36]' : 'border-white/20'
+                  }`}
                 >
                   Contact desk &rarr;
                 </a>
@@ -237,41 +229,32 @@ export default function About() {
 
         {/* Brand Story Section */}
         <div className="mt-14 grid gap-6 md:grid-cols-3">
-          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-            borderColor: isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)',
-            backgroundColor: isLight ? '#ffffff' : undefined
-          }}>
-            <div className="w-8 h-8 rounded-lg bg-red-500/10 text-[#e5373f] flex items-center justify-center">
+          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isLight ? 'bg-[#263B32] text-[#ff8a8e]' : 'bg-red-500/10 text-[#e5373f]'}`}>
               <Activity size={16} />
             </div>
             <h3 className="text-sm font-semibold">Athletic garment fit</h3>
-            <p className="text-xs leading-relaxed opacity-75">
+            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
               Engineered to preserve the fabric drape, seam alignment, and contours of technical activewear and team jerseys on athletic body models.
             </p>
           </div>
 
-          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-            borderColor: isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)',
-            backgroundColor: isLight ? '#ffffff' : undefined
-          }}>
-            <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center">
+          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isLight ? 'bg-[#263B32] text-blue-300' : 'bg-blue-500/10 text-blue-500'}`}>
               <Layers size={16} />
             </div>
             <h3 className="text-sm font-semibold">5-Pose multi-angle sequence</h3>
-            <p className="text-xs leading-relaxed opacity-75">
+            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
               Generate full front view, side profile, rear view, and action angles to preview complete uniform sets before production.
             </p>
           </div>
 
-          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-            borderColor: isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)',
-            backgroundColor: isLight ? '#ffffff' : undefined
-          }}>
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isLight ? 'bg-[#263B32] text-emerald-300' : 'bg-emerald-500/10 text-emerald-600'}`}>
               <CheckCircle size={16} />
             </div>
             <h3 className="text-sm font-semibold">Master tailor verification</h3>
-            <p className="text-xs leading-relaxed opacity-75">
+            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
               Bespoke orders are reviewed and processed directly with our master tailors within a 24 to 48-hour delivery window.
             </p>
           </div>

@@ -41,13 +41,13 @@ export default function Terms() {
   }, []);
 
   return (
-    <div className={`min-h-screen overflow-x-hidden ${isLight ? 'bg-[#756357] text-[#F5F2EC]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'}`}>
+    <div className={`min-h-screen overflow-x-clip ${isLight ? 'bg-[#756357] text-[#F5F0E7]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'}`}>
       {/* Header */}
       <header className={`sticky top-0 z-50 border-b transition-all duration-200 ${
         isLight
           ? scrolled
-            ? 'border-gray-300 bg-white/95 backdrop-blur-xl shadow-sm'
-            : 'border-gray-200 bg-white/80 backdrop-blur-md'
+            ? 'border-[#C9A468]/35 bg-[#756357]/95 backdrop-blur-xl shadow-sm'
+            : 'border-[#C9A468]/25 bg-[#756357]/85 backdrop-blur-md'
           : scrolled
           ? 'edge-light border-white/20 bg-[var(--ink-0,#0C0C0E)]/95 backdrop-blur-xl shadow-lg'
           : 'edge-light border-white/10 bg-[var(--ink-0,#0C0C0E)]/80 backdrop-blur-md'
@@ -57,11 +57,11 @@ export default function Terms() {
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#e5373f] text-xs font-black tracking-widest text-white shadow-lg">
               SN
             </span>
-            <span className={`truncate text-sm sm:text-base font-extrabold uppercase tracking-[0.16em] sm:tracking-[0.2em] ${isLight ? 'text-gray-900' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
+            <span className={`truncate text-sm sm:text-base font-extrabold uppercase tracking-[0.16em] sm:tracking-[0.2em] ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
               Shiv-Naresh
             </span>
             <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase ${
-              isLight ? 'bg-[#e5373f]/15 border-[#9e1c23]/30 text-[#9e1c23]' : 'bg-[var(--accent,#C9A468)]/15 border-[var(--accent,#C9A468)]/35 text-[var(--accent,#C9A468)]'
+              isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#E7CFA4]' : 'bg-[var(--accent,#C9A468)]/15 border-[var(--accent,#C9A468)]/35 text-[var(--accent,#C9A468)]'
             }`}>
               Terms
             </span>
@@ -71,7 +71,7 @@ export default function Terms() {
             <button
               type="button"
               onClick={toggleTheme}
-              className={`key-press rounded-full border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight ? 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100' : 'border-white/10 bg-white/5 text-white/70 hover:text-white'}`}
+              className={`key-press rounded-full border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight ? 'border-[#C9A468]/30 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4A3E36]' : 'border-white/10 bg-white/5 text-white/70 hover:text-white'}`}
               title="Toggle Dark / Light Mode"
             >
               {isLight ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
@@ -91,29 +91,29 @@ export default function Terms() {
       <main className="mx-auto max-w-4xl px-4 sm:px-6 py-12 sm:py-16">
         <div className="stagger-item space-y-4">
           <span className={`inline-block rounded-full border px-3.5 py-1 text-xs font-semibold uppercase tracking-wider ${
-            isLight ? 'bg-[#e5373f]/15 border-[#9e1c23]/30 text-[#9e1c23]' : 'bg-[var(--accent,#C9A468)]/15 border-[var(--accent,#C9A468)]/30 text-[var(--accent,#C9A468)]'
+            isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#E7CFA4]' : 'bg-[var(--accent,#C9A468)]/15 border-[var(--accent,#C9A468)]/30 text-[var(--accent,#C9A468)]'
           }`}>
             Platform Policies
           </span>
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
             Terms of Service & Platform Policies
           </h1>
-          <p className={`text-xs ${isLight ? 'text-slate-900/80' : 'opacity-60'}`}>
+          <p className={`text-xs ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-60'}`}>
             Last Updated: November 2026 &middot; Effective immediately for all registered accounts and purchasers.
           </p>
         </div>
 
         {/* Highlighted Policy Alert: Strict No-Refund */}
         <div className={`stagger-item mt-10 rounded-2xl border p-6 space-y-2 ${
-          isLight ? 'border-red-700/40 bg-red-900/10 text-red-950' : 'edge-light border-red-500/40 bg-red-500/10'
+          isLight ? 'border-red-400/40 bg-[#263B32] text-[#F5F0E7]' : 'edge-light border-red-500/40 bg-red-500/10'
         }`}>
           <div className={`flex items-center gap-2 font-semibold text-sm uppercase tracking-wider ${
-            isLight ? 'text-red-900' : 'text-red-500'
+            isLight ? 'text-red-300' : 'text-red-500'
           }`}>
             <AlertTriangle className="h-4 w-4" />
             <span>Strict no-refund policy</span>
           </div>
-          <p className="text-xs leading-relaxed opacity-90">
+          <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/85' : 'opacity-90'}`}>
             All purchases, subscription plan activations, on-demand packages, and studio credit allocations are non-refundable once approved or activated. Digital computing power, generation pipelines, and server allocations are assigned immediately upon transaction submission.
           </p>
         </div>
@@ -121,16 +121,13 @@ export default function Terms() {
         {/* Section 1: Third-Party Infrastructure & Manual Fulfillment Guarantee */}
         <div className="mt-10 space-y-8 text-xs leading-relaxed">
           <section className="stagger-item space-y-3">
-            <h2 className={`text-lg font-bold tracking-tight ${isLight ? 'text-emerald-950' : 'text-emerald-400'}`}>
+            <h2 className={`text-lg font-bold tracking-tight ${isLight ? 'text-[#E7CFA4]' : 'text-emerald-400'}`}>
               1. Third-Party Neural Computing & Support Team SLA Guarantee
             </h2>
-            <p className="opacity-80">
+            <p className={isLight ? 'text-[#F5F0E7]/85' : 'opacity-80'}>
               Shiv-Naresh AI Studio leverages third-party neural network model providers and distributed high-end GPU clusters (including Fashn.ai infrastructure) to generate virtual try-ons and video motion.
             </p>
-            <div className={`rounded-2xl border p-4 backdrop-blur-sm space-y-2 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-              borderColor: isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)',
-              backgroundColor: isLight ? '#f9fafb' : undefined
-            }}>
+            <div className={`rounded-2xl border p-4 backdrop-blur-sm space-y-2 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
               <p className="font-semibold text-xs flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-500" />
                 <span>The Shiv-Naresh Support Guarantee:</span>
@@ -207,10 +204,10 @@ export default function Terms() {
 
           {/* Section 7: Client Verification & Responsibility */}
           <section className={`space-y-3 rounded-2xl border p-5 ${
-            isLight ? 'border-amber-800/35 bg-amber-900/10 text-amber-950' : 'border-amber-500/30 bg-amber-500/5'
+            isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7]' : 'border-amber-500/30 bg-amber-500/5'
           }`}>
             <h2 className={`text-lg font-bold tracking-tight flex items-center gap-2 ${
-              isLight ? 'text-amber-950' : 'text-amber-500'
+              isLight ? 'text-[#E7CFA4]' : 'text-amber-500'
             }`}>
               <ShieldCheck className="h-5 w-5" />
               <span>7. Client Verification &amp; Responsibility</span>
@@ -218,19 +215,16 @@ export default function Terms() {
             <p className="opacity-90 font-medium">
               All files, photos, videos, and zip files sent by Admin must be checked and approved by the user before use or printing. Shiv-Naresh is not responsible for any printing, fabric, or business loss if the user uses the files without checking. Any correction must be reported within 24 hours of delivery.
             </p>
-            <p className="text-[11px] opacity-80 leading-relaxed">
+            <p className={`text-[11px] leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-80'}`}>
               Upon the expiration of the 24-hour review window from asset dispatch, all delivered files are deemed definitively accepted, verified, and approved by the client. The studio disclaims all liability for downstream manufacturing, printing, garment fabrication, or marketing costs incurred from unverified file usage.
             </p>
           </section>
         </div>
 
         {/* Acceptance Callout Box */}
-        <div className={`stagger-item mt-12 rounded-3xl border p-6 sm:p-8 text-center space-y-4 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-          borderColor: isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)',
-          backgroundColor: isLight ? '#f9fafb' : undefined
-        }}>
+        <div className={`stagger-item mt-12 rounded-3xl border p-6 sm:p-8 text-center space-y-4 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
           <h3 className="text-base font-bold">Have Questions Regarding Our Terms?</h3>
-          <p className="text-xs opacity-70 max-w-lg mx-auto">
+          <p className={`text-xs max-w-lg mx-auto ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-70'}`}>
             Our legal and customer support desk is available to clarify any aspect of our service agreements, quotas, or manual fulfillment process.
           </p>
           <div className="flex flex-wrap justify-center gap-3">
@@ -246,8 +240,9 @@ export default function Terms() {
               target="_blank"
               rel="noreferrer"
               data-cursor="OPEN"
-              className="key-press link-border-draw rounded-full border px-6 py-2.5 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
-              style={{ borderColor: isLight ? '#d1d5db' : 'rgba(255,255,255,0.2)' }}
+              className={`key-press link-border-draw rounded-full border px-6 py-2.5 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
+                isLight ? 'border-[#C9A468]/30 text-[#F5F0E7] hover:bg-[#4A3E36]' : 'border-white/20'
+              }`}
             >
               Chat on WhatsApp
             </a>

@@ -849,15 +849,15 @@ export default function Pricing() {
               SN
             </span>
             <div className="flex flex-col">
-              <span className={`text-sm font-semibold tracking-wider ${isLight ? 'text-gray-900' : 'text-[var(--text-hi,#F5F2EC)]'
+              <span className={`text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'
                 }`}>
                 Shiv-Naresh
               </span>
-              <span className={`text-[10px] font-semibold -mt-0.5 ${isLight ? 'text-[#9e1c23]' : 'text-[var(--accent,#C9A468)]'}`}>
+              <span className={`text-[10px] font-semibold -mt-0.5 ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
                 Studio
               </span>
             </div>
-            <span className={`rounded px-2 py-0.5 text-[10px] font-semibold hidden sm:inline-block ml-1 border ${isLight ? 'bg-[#e5373f]/15 border-[#9e1c23]/30 text-[#9e1c23]' : 'bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25 text-[var(--accent,#C9A468)]'
+            <span className={`rounded px-2 py-0.5 text-[10px] font-semibold hidden sm:inline-block ml-1 border ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#E7CFA4]' : 'bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25 text-[var(--accent,#C9A468)]'
               }`}>
               Pricing
             </span>
@@ -868,7 +868,7 @@ export default function Pricing() {
               type="button"
               onClick={toggleTheme}
               className={`key-press rounded-lg border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight
-                ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                ? 'border-[#C9A468]/30 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4A3E36]'
                 : 'border-white/10 bg-white/5 text-white/70 hover:text-white'
                 }`}
               title="Toggle theme"
@@ -888,14 +888,14 @@ export default function Pricing() {
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-18">
         {/* Header */}
         <div className="text-center max-w-3xl mx-auto mb-14">
-          <p className={`text-xs font-semibold mb-3 ${isLight ? 'text-[#9e1c23]' : 'text-[var(--accent,#C9A468)]'}`}>
+          <p className={`text-xs font-semibold mb-3 ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
             Sportswear studio plans
           </p>
-          <h1 className={`text-3xl sm:text-4xl lg:text-5xl font-medium tracking-tight mb-4 ${isLight ? 'text-slate-950' : 'text-white'
+          <h1 className={`text-3xl sm:text-4xl lg:text-5xl font-medium tracking-tight mb-4 ${isLight ? 'text-[#F5F0E7]' : 'text-white'
             }`}>
             Plans for squad kits and seasonal collections
           </h1>
-          <p className={`text-sm sm:text-base max-w-2xl mx-auto leading-relaxed ${isLight ? 'text-slate-900/85' : 'text-slate-300 opacity-75'
+          <p className={`text-sm sm:text-base max-w-2xl mx-auto leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-300 opacity-75'
             }`}>
             High-resolution photorealistic photoshoot poses (1 photoshoot = 6 poses) and cinematic motion videos with commercial licensing.
           </p>
@@ -931,14 +931,14 @@ export default function Pricing() {
                 className={`relative rounded-2xl p-6 flex flex-col justify-between transition-colors border h-full ${
                   isCurrentPlan
                     ? isLight
-                      ? 'bg-emerald-50/90 border-emerald-600 shadow-sm ring-1 ring-emerald-600'
+                      ? 'bg-[#263B32] border-[#C9A468] shadow-sm ring-1 ring-[#C9A468]/50'
                       : 'edge-light bg-emerald-950/20 border-emerald-500/60 shadow-sm ring-1 ring-emerald-500/40'
                     : plan.featured
                       ? isLight
-                        ? 'bg-white border-[var(--accent,#C9A468)] shadow-sm ring-1 ring-[var(--accent,#C9A468)]'
+                        ? 'bg-[#5E4F45] border-[#C9A468] shadow-sm ring-1 ring-[#C9A468]/60'
                         : 'edge-light bg-[var(--ink-1,#141418)] border-[var(--accent,#C9A468)]/60 shadow-sm'
                       : isLight
-                        ? 'bg-white border-gray-200 shadow-sm'
+                        ? 'bg-[#5E4F45] border-[#C9A468]/30 shadow-sm'
                         : 'edge-light bg-[var(--ink-1,#141418)] border-white/10 shadow-sm'
                   }`}
               >
@@ -959,30 +959,30 @@ export default function Pricing() {
                 <div>
                   <div className="mb-4 min-h-[84px]">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className={`text-xl font-bold tracking-wide mb-1 ${isLight ? 'text-gray-900' : 'text-white'}`}>{plan.name}</h3>
+                      <h3 className={`text-xl font-bold tracking-wide mb-1 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>{plan.name}</h3>
                       {isDeactivated && (
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-500 font-bold uppercase shrink-0">
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-400 font-bold uppercase shrink-0">
                           Deactivated
                         </span>
                       )}
                     </div>
-                    <p className={`text-xs min-h-[36px] leading-relaxed ${isLight ? 'text-gray-600' : 'text-slate-400'}`}>{plan.tagline}</p>
+                    <p className={`text-xs min-h-[36px] leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}`}>{plan.tagline}</p>
                   </div>
 
                   {/* Price Block */}
-                  <div className={`py-5 border-y mb-5 ${isLight ? 'border-gray-200' : 'border-slate-800/80'}`}>
+                  <div className={`py-5 border-y mb-5 ${isLight ? 'border-[#C9A468]/25' : 'border-slate-800/80'}`}>
                     <div className="flex items-baseline gap-1">
-                      <span className={`text-3xl sm:text-4xl font-extrabold ${isLight ? 'text-gray-900' : 'text-white'}`}>
+                      <span className={`text-3xl sm:text-4xl font-extrabold ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>
                         ${plan.priceUSD}
                       </span>
-                      <span className={`text-xs font-semibold ${isLight ? 'text-gray-600' : 'text-slate-400'}`}>/ month</span>
+                      <span className={`text-xs font-semibold ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}`}>/ month</span>
                     </div>
                     {plan.priceUSD > 0 ? (
-                      <p className={`text-xs font-semibold mt-1 flex items-center gap-1 ${isLight ? 'text-amber-800' : 'text-amber-400/90'}`}>
-                        ≈ ₹{inrPrice.toLocaleString('en-IN')} INR {plan.priceINR && plan.priceINR > 0 ? <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${isLight ? 'bg-amber-100 text-amber-900' : 'bg-amber-500/10 text-amber-500'}`}>Fixed INR</span> : <span className={isLight ? 'text-gray-600 font-normal' : 'text-slate-500 font-normal'}>(@ ₹{usdToInrRate}/USD live)</span>}
+                      <p className={`text-xs font-semibold mt-1 flex items-center gap-1 ${isLight ? 'text-[#E7CFA4]' : 'text-amber-400/90'}`}>
+                        ≈ ₹{inrPrice.toLocaleString('en-IN')} INR {plan.priceINR && plan.priceINR > 0 ? <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${isLight ? 'bg-[#263B32] text-[#E7CFA4] border border-[#C9A468]/30' : 'bg-amber-500/10 text-amber-500'}`}>Fixed INR</span> : <span className={isLight ? 'text-[#F5F0E7]/75 font-normal' : 'text-slate-500 font-normal'}>(@ ₹{usdToInrRate}/USD live)</span>}
                       </p>
                     ) : (
-                      <p className={`text-xs font-semibold mt-1 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>100% Free Signup Forever</p>
+                      <p className={`text-xs font-semibold mt-1 ${isLight ? 'text-emerald-300' : 'text-emerald-400'}`}>100% Free Signup Forever</p>
                     )}
                   </div>
 
@@ -1005,51 +1005,51 @@ export default function Pricing() {
                   >
                     <div className="flip-card-inner">
                       {/* Front: Quotas */}
-                      <div className={`flip-card-front absolute inset-0 flex flex-col justify-between rounded-xl p-3.5 border text-xs ${isLight ? 'bg-gray-50 border-gray-200 text-slate-800' : 'bg-black/40 border-white/10 text-slate-300'
+                      <div className={`flip-card-front absolute inset-0 flex flex-col justify-between rounded-xl p-3.5 border text-xs ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#F5F0E7]' : 'bg-black/40 border-white/10 text-slate-300'
                         }`}>
                         <div className="space-y-2">
                           <div className="flex justify-between items-start gap-2 py-0.5">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Photoshoots:</span>
-                            <span className={`font-semibold text-right text-xs max-w-[60%] ${isLight ? 'text-gray-900' : 'text-slate-200'}`}>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Photoshoots:</span>
+                            <span className={`font-semibold text-right text-xs max-w-[60%] ${isLight ? 'text-[#F5F0E7]' : 'text-slate-200'}`}>
                               {plan.specs.photoshoots || plan.specs.models}
                             </span>
                           </div>
                           <div className="flex justify-between items-start gap-2 py-0.5">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Videos:</span>
-                            <span className={`font-semibold text-right ${isLight ? 'text-gray-900' : 'text-slate-200'}`}>{plan.specs.videos}</span>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Videos:</span>
+                            <span className={`font-semibold text-right ${isLight ? 'text-[#F5F0E7]' : 'text-slate-200'}`}>{plan.specs.videos}</span>
                           </div>
                           <div className="flex justify-between items-start gap-2 py-0.5">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Credits:</span>
-                            <span className={`font-bold text-right ${isLight ? 'text-[#b91c1c]' : 'text-[var(--accent,#C9A468)]'}`}>{plan.specs.credits}</span>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Credits:</span>
+                            <span className={`font-bold text-right ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>{plan.specs.credits}</span>
                           </div>
                         </div>
-                        <p className={`text-[10px] font-mono uppercase tracking-[0.12em] text-right ${isLight ? 'text-gray-500' : 'text-[var(--accent,#C9A468)]/80'}`}>
+                        <p className={`text-[10px] font-mono uppercase tracking-[0.12em] text-right ${isLight ? 'text-[#E7CFA4]/80' : 'text-[var(--accent,#C9A468)]/80'}`}>
                           Tap / hover for specs &rarr;
                         </p>
                       </div>
 
                       {/* Back: Turnaround, Resolution & Pose Specs */}
-                      <div className={`flip-card-back absolute inset-0 flex flex-col justify-between rounded-xl p-3.5 border text-xs ${isLight ? 'bg-white border-gray-300 text-slate-900' : 'edge-light bg-[var(--ink-2,#1C1C22)] border-[var(--accent,#C9A468)]/40 text-slate-200'
+                      <div className={`flip-card-back absolute inset-0 flex flex-col justify-between rounded-xl p-3.5 border text-xs ${isLight ? 'bg-[#4A3E36] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-2,#1C1C22)] border-[var(--accent,#C9A468)]/40 text-slate-200'
                         }`}>
                         <div className="space-y-1.5">
                           <div className="flex justify-between items-center gap-2">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Turnaround:</span>
-                            <span className={`font-semibold text-right ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>{plan.specs.delivery}</span>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Turnaround:</span>
+                            <span className={`font-semibold text-right ${isLight ? 'text-emerald-300' : 'text-emerald-400'}`}>{plan.specs.delivery}</span>
                           </div>
                           <div className="flex justify-between items-center gap-2">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Resolution:</span>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Resolution:</span>
                             <span className="font-semibold text-right">{plan.specs.resolution}</span>
                           </div>
                           <div className="flex justify-between items-center gap-2">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Poses / Shoot:</span>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Poses / Shoot:</span>
                             <span className="font-semibold text-right">5–6 Multi-Angle</span>
                           </div>
                           <div className="flex justify-between items-center gap-2">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Support:</span>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Support:</span>
                             <span className="font-semibold text-right truncate max-w-[58%]">{plan.specs.support}</span>
                           </div>
                         </div>
-                        <p className={`text-[10px] font-mono uppercase tracking-[0.12em] text-right ${isLight ? 'text-gray-500' : 'text-[var(--accent,#C9A468)]/80'}`}>
+                        <p className={`text-[10px] font-mono uppercase tracking-[0.12em] text-right ${isLight ? 'text-[#E7CFA4]/80' : 'text-[var(--accent,#C9A468)]/80'}`}>
                           &larr; Back to quotas
                         </p>
                       </div>
@@ -1063,7 +1063,7 @@ export default function Pricing() {
                       aria-expanded={Boolean(expandedPlans[plan.id])}
                       onClick={() => setExpandedPlans((prev) => ({ ...prev, [plan.id]: !prev[plan.id] }))}
                       className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5373f] ${isLight
-                        ? 'border-gray-200 bg-gray-100 hover:bg-gray-200 text-gray-800'
+                        ? 'border-[#C9A468]/30 bg-[#263B32] hover:bg-[#4A3E36] text-[#F5F0E7]'
                         : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-300'
                         }`}
                     >
@@ -1076,20 +1076,20 @@ export default function Pricing() {
                         }`}
                     >
                       <div className="overflow-hidden">
-                        <div className={`pt-3 border-t space-y-2 text-xs ${isLight ? 'border-gray-200' : 'border-white/10'}`}>
+                        <div className={`pt-3 border-t space-y-2 text-xs ${isLight ? 'border-[#C9A468]/25' : 'border-white/10'}`}>
                           <div className="flex justify-between items-center py-0.5">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Turnaround:</span>
-                            <span className={`font-medium text-right ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>{plan.specs.delivery}</span>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Turnaround:</span>
+                            <span className={`font-medium text-right ${isLight ? 'text-emerald-300' : 'text-emerald-400'}`}>{plan.specs.delivery}</span>
                           </div>
                           <div className="flex justify-between items-center py-0.5">
-                            <span className={isLight ? 'text-gray-600' : 'text-slate-400'}>Resolution:</span>
-                            <span className={`font-medium text-right ${isLight ? 'text-gray-900' : 'text-slate-200'}`}>{plan.specs.resolution}</span>
+                            <span className={isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}>Resolution:</span>
+                            <span className={`font-medium text-right ${isLight ? 'text-[#F5F0E7]' : 'text-slate-200'}`}>{plan.specs.resolution}</span>
                           </div>
                           <div className="pt-2 space-y-2">
-                            <p className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-gray-600' : 'text-slate-400'}`}>Full Specifications</p>
+                            <p className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-[#E7CFA4]' : 'text-slate-400'}`}>Full Specifications</p>
                             {plan.features.map((feat, idx) => (
-                              <div key={idx} className={`flex items-start gap-2 text-xs leading-relaxed ${isLight ? 'text-gray-700' : 'text-slate-300'}`}>
-                                <Check className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isLight ? 'text-amber-700' : 'text-amber-500'}`} />
+                              <div key={idx} className={`flex items-start gap-2 text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/85' : 'text-slate-300'}`}>
+                                <Check className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isLight ? 'text-[#E7CFA4]' : 'text-amber-500'}`} />
                                 <span>{feat}</span>
                               </div>
                             ))}
@@ -1102,8 +1102,10 @@ export default function Pricing() {
 
                 {/* Call to action */}
                 {isCurrentPlan ? (
-                  <div className="w-full py-3 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 bg-emerald-500/15 border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 shadow-sm cursor-default">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
+                  <div className={`w-full py-3 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border shadow-sm cursor-default ${
+                    isLight ? 'bg-[#4A3E36] border-[#C9A468]/40 text-emerald-300' : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                  }`}>
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
                     <span>Current Active Plan</span>
                   </div>
                 ) : isDeactivated ? (
@@ -1112,7 +1114,7 @@ export default function Pricing() {
                     <span>Plan Deactivated</span>
                   </div>
                 ) : isUltraUser ? (
-                  <div className={`w-full py-3 px-4 rounded-xl font-medium text-xs flex items-center justify-center gap-2 border cursor-default ${isLight ? 'bg-gray-100 border-gray-200 text-gray-500' : 'bg-white/5 border-white/10 text-white/40'
+                  <div className={`w-full py-3 px-4 rounded-xl font-medium text-xs flex items-center justify-center gap-2 border cursor-default ${isLight ? 'bg-[#4A3E36] border-[#C9A468]/30 text-[#F5F0E7]/75' : 'bg-white/5 border-white/10 text-white/40'
                     }`}>
                     <span>Included in your Ultra tier</span>
                   </div>
@@ -1123,8 +1125,8 @@ export default function Pricing() {
                     className={`btn-fill-swipe key-press w-full py-3 px-4 rounded-xl font-bold text-xs transition-colors flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${plan.featured
                       ? 'bg-[#e5373f] text-white shadow-lg shadow-[#e5373f]/25'
                       : plan.priceUSD === 0
-                        ? isLight ? 'bg-gray-100 text-gray-900 border border-gray-200' : 'bg-white/10 text-white border border-white/10'
-                        : isLight ? 'bg-gray-900 text-white' : 'bg-white text-gray-900'
+                        ? isLight ? 'bg-[#263B32] text-[#F5F0E7] border border-[#C9A468]/30 hover:bg-[#4A3E36]' : 'bg-white/10 text-white border border-white/10'
+                        : isLight ? 'bg-[#263B32] text-[#F5F0E7] border border-[#C9A468]/40 hover:bg-[#4A3E36]' : 'bg-white text-gray-900'
                       }`}
                   >
                     {plan.priceUSD === 0 ? 'Start Free Forever' : `Pay ₹${inrPrice.toLocaleString('en-IN')}`}
@@ -1137,37 +1139,37 @@ export default function Pricing() {
         </div>
 
         {/* Feature Comparison Highlights */}
-        <div className={`rounded-2xl border p-6 sm:p-8 mb-16 ${isLight ? 'bg-white border-gray-200 text-slate-900 shadow-sm' : 'bg-[#101014] border-white/10'
+        <div className={`rounded-2xl border p-6 sm:p-8 mb-16 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7] shadow-sm' : 'bg-[#101014] border-white/10'
           }`}>
           <div className="max-w-2xl mb-6">
-            <h3 className={`text-xl font-semibold mb-1 ${isLight ? 'text-gray-900' : 'text-white'}`}>Studio specs & guarantees</h3>
-            <p className={`text-xs ${isLight ? 'text-gray-600' : 'text-slate-400'}`}>Engineered for athletic performance apparel, team jerseys, and technical fabrics.</p>
+            <h3 className={`text-xl font-semibold mb-1 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>Studio specs & guarantees</h3>
+            <p className={`text-xs ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}`}>Engineered for athletic performance apparel, team jerseys, and technical fabrics.</p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            <div className={`p-4 rounded-xl border ${isLight ? 'bg-gray-50 border-gray-200' : 'bg-[#15151b] border-white/5'}`}>
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600 mb-3">
+            <div className={`p-4 rounded-xl border ${isLight ? 'bg-[#263B32] border-[#C9A468]/30' : 'bg-[#15151b] border-white/5'}`}>
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/15 flex items-center justify-center text-emerald-400 mb-3">
                 <ShieldCheck className="w-4 h-4" />
               </div>
-              <h4 className={`text-sm font-semibold mb-1 ${isLight ? 'text-gray-900' : 'text-white'}`}>Custom order guarantee</h4>
-              <p className={`text-xs leading-relaxed opacity-75`}>
+              <h4 className={`text-sm font-semibold mb-1 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>Custom order guarantee</h4>
+              <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
                 Bespoke and custom orders are fulfilled directly by our studio team within 24 to 48 hours.
               </p>
             </div>
-            <div className={`p-4 rounded-xl border ${isLight ? 'bg-gray-50 border-gray-200' : 'bg-[#15151b] border-white/5'}`}>
-              <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-500 mb-3">
+            <div className={`p-4 rounded-xl border ${isLight ? 'bg-[#263B32] border-[#C9A468]/30' : 'bg-[#15151b] border-white/5'}`}>
+              <div className="w-8 h-8 rounded-lg bg-blue-500/15 flex items-center justify-center text-blue-300 mb-3">
                 <Zap className="w-4 h-4" />
               </div>
-              <h4 className={`text-sm font-semibold mb-1 ${isLight ? 'text-gray-900' : 'text-white'}`}>1-Hour grace window</h4>
-              <p className={`text-xs leading-relaxed opacity-75`}>
+              <h4 className={`text-sm font-semibold mb-1 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>1-Hour grace window</h4>
+              <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
                 Uploaded an incorrect garment or asset? Edit or delete any order within 1 hour without credit deduction.
               </p>
             </div>
-            <div className={`p-4 rounded-xl border ${isLight ? 'bg-gray-50 border-gray-200' : 'bg-[#15151b] border-white/5'}`}>
+            <div className={`p-4 rounded-xl border ${isLight ? 'bg-[#263B32] border-[#C9A468]/30' : 'bg-[#15151b] border-white/5'}`}>
               <div className="w-8 h-8 rounded-lg bg-[#C9A468]/15 flex items-center justify-center text-[#E7CFA4] mb-3">
                 <Building2 className="w-4 h-4" />
               </div>
-              <h4 className={`text-sm font-semibold mb-1 ${isLight ? 'text-gray-900' : 'text-white'}`}>Commercial rights</h4>
-              <p className={`text-xs leading-relaxed opacity-75`}>
+              <h4 className={`text-sm font-semibold mb-1 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>Commercial rights</h4>
+              <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
                 All output imagery and runway motion videos include unrestricted commercial rights for your e-commerce channels.
               </p>
             </div>
@@ -1177,34 +1179,34 @@ export default function Pricing() {
         {/* FAQs */}
         <div className="max-w-3xl mx-auto mb-16">
           <div className="text-center mb-10">
-            <h3 className={`text-2xl font-bold mb-2 ${isLight ? 'text-slate-950' : 'text-white'}`}>Frequently Asked Questions</h3>
-            <p className={`text-xs ${isLight ? 'text-slate-900/80' : 'text-slate-400'}`}>Everything you need to know about billing, quotas, and support</p>
+            <h3 className={`text-2xl font-bold mb-2 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>Frequently Asked Questions</h3>
+            <p className={`text-xs ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}`}>Everything you need to know about billing, quotas, and support</p>
           </div>
           <div className="space-y-4">
-            <div className={`p-5 rounded-2xl border ${isLight ? 'bg-white border-gray-200 text-slate-900 shadow-sm' : 'bg-[#101014] border-white/10'}`}>
-              <h4 className={`text-sm font-semibold mb-1 flex items-center gap-2 ${isLight ? 'text-gray-900' : 'text-white'}`}>
-                <HelpCircle className="w-4 h-4 text-[#e5373f]" />
+            <div className={`p-5 rounded-2xl border ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7] shadow-sm' : 'bg-[#101014] border-white/10'}`}>
+              <h4 className={`text-sm font-semibold mb-1 flex items-center gap-2 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>
+                <HelpCircle className="w-4 h-4 text-[#E7CFA4]" />
                 How are plans activated after payment?
               </h4>
-              <p className={`text-xs leading-relaxed pl-6 ${isLight ? 'text-gray-600' : 'text-slate-300'}`}>
+              <p className={`text-xs leading-relaxed pl-6 ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-300'}`}>
                 After completing the UPI payment via QR code, enter your 12-digit UTR / Transaction ID and click "Submit & Send on WhatsApp". Our administration team verifies the transaction and manually activates your plan quotas and credits within 30 minutes.
               </p>
             </div>
-            <div className={`p-5 rounded-2xl border ${isLight ? 'bg-white border-gray-200 text-slate-900 shadow-sm' : 'bg-[#101014] border-white/10'}`}>
-              <h4 className={`text-sm font-semibold mb-1 flex items-center gap-2 ${isLight ? 'text-gray-900' : 'text-white'}`}>
-                <HelpCircle className="w-4 h-4 text-[#e5373f]" />
+            <div className={`p-5 rounded-2xl border ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7] shadow-sm' : 'bg-[#101014] border-white/10'}`}>
+              <h4 className={`text-sm font-semibold mb-1 flex items-center gap-2 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>
+                <HelpCircle className="w-4 h-4 text-[#E7CFA4]" />
                 What is the refund policy?
               </h4>
-              <p className={`text-xs leading-relaxed pl-6 ${isLight ? 'text-gray-600' : 'text-slate-300'}`}>
+              <p className={`text-xs leading-relaxed pl-6 ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-300'}`}>
                 We operate a strict No-Refund policy once credits or computational quotas are provisioned. However, because our infrastructure relies on third-party GPU clusters, if any system outage occurs during your billing month, our dedicated support team will manually fulfill every single try-on and video generation for you.
               </p>
             </div>
-            <div className={`p-5 rounded-2xl border ${isLight ? 'bg-white border-gray-200 text-slate-900 shadow-sm' : 'bg-[#101014] border-white/10'}`}>
-              <h4 className={`text-sm font-semibold mb-1 flex items-center gap-2 ${isLight ? 'text-gray-900' : 'text-white'}`}>
-                <HelpCircle className="w-4 h-4 text-[#e5373f]" />
+            <div className={`p-5 rounded-2xl border ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7] shadow-sm' : 'bg-[#101014] border-white/10'}`}>
+              <h4 className={`text-sm font-semibold mb-1 flex items-center gap-2 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>
+                <HelpCircle className="w-4 h-4 text-[#E7CFA4]" />
                 Do unused credits expire?
               </h4>
-              <p className={`text-xs leading-relaxed pl-6 ${isLight ? 'text-gray-600' : 'text-slate-300'}`}>
+              <p className={`text-xs leading-relaxed pl-6 ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-300'}`}>
                 Yes, monthly plan credits (200 on On-Demand, 500 on Pro, 100 on Ultra) expire at the end of each 30-day billing cycle to maintain high-throughput cluster availability for all active atelier members.
               </p>
             </div>
@@ -1215,52 +1217,52 @@ export default function Pricing() {
       {/* Modal 1: Terms & Conditions Agreement */}
       {showTermsModal && selectedPlan && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className={`modal-scale-in border rounded-2xl max-w-lg w-full p-6 sm:p-8 shadow-2xl relative ${isLight ? 'bg-white border-gray-200 text-slate-900' : 'bg-[#101014] border-white/10 text-white'
+          <div className={`modal-scale-in border rounded-2xl max-w-lg w-full p-6 sm:p-8 shadow-2xl relative ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'bg-[#101014] border-white/10 text-white'
             }`}>
             <button
               onClick={() => setShowTermsModal(false)}
               aria-label="Close terms modal"
-              className={`absolute top-5 right-5 p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5373f] ${isLight ? 'text-gray-400 hover:text-gray-900' : 'text-slate-400 hover:text-white'
+              className={`absolute top-5 right-5 p-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5373f] ${isLight ? 'text-[#F5F0E7]/75 hover:text-[#F5F0E7]' : 'text-slate-400 hover:text-white'
                 }`}
             >
               <X className="w-5 h-5" />
             </button>
-            <div className="w-10 h-10 rounded-xl bg-[#e5373f]/10 border border-[#e5373f]/20 flex items-center justify-center text-[#e5373f] mb-4">
+            <div className="w-10 h-10 rounded-xl bg-[#e5373f]/15 border border-[#e5373f]/30 flex items-center justify-center text-[#ff787f] mb-4">
               <AlertCircle className="w-5 h-5" />
             </div>
-            <h3 className={`text-xl font-bold mb-2 ${isLight ? 'text-gray-900' : 'text-white'}`}>Terms & Conditions Agreement</h3>
-            <p className={`text-xs leading-relaxed mb-4 ${isLight ? 'text-gray-600' : 'text-slate-300'}`}>
-              Before activating the <span className="font-semibold text-[#e5373f]">{selectedPlan.name}</span> (${selectedPlan.priceUSD} / ≈ ₹{Math.round(selectedPlan.priceUSD * usdToInrRate).toLocaleString('en-IN')}), please review our official platform policies:
+            <h3 className={`text-xl font-bold mb-2 ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>Terms & Conditions Agreement</h3>
+            <p className={`text-xs leading-relaxed mb-4 ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-300'}`}>
+              Before activating the <span className="font-semibold text-[#E7CFA4]">{selectedPlan.name}</span> (${selectedPlan.priceUSD} / ≈ ₹{Math.round(selectedPlan.priceUSD * usdToInrRate).toLocaleString('en-IN')}), please review our official platform policies:
             </p>
-            <div className={`rounded-xl p-4 border text-xs space-y-2 mb-6 ${isLight ? 'bg-gray-50 border-gray-200 text-slate-800' : 'bg-black/40 border-white/10 text-slate-300'
+            <div className={`rounded-xl p-4 border text-xs space-y-2 mb-6 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#F5F0E7]' : 'bg-black/40 border-white/10 text-slate-300'
               }`}>
               <div className="flex items-start gap-2">
-                <Check className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <Check className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                 <span><strong>Strict No-Refund Policy:</strong> All subscription purchases are final upon provisioning.</span>
               </div>
               <div className="flex items-start gap-2">
-                <Check className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <Check className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                 <span><strong>Photoshoot & Generation Rule:</strong> 1 photoshoot = 6 poses/images. All generated poses (including test or imperfect generations) count toward your quota. Admin-set photoshoot allocations apply.</span>
               </div>
               <div className="flex items-start gap-2">
-                <Check className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <Check className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                 <span><strong>Third-Party System Clause:</strong> If external neural clusters face outages, our support team will manually fulfill all your try-on and video quotas for that billing month.</span>
               </div>
               <div className="flex items-start gap-2">
-                <Check className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                <Check className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                 <span><strong>30-Day Expiry:</strong> Unused credits expire at the end of each billing cycle.</span>
               </div>
             </div>
-            <p className={`text-xs mb-6 ${isLight ? 'text-gray-500' : 'text-slate-400'}`}>
+            <p className={`text-xs mb-6 ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-400'}`}>
               Read complete details in our{' '}
-              <a href="/terms" target="_blank" className="text-amber-500 underline inline-flex items-center gap-1 font-semibold">
+              <a href="/terms" target="_blank" className="text-[#E7CFA4] underline inline-flex items-center gap-1 font-semibold">
                 Terms and Conditions <ExternalLink className="w-3 h-3" />
               </a>.
             </p>
             <div className="flex gap-3">
               <button
                 onClick={() => setShowTermsModal(false)}
-                className={`flex-1 py-3 px-4 rounded-xl border text-xs font-bold uppercase tracking-wider ${isLight ? 'border-gray-300 hover:bg-gray-100 text-gray-700' : 'border-slate-700 hover:bg-slate-800 text-slate-300'
+                className={`flex-1 py-3 px-4 rounded-xl border text-xs font-bold uppercase tracking-wider ${isLight ? 'border-[#C9A468]/30 hover:bg-[#4A3E36] text-[#F5F0E7]' : 'border-slate-700 hover:bg-slate-800 text-slate-300'
                   }`}
               >
                 Cancel
@@ -1279,7 +1281,7 @@ export default function Pricing() {
       {/* Simplified Checkout Modal (Fixed Amount QR, UPI ID, Code 1450903 Unlock & Generate Invoice) */}
       {showCheckoutModal && selectedPlan && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/90 backdrop-blur-md flex justify-center items-start sm:items-center p-3 sm:p-4">
-          <div className={`modal-scale-in relative w-full max-w-lg rounded-2xl border p-5 sm:p-6 shadow-2xl my-4 sm:my-8 max-h-[92vh] flex flex-col ${isLight ? 'bg-white text-slate-900 border-gray-200' : 'bg-[#0f1117] text-white border-white/10'
+          <div className={`modal-scale-in relative w-full max-w-lg rounded-2xl border p-5 sm:p-6 shadow-2xl my-4 sm:my-8 max-h-[92vh] flex flex-col ${isLight ? 'bg-[#5E4F45] text-[#F5F0E7] border-[#C9A468]/30' : 'bg-[#0f1117] text-white border-white/10'
             }`}>
             <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
               <span className="text-xs font-bold uppercase tracking-wider text-amber-500 flex items-center gap-1.5">
@@ -1307,7 +1309,7 @@ export default function Pricing() {
                     <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto border-2 border-emerald-500/40">
                       <CheckCircle2 className="w-6 h-6" />
                     </div>
-                    <h3 className={`text-lg font-extrabold ${isLight ? 'text-gray-900' : 'text-white'}`}>
+                    <h3 className={`text-lg font-extrabold ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>
                       Invoice Generated & Plan Activated!
                     </h3>
                     <p className="text-xs text-emerald-500 font-bold uppercase tracking-wider">
@@ -1454,7 +1456,7 @@ export default function Pricing() {
                     <button
                       type="button"
                       onClick={() => printInvoiceDocument(activeOrder, selectedPlan, userName, inrAmount, upiId, bankDetails)}
-                      className={`w-full py-2.5 px-4 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${isLight ? 'border-gray-300 hover:bg-gray-100 text-gray-800' : 'border-white/15 hover:bg-white/10 text-white'
+                      className={`w-full py-2.5 px-4 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${isLight ? 'border-[#C9A468]/30 bg-[#263B32] hover:bg-[#4A3E36] text-[#F5F0E7]' : 'border-white/15 hover:bg-white/10 text-white'
                         }`}
                     >
                       <Printer className="w-4 h-4" />
@@ -1537,11 +1539,11 @@ export default function Pricing() {
                       </a>
 
                       {/* UPI ID Copy Card */}
-                      <div className={`flex items-center justify-between rounded-xl border p-2.5 ${isLight ? 'bg-gray-100 border-gray-300 text-slate-900' : 'bg-slate-950 border-slate-800'
+                      <div className={`flex items-center justify-between rounded-xl border p-2.5 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#F5F0E7]' : 'bg-slate-950 border-slate-800'
                         }`}>
                         <div className="text-left">
-                          <span className={`text-[10px] uppercase font-bold block ${isLight ? 'text-gray-500' : 'text-slate-500'}`}>Payee UPI ID:</span>
-                          <span className="text-xs font-mono font-bold text-amber-500 select-all">{upiId}</span>
+                          <span className={`text-[10px] uppercase font-bold block ${isLight ? 'text-[#F5F0E7]/75' : 'text-slate-500'}`}>Payee UPI ID:</span>
+                          <span className="text-xs font-mono font-bold text-amber-400 select-all">{upiId}</span>
                         </div>
                         <button
                           type="button"
@@ -1549,8 +1551,8 @@ export default function Pricing() {
                           data-cursor="COPY"
                           aria-live="polite"
                           className={`key-press py-1 px-3 rounded-lg border text-[11px] font-semibold transition active:scale-95 cursor-pointer flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${copiedUpi
-                            ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
-                            : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-amber-500/20 hover:bg-amber-500/30 text-[#E7CFA4] border-amber-500/30'
                             }`}
                         >
                           {copiedUpi ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -1584,7 +1586,7 @@ export default function Pricing() {
                         }}
                         placeholder="Enter Authorization Code"
                         className={`w-full rounded-xl border px-3.5 py-2.5 text-center font-mono text-sm font-bold tracking-widest outline-none transition-colors ${isLight
-                          ? 'bg-white border-gray-300 text-gray-900 placeholder:text-gray-400 focus:border-[#e5373f]'
+                          ? 'bg-[#4A3E36] border-[#C9A468]/30 text-[#F5F0E7] placeholder:text-[#F5F0E7]/50 focus:border-[#C9A468]'
                           : 'bg-black/70 border-white/20 text-white placeholder:text-slate-500 focus:border-amber-400'
                           }`}
                       />
@@ -1633,7 +1635,7 @@ export default function Pricing() {
                     </button>
 
                     {showBankDetails && (
-                      <div className={`mt-2 rounded-2xl border p-4 text-xs space-y-2 ${isLight ? 'bg-gray-100 border-gray-300 text-slate-900' : 'bg-slate-950 border-slate-800 text-slate-200'
+                      <div className={`mt-2 rounded-2xl border p-4 text-xs space-y-2 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#F5F0E7]' : 'bg-slate-950 border-slate-800 text-slate-200'
                         }`}>
                         <div className="flex items-center gap-2 pb-1 border-b border-white/10 text-amber-500 font-bold uppercase tracking-wider text-[11px]">
                           <Building2 className="w-3.5 h-3.5" />
@@ -1660,12 +1662,12 @@ export default function Pricing() {
                   </div>
 
                   {/* Support WhatsApp Link */}
-                  <div className={`pt-2 border-t text-center ${isLight ? 'border-gray-200' : 'border-slate-800'}`}>
+                  <div className={`pt-2 border-t text-center ${isLight ? 'border-[#C9A468]/25' : 'border-slate-800'}`}>
                     <a
                       href={`https://api.whatsapp.com/send/?phone=916398743132&text=${encodeURIComponent(`Hello Pawan Kumar, I am subscribing to the ${selectedPlan.name} plan on Shiv-Naresh AI Studio.`)}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-xs text-emerald-600 dark:text-emerald-400 hover:underline font-medium inline-flex items-center gap-1.5"
+                      className={`text-xs hover:underline font-medium inline-flex items-center gap-1.5 ${isLight ? 'text-emerald-300' : 'text-emerald-400'}`}
                     >
                       <MessageSquare size={13} /> Questions? Chat with Pawan Kumar on WhatsApp (+91 6398743132)
                     </a>

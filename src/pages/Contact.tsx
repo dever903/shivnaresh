@@ -91,13 +91,13 @@ Message: ${message}`;
   }
 
   return (
-    <div className={`min-h-screen overflow-x-hidden ${isLight ? 'bg-[#756357] text-[#F5F2EC]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'}`}>
+    <div className={`min-h-screen overflow-x-clip ${isLight ? 'bg-[#756357] text-[#F5F0E7]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'}`}>
       {/* Header */}
       <header className={`sticky top-0 z-50 border-b transition-all duration-200 ${
         isLight
           ? scrolled
-            ? 'border-gray-300 bg-white/95 backdrop-blur-xl shadow-sm'
-            : 'border-gray-200 bg-white/80 backdrop-blur-md'
+            ? 'border-[#C9A468]/35 bg-[#756357]/95 backdrop-blur-xl shadow-sm'
+            : 'border-[#C9A468]/25 bg-[#756357]/85 backdrop-blur-md'
           : scrolled
           ? 'edge-light border-white/20 bg-[var(--ink-0,#0C0C0E)]/95 backdrop-blur-xl shadow-lg'
           : 'edge-light border-white/10 bg-[var(--ink-0,#0C0C0E)]/80 backdrop-blur-md'
@@ -107,11 +107,11 @@ Message: ${message}`;
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e5373f] text-xs font-semibold text-white">
               SN
             </span>
-            <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-gray-900' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
+            <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
               Shiv-Naresh
             </span>
             <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium border ${
-              isLight ? 'text-[#9e1c23] bg-[#e5373f]/10 border-[#9e1c23]/25' : 'text-[var(--accent,#C9A468)] bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25'
+              isLight ? 'text-[#E7CFA4] bg-[#263B32] border-[#C9A468]/30' : 'text-[var(--accent,#C9A468)] bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25'
             }`}>
               Contact
             </span>
@@ -121,7 +121,7 @@ Message: ${message}`;
             <button
               type="button"
               onClick={toggleTheme}
-              className={`key-press rounded-lg border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight ? 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100' : 'border-white/10 bg-white/5 text-white/70 hover:text-white'}`}
+              className={`key-press rounded-lg border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight ? 'border-[#C9A468]/30 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4A3E36]' : 'border-white/10 bg-white/5 text-white/70 hover:text-white'}`}
               title="Toggle theme"
             >
               {isLight ? <Moon size={15} /> : <Sun size={15} />}
@@ -140,13 +140,13 @@ Message: ${message}`;
       {/* Main Container */}
       <main className="mx-auto max-w-5xl px-4 sm:px-6 py-12 sm:py-16">
         <div className="stagger-item text-center space-y-3">
-          <p className={`text-xs font-semibold ${isLight ? 'text-[#9e1c23]' : 'text-[var(--accent,#C9A468)]'}`}>
+          <p className={`text-xs font-semibold ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
             Support & direct inquiries
           </p>
           <h1 className="text-3xl font-medium tracking-tight sm:text-4xl">
             Get in Touch With Our Studio
           </h1>
-          <p className={`mx-auto max-w-2xl text-xs sm:text-sm leading-relaxed ${isLight ? 'text-slate-900/85' : 'opacity-75'}`}>
+          <p className={`mx-auto max-w-2xl text-xs sm:text-sm leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
             Questions regarding squad kit orders, multi-angle sequences, UPI payment, or manual account activation.
           </p>
         </div>
@@ -155,20 +155,17 @@ Message: ${message}`;
           {/* Left: Contact Info Cards */}
           <div className="md:col-span-2 space-y-4 min-w-0">
             {/* WhatsApp Direct Card */}
-            <div className={`stagger-item rounded-2xl border p-5 space-y-3 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-              borderColor: isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)',
-              backgroundColor: isLight ? '#f9fafb' : undefined
-            }}>
+            <div className={`stagger-item rounded-2xl border p-5 space-y-3 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
               <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
                   <MessageSquare size={18} />
                 </div>
                 <div>
                   <h3 className="text-sm font-semibold">WhatsApp support</h3>
-                  <p className="text-[11px] opacity-60">Replies usually within minutes</p>
+                  <p className={`text-[11px] ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-60'}`}>Replies usually within minutes</p>
                 </div>
               </div>
-              <p className="text-xs opacity-75">
+              <p className={`text-xs ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
                 Send your payment confirmation or 12-digit transaction ID directly to our desk for immediate verification.
               </p>
               <a
@@ -183,61 +180,52 @@ Message: ${message}`;
             </div>
 
             {/* Official Mobile */}
-            <div className={`stagger-item rounded-2xl border p-5 space-y-1.5 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-              borderColor: isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)',
-              backgroundColor: isLight ? '#f9fafb' : undefined
-            }}>
-              <div className="flex items-center gap-2 text-xs opacity-60">
+            <div className={`stagger-item rounded-2xl border p-5 space-y-1.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+              <div className={`flex items-center gap-2 text-xs ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-60'}`}>
                 <Phone size={13} />
                 <span className="font-medium">Direct phone</span>
               </div>
-              <a href={`tel:+91${profile.mobile}`} data-cursor="OPEN"className={`link-border-draw text-lg font-mono font-semibold block ${isLight ? 'text-[#e5373f]' : 'text-[var(--accent,#C9A468)]'}`}>
+              <a href={`tel:+91${profile.mobile}`} data-cursor="OPEN"className={`link-border-draw text-lg font-mono font-semibold block ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
                 +91 {profile.mobile}
               </a>
-              <p className="text-[11px] opacity-60">Available 9:00 AM &ndash; 11:00 PM IST</p>
+              <p className={`text-[11px] ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-60'}`}>Available 9:00 AM &ndash; 11:00 PM IST</p>
             </div>
 
             {/* Official Email */}
-            <div className={`stagger-item rounded-2xl border p-5 space-y-1.5 min-w-0 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-              borderColor: isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)',
-              backgroundColor: isLight ? '#f9fafb' : undefined
-            }}>
-              <div className="flex items-center gap-2 text-xs opacity-60">
+            <div className={`stagger-item rounded-2xl border p-5 space-y-1.5 min-w-0 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+              <div className={`flex items-center gap-2 text-xs ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-60'}`}>
                 <Mail size={13} />
                 <span className="font-medium">Inquiries & billing</span>
               </div>
-              <a href={`mailto:${profile.email}`} data-cursor="OPEN"className={`link-border-draw text-xs font-medium block truncate ${isLight ? 'text-[#e5373f]' : 'text-[var(--accent,#C9A468)]'}`}>
+              <a href={`mailto:${profile.email}`} data-cursor="OPEN"className={`link-border-draw text-xs font-medium block truncate ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
                 {profile.email}
               </a>
-              <p className="text-[11px] opacity-60">General inquiries and partnerships</p>
+              <p className={`text-[11px] ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-60'}`}>General inquiries and partnerships</p>
             </div>
 
             {/* Turnaround Guarantee */}
             <div className={`stagger-item rounded-2xl border p-4 text-xs space-y-1 ${
-              isLight ? 'border-amber-400 bg-amber-100 text-amber-950 font-medium' : 'edge-light border-[var(--accent,#C9A468)]/30 bg-[var(--accent,#C9A468)]/10 text-[var(--accent,#C9A468)]'
+              isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7] font-medium' : 'edge-light border-[var(--accent,#C9A468)]/30 bg-[var(--accent,#C9A468)]/10 text-[var(--accent,#C9A468)]'
             }`}>
-              <div className="flex items-center gap-1.5 font-semibold">
+              <div className={`flex items-center gap-1.5 font-semibold ${isLight ? 'text-[#E7CFA4]' : ''}`}>
                 <Clock size={14} />
                 <span>30-minute activation</span>
               </div>
-              <p className="text-[11px] opacity-90 leading-relaxed">
+              <p className={`text-[11px] leading-relaxed ${isLight ? 'text-[#F5F0E7]/85' : 'opacity-90'}`}>
                 After transferring via UPI, submit your 12-digit transaction ID on the checkout page or send it on WhatsApp. Account credits are activated promptly upon receipt.
               </p>
             </div>
           </div>
 
           {/* Right: Interactive Contact Form */}
-          <div className={`stagger-item md:col-span-3 rounded-2xl border p-6 sm:p-8 transition-colors shadow-sm min-w-0 ${!isLight ? 'edge-light bg-[var(--ink-1,#141418)]' : ''}`} style={{
-            borderColor: isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)',
-            backgroundColor: isLight ? '#ffffff' : undefined
-          }}>
+          <div className={`stagger-item md:col-span-3 rounded-2xl border p-6 sm:p-8 transition-colors shadow-sm min-w-0 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
             <h2 className="text-lg font-semibold tracking-tight">Send a message</h2>
-            <p className="text-xs opacity-60 mt-0.5">
+            <p className={`text-xs mt-0.5 ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-60'}`}>
               Fill in your details below to dispatch your message to our desk.
             </p>
 
             {sent && (
-              <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-600 space-y-1.5">
+              <div className={`mt-4 rounded-xl border p-3.5 text-xs space-y-1.5 ${isLight ? 'border-emerald-500/30 bg-[#263B32] text-emerald-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'}`}>
                 <p className="font-semibold">Message prepared. WhatsApp chat is ready.</p>
                 <p className="text-[11px] opacity-80">If WhatsApp did not open automatically, click below:</p>
                 <a
@@ -253,7 +241,7 @@ Message: ${message}`;
 
             <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
               <div>
-                <label className="text-xs font-medium opacity-70">Full name</label>
+                <label className={`text-xs font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-70'}`}>Full name</label>
                 <input
                   type="text"
                   required
@@ -261,14 +249,14 @@ Message: ${message}`;
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Rahul Sharma"
                   className={`mt-1 w-full rounded-xl border px-3.5 py-2 text-xs focus:outline-none transition-colors ${
-                    isLight ? 'border-gray-300 bg-gray-50 text-gray-900 focus:border-gray-500' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
+                    isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7] placeholder:text-[#F5F0E7]/50 focus:border-[#C9A468]' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
                   }`}
                 />
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-medium opacity-70">Email address</label>
+                  <label className={`text-xs font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-70'}`}>Email address</label>
                   <input
                     type="email"
                     required
@@ -276,13 +264,13 @@ Message: ${message}`;
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@company.com"
                     className={`mt-1 w-full rounded-xl border px-3.5 py-2 text-xs focus:outline-none transition-colors ${
-                      isLight ? 'border-gray-300 bg-gray-50 text-gray-900 focus:border-gray-500' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
+                      isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7] placeholder:text-[#F5F0E7]/50 focus:border-[#C9A468]' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
                     }`}
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium opacity-70">Mobile number</label>
+                  <label className={`text-xs font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-70'}`}>Mobile number</label>
                   <input
                     type="tel"
                     required
@@ -290,19 +278,19 @@ Message: ${message}`;
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="10-digit mobile number"
                     className={`mt-1 w-full rounded-xl border px-3.5 py-2 text-xs focus:outline-none transition-colors ${
-                      isLight ? 'border-gray-300 bg-gray-50 text-gray-900 focus:border-gray-500' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
+                      isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7] placeholder:text-[#F5F0E7]/50 focus:border-[#C9A468]' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
                     }`}
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-xs font-medium opacity-70">Topic</label>
+                <label className={`text-xs font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-70'}`}>Topic</label>
                 <select
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   className={`mt-1 w-full rounded-xl border px-3.5 py-2 text-xs focus:outline-none transition-colors ${
-                    isLight ? 'border-gray-300 bg-gray-50 text-gray-900 focus:border-gray-500' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
+                    isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7] focus:border-[#C9A468]' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
                   }`}
                 >
                   <option value="Plan Activation / Payment Inquiry">Plan activation and payment confirmation</option>
@@ -314,7 +302,7 @@ Message: ${message}`;
               </div>
 
               <div>
-                <label className="text-xs font-medium opacity-70">Message</label>
+                <label className={`text-xs font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-70'}`}>Message</label>
                 <textarea
                   required
                   rows={4}
@@ -322,7 +310,7 @@ Message: ${message}`;
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder="Details, transaction ID, or design specifications"
                   className={`mt-1 w-full rounded-xl border p-3.5 text-xs focus:outline-none transition-colors ${
-                    isLight ? 'border-gray-300 bg-gray-50 text-gray-900 focus:border-gray-500' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
+                    isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7] placeholder:text-[#F5F0E7]/50 focus:border-[#C9A468]' : 'border-white/10 bg-black/50 text-white focus:border-white/30'
                   }`}
                 />
               </div>

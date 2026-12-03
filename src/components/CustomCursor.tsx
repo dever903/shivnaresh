@@ -56,31 +56,37 @@ export function CustomCursor() {
     const lerp = 0.45;
     let rafActive = false;
 
+    const setTranslate = (el: HTMLDivElement | null, x: number, y: number) => {
+      if (el) {
+        el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+      }
+    };
+
     const tick = () => {
+      if (!isVis) {
+        rafActive = false;
+        return;
+      }
       const dx = targetX - ringX;
       const dy = targetY - ringY;
-      if (Math.abs(dx) < 0.35 && Math.abs(dy) < 0.35) {
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
         ringX = targetX;
         ringY = targetY;
-        if (ringRef.current) {
-          ringRef.current.style.transform = `translate3d(${ringX}px, ${ringY}px, 0)`;
-        }
+        setTranslate(ringRef.current, ringX, ringY);
         rafActive = false;
         return;
       }
 
       ringX += dx * lerp;
       ringY += dy * lerp;
-
-      if (ringRef.current) {
-        ringRef.current.style.transform = `translate3d(${ringX}px, ${ringY}px, 0)`;
-      }
+      setTranslate(ringRef.current, ringX, ringY);
 
       rafId = window.requestAnimationFrame(tick);
     };
 
     const resetCursor = () => {
       isVis = false;
+      hasMoved = false;
       lastLabel = '';
       rafActive = false;
       window.cancelAnimationFrame(rafId);
@@ -91,17 +97,13 @@ export function CustomCursor() {
     const onMouseMove = (e: MouseEvent) => {
       targetX = e.clientX;
       targetY = e.clientY;
-      if (dotRef.current) {
-        dotRef.current.style.transform = `translate3d(${targetX}px, ${targetY}px, 0)`;
-      }
+      setTranslate(dotRef.current, targetX, targetY);
       if (!hasMoved) {
         hasMoved = true;
         ringX = targetX;
         ringY = targetY;
-        if (ringRef.current) {
-          ringRef.current.style.transform = `translate3d(${ringX}px, ${ringY}px, 0)`;
-        }
-      } else if (!rafActive) {
+        setTranslate(ringRef.current, ringX, ringY);
+      } else if (!rafActive && (Math.abs(targetX - ringX) >= 0.5 || Math.abs(targetY - ringY) >= 0.5)) {
         rafActive = true;
         rafId = window.requestAnimationFrame(tick);
       }
@@ -125,7 +127,6 @@ export function CustomCursor() {
       document.body.classList.remove('has-cursor');
     };
 
-    rafId = window.requestAnimationFrame(tick);
     window.addEventListener('mousemove', onMouseMove, { passive: true });
     document.addEventListener('mouseleave', resetCursor);
     window.addEventListener('blur', resetCursor);
@@ -146,11 +147,11 @@ export function CustomCursor() {
   if (!enabled) return null;
 
   return (
-    <div aria-hidden="true"style={{ opacity: visible ? 1 : 0 }}>
+    <div aria-hidden="true" style={{ opacity: visible ? 1 : 0, pointerEvents: 'none' }}>
       <div ref={dotRef} className="custom-cursor-dot" />
       <div
         ref={ringRef}
-        className={`custom-cursor-ring${label ? 'is-active' : ''}`}
+        className={`custom-cursor-ring${label ? ' is-active' : ''}`}
       >
         <div className="custom-cursor-ring-circle" />
         {label && <span className="custom-cursor-ring-label">{label}</span>}

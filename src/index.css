@@ -153,10 +153,9 @@ html.light .luxury-label {
   font-display: swap;
 }
 
-html,
-body {
+html {
   overflow-x: clip;
-  max-width: 100%;
+  scrollbar-gutter: stable;
 }
 
 .no-scrollbar {
@@ -204,16 +203,6 @@ html.dark,
 html.dark body {
   background-color: var(--ink-0);
   color: var(--text-hi);
-}
-
-html {
-  scroll-behavior: smooth;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -447,9 +436,8 @@ html {
 /* Card Lift & Glow */
 .card-lift-glow {
   transition:
-    transform var(--dur-3) var(--ease-out),
-    box-shadow var(--dur-3) var(--ease-out);
-  will-change: transform, box-shadow;
+    box-shadow var(--dur-3) var(--ease-out),
+    border-color var(--dur-3) var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -726,7 +714,6 @@ button:focus-visible>.text-swap .text-swap-secondary {
   background-color: var(--accent);
   pointer-events: none;
   z-index: 9999;
-  will-change: transform, opacity;
   transition: opacity var(--dur-2) var(--ease-std);
 }
 
@@ -743,26 +730,28 @@ button:focus-visible>.text-swap .text-swap-secondary {
   justify-content: center;
   pointer-events: none;
   z-index: 9998;
-  will-change: transform, opacity;
   transition: opacity var(--dur-2) var(--ease-std);
 }
 
 .custom-cursor-ring-circle {
   position: absolute;
   inset: 0;
+  margin: auto;
+  width: 34px;
+  height: 34px;
   border-radius: 9999px;
   border: 1px solid var(--accent);
   background-color: transparent;
-  transform: scale(0.425);
   transition:
-    transform var(--dur-3) var(--ease-out),
+    width var(--dur-3) var(--ease-out),
+    height var(--dur-3) var(--ease-out),
     background-color var(--dur-2) var(--ease-std),
     border-color var(--dur-2) var(--ease-std);
-  will-change: transform;
 }
 
 .custom-cursor-ring.is-active .custom-cursor-ring-circle {
-  transform: scale(1);
+  width: 80px;
+  height: 80px;
   background-color: rgba(201, 164, 104, 0.14);
   border-color: var(--accent-hi);
 }

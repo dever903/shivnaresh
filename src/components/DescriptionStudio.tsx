@@ -1167,7 +1167,7 @@ export default function DescriptionStudio({
         {showMySetsDrawer && (
           <div
             className={`px-4 py-3 border-b shrink-0 space-y-2 ${
-              studioLight ? 'bg-stone-50 border-stone-200' : 'bg-[#121318] border-white/10'
+              studioLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'bg-[#121318] border-white/10'
             }`}
           >
             <div className="flex items-center justify-between">
