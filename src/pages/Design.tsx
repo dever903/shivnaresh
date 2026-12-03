@@ -13884,7 +13884,7 @@ return (
                         />
                       </div>
 
-                      <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 py-2">
+                      <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 auto-rows-max content-start gap-3 py-2">
                         {previousGarmentsList
                           .filter((g) => !garmentSearchQuery.trim() || g.name.toLowerCase().includes(garmentSearchQuery.toLowerCase()))
                           .map((item, idx) => {
@@ -13899,13 +13899,13 @@ return (
                                   setCloth(pick);
                                   setShowAllGarmentsModal(false);
                                 }}
-                                className={`relative aspect-[3/4] rounded-2xl border overflow-hidden group transition text-left cursor-pointer ${isSelected
+                                className={`relative w-full aspect-[3/4] rounded-2xl border overflow-hidden group transition text-left cursor-pointer ${isSelected
                                   ? 'border-[#e5373f] ring-2 ring-[#e5373f]/60 shadow-lg scale-[1.02]'
                                   : isLight ? 'border-gray-200 bg-white hover:border-[#e5373f]' : 'border-white/15 bg-black/40 hover:border-[#e5373f]'
                                   }`}
                               >
                                 <img
-                                  src={item.url}
+                                  src={resolveImageUrl(item.url)}
                                   alt={item.name}
                                   onError={() => markGlobalBrokenUrl(item.url)}
                                   className="w-full h-full object-cover group-hover:scale-105 transition duration-300"

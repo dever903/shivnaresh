@@ -2487,15 +2487,14 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
       { text: finalPromptText }
     ];
 
-    // Try Gemini Free-Tier models with real daily quota (skip gemini-pro-latest which has limit 0 on Free Tier)
+    // Try Gemini Free-Tier models (globally supported + high-RPD flash-lite models)
     const candidateModels = [
+      'gemini-2.5-flash-lite',
+      'gemini-flash-lite-latest',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-flash-lite-latest',
-      'gemini-2.5-flash-lite',
-      'gemini-3.6-flash',
-      'gemma-4-26b-a4b-it',
-      'gemma-4-31b-it',
+      'gemini-2.5-flash',
+      'gemini-flash-latest',
     ];
 
     let generatedText = null;
@@ -2503,7 +2502,9 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
 
     for (const model of candidateModels) {
       try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(effectiveApiKey)}`;
+        const endpoint = effectiveApiKey.startsWith('AQ.')
+          ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(effectiveApiKey)}`;
         const geminiRes = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -2642,13 +2643,12 @@ app.post('/api/ai/assist', auth.requireUser, async (req, res) => {
     parts.push({ text: `[Real-time IST: ${realTimeStr}]\n${sysInstruction}${ctxText}\n\nUser Request: ${userPrompt}` });
 
     const candidateModels = [
+      'gemini-2.5-flash-lite',
+      'gemini-flash-lite-latest',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-flash-lite-latest',
-      'gemini-2.5-flash-lite',
-      'gemini-3.6-flash',
-      'gemma-4-26b-a4b-it',
-      'gemma-4-31b-it',
+      'gemini-2.5-flash',
+      'gemini-flash-latest',
     ];
     let text = null;
     let modelUsed = '';
@@ -2812,13 +2812,12 @@ app.post('/api/ai-studio/chat', auth.requireUser, async (req, res) => {
     const fullSystemInstruction = `[Real-time IST: ${realTimeStr}]\n${baseSys}${continueNote}`;
 
     const candidateModels = [
+      'gemini-2.5-flash-lite',
+      'gemini-flash-lite-latest',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-flash-lite-latest',
-      'gemini-2.5-flash-lite',
-      'gemini-3.6-flash',
-      'gemma-4-26b-a4b-it',
-      'gemma-4-31b-it',
+      'gemini-2.5-flash',
+      'gemini-flash-latest',
     ];
 
     let reply = null;
