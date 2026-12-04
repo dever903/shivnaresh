@@ -2849,7 +2849,7 @@ app.post('/api/ai-studio/chat', auth.requireUser, async (req, res) => {
     });
 
     const baseSys = String(systemInstruction || '').trim() ||
-      'You are a helpful, accurate, and versatile AI assistant in AI Studio. Use full conversation history for follow-ups and provide clear, well-structured answers.';
+      'You are a helpful, accurate, and versatile AI assistant in AI Studio. Use full conversation history for follow-ups and provide clear, well-structured answers. Follow user formatting rules strictly, including exact Markdown **bold** headings/labels, numbered lists, and blank lines between paragraphs.';
     const continueNote = continueMode
       ? '\n\n[Continue Mode]: Seamlessly continue directly from the end of the last assistant message without repeating any prior sentences or headings.'
       : '';
@@ -2875,12 +2875,12 @@ app.post('/api/ai-studio/chat', auth.requireUser, async (req, res) => {
           systemInstruction: { parts: [{ text: fullSystemInstruction }] },
           contents,
           tools: [{ google_search: {} }],
-          generationConfig: { temperature: 0.5, maxOutputTokens: 2048 },
+          generationConfig: { temperature: 0.4, maxOutputTokens: 4096 },
         },
         {
           systemInstruction: { parts: [{ text: fullSystemInstruction }] },
           contents,
-          generationConfig: { temperature: 0.5, maxOutputTokens: 2048 },
+          generationConfig: { temperature: 0.4, maxOutputTokens: 4096 },
         },
       ];
 

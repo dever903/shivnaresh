@@ -150,7 +150,7 @@ function renderInline(text: string, isLight: boolean, keyPrefix: string): React.
       (token.startsWith('__') && token.endsWith('__'))
     ) {
       nodes.push(
-        <strong key={key} className="font-semibold">
+        <strong key={key} className={`font-bold ${isLight ? 'text-stone-950' : 'text-white'}`}>
           {renderInline(token.slice(2, -2), isLight, `${key}-b`)}
         </strong>,
       );
@@ -400,15 +400,23 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // Ordered list
+    // Ordered list (keep same <ol> across single blank lines between items)
     if (/^\s*\d+\.\s+/.test(line)) {
+      const firstNumMatch = /^\s*(\d+)\.\s+/.exec(line);
+      const startNum = firstNumMatch ? Number(firstNumMatch[1]) : 1;
       const items: string[] = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
-        i++;
+      while (i < lines.length) {
+        if (/^\s*\d+\.\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+          i++;
+        } else if (!lines[i].trim() && i + 1 < lines.length && /^\s*\d+\.\s+/.test(lines[i + 1])) {
+          i++;
+        } else {
+          break;
+        }
       }
       blocks.push(
-        <ol key={`ol-${i}`} className={`my-2 list-decimal space-y-1 pl-5 ${bodyColor}`}>
+        <ol key={`ol-${i}`} start={startNum} className={`my-2.5 list-decimal space-y-2.5 pl-5 ${bodyColor}`}>
           {items.map((item, idx) => (
             <li key={idx} className="leading-relaxed">
               {renderInline(item, isLight, `ol-${i}-${idx}`)}

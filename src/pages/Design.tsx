@@ -9068,7 +9068,7 @@ const loadUserGenerations = useCallback(async () => {
       return [...recentOptimistic, ...items];
     });
     try {
-      const light = items.slice(0, 50).map((g) => ({
+      const light = items.slice(0, 300).map((g) => ({
         ...g,
         url: g.url && g.url.length > 150000 ? '' : g.url,
         highResUrl: g.highResUrl && g.highResUrl.length > 150000 ? '' : g.highResUrl,
