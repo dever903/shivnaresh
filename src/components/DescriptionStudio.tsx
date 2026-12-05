@@ -833,6 +833,14 @@ export default function DescriptionStudio({
     }
   };
 
+  // Strip dark-mode HTML styling when users copy selected text with Ctrl+C
+  const handlePlainTextCopy = (e: React.ClipboardEvent<HTMLElement>) => {
+    const selectedText = window.getSelection()?.toString();
+    if (!selectedText || !e.clipboardData) return;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', selectedText);
+  };
+
   // Copy message content
   const handleCopyMessage = async (msg: AiMessage) => {
     const textToCopy =
@@ -1242,7 +1250,7 @@ export default function DescriptionStudio({
           }}
           className="flex-1 overflow-y-auto px-4 py-6 scroll-smooth"
         >
-          <div className="mx-auto max-w-3xl space-y-6">
+          <div className="mx-auto max-w-3xl space-y-6" onCopy={handlePlainTextCopy}>
             {messages.length === 0 ? (
               <div className="py-12 text-center space-y-6">
                 <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e5373f]/15 text-[#e5373f] border border-[#e5373f]/30">

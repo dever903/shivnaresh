@@ -197,12 +197,6 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
      copy and is written on a best-effort basis. */
   const normalise = (email) => String(email || '').trim().toLowerCase();
 
-  async function cacheUser(user) {
-    if (!user || !user._id) return;
-    userMemoryCache.set(user._id, { user, time: Date.now() });
-    if (user.email) emailToIdMap.set(normalise(user.email), user._id);
-  }
-
   async function findUserByEmail(email) {
     const key = normalise(email);
     if (!key) return null;
@@ -233,8 +227,9 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
 
     const local = (await readLocal()).find((u) => normalise(u.email) === key);
     if (local) {
-      userMemoryCache.set(local._id, { user: local, time: Date.now() });
-      emailToIdMap.set(key, local._id);
+      const strId = String(local._id || '');
+      userMemoryCache.set(strId, { user: local, time: Date.now() });
+      emailToIdMap.set(key, strId);
     }
     return local || null;
   }
@@ -367,17 +362,19 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
         if (Array.isArray(remote) && remote.length > 0) {
           const map = new Map();
           for (const u of remote) {
-            map.set(u._id, u);
-            userMemoryCache.set(u._id, { user: u, time: Date.now() });
-            if (u.email) emailToIdMap.set(normalise(u.email), u._id);
+            const strId = String(u._id || '');
+            map.set(strId, u);
+            userMemoryCache.set(strId, { user: u, time: Date.now() });
+            if (u.email) emailToIdMap.set(normalise(u.email), strId);
           }
           // Only add local user if not present in remote MongoDB
           const local = await readLocal();
           for (const u of local) {
-            if (!map.has(u._id)) {
-              map.set(u._id, u);
-              userMemoryCache.set(u._id, { user: u, time: Date.now() });
-              if (u.email) emailToIdMap.set(normalise(u.email), u._id);
+            const strId = String(u._id || '');
+            if (!map.has(strId)) {
+              map.set(strId, u);
+              userMemoryCache.set(strId, { user: u, time: Date.now() });
+              if (u.email) emailToIdMap.set(normalise(u.email), strId);
             }
           }
           return [...map.values()];
@@ -394,7 +391,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
   };
 
   const verifyPassword = (password, salt, hash) => {
-    if (!salt || !hash) return false;
+    if (typeof salt !== 'string' || typeof hash !== 'string' || !salt || !hash) return false;
     const candidate = crypto.scryptSync(password, salt, 64);
     const expected = Buffer.from(hash, 'hex');
     return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
@@ -480,15 +477,13 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
          is. If the account cannot be read right now (cloud database down), keep
          the session alive from the token instead of signing the person out. */
       if (payload && !req.user) {
-        const restored = {
+        req.user = {
           _id: payload.sub,
           email: normalise(payload.email),
           name: '',
           provider: 'restored',
           createdAt: null,
         };
-        await cacheUser(restored).catch(() => { });
-        req.user = restored;
       }
       if (payload && req.user) {
         req.user.admin2fa = Boolean(payload.admin2fa);

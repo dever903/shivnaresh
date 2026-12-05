@@ -358,8 +358,8 @@ const writeCollections = async (items) => {
 
 let cachedUploadSets = { items: null, time: 0 };
 
-const readUploadSets = async () => {
-  if (cachedUploadSets.items && Date.now() - cachedUploadSets.time < 8000) {
+const readUploadSets = async (fresh = false) => {
+  if (!fresh && cachedUploadSets.items && Date.now() - cachedUploadSets.time < 8000) {
     return cachedUploadSets.items;
   }
   let sets = [];
@@ -5794,6 +5794,7 @@ app.post('/api/user/unlock', auth.requireUser, (req, res) => {
 
 /* --------------------------------------------------- user generations (library) */
 app.get('/api/user/generations', auth.requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const currentUserId = String(req.user._id || req.user.id || '');
     const currentUserEmail = (req.user.email || '').toLowerCase().trim();
@@ -6503,6 +6504,7 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
 
 /* --------------------------------------------------- upload sets */
 app.get('/api/upload-sets', auth.requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const currentUserId = String(req.user._id || req.user.id || '');
     const currentUserEmail = (req.user.email || '').toLowerCase().trim();
@@ -6512,7 +6514,7 @@ app.get('/api/upload-sets', auth.requireUser, async (req, res) => {
       req.user.features?.canViewAllAssets ||
       req.user.canViewAllAssets
     );
-    const allSets = await readUploadSets();
+    const allSets = await readUploadSets(true);
     const sets = allSets.filter((s) => {
       if (canViewAll) return true;
       const sUserId = s.userId ? String(s.userId) : '';

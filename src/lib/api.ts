@@ -492,7 +492,8 @@ async function request<T>(url: string, init?: RequestInit, retries = 4): Promise
   for (let attempt = 0; attempt <= effectiveRetries; attempt++) {
     try {
       const signal = init?.signal || AbortSignal.timeout(timeoutMs);
-      const response = await fetch(targetUrl, { ...init, headers, signal });
+      const cache = init?.cache ?? (method === 'GET' ? 'no-store' : undefined);
+      const response = await fetch(targetUrl, { ...init, headers, signal, cache });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status === 429) {

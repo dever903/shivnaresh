@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ClipboardEvent, lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { SeasonDockFilter } from '../components/SeasonDockFilter';
 import {
   Bell,
@@ -70,6 +70,14 @@ const ColorSwapStudio = lazy(() => import('../components/ColorSwapStudio'));
 const DescriptionStudio = lazy(() => import('../components/DescriptionStudio'));
 
 type Pick = { url: string; name: string; preview?: string } | null;
+
+// Strip dark-mode HTML styling when users copy selected prompt text with Ctrl+C
+function handlePlainTextCopy(e: ClipboardEvent<HTMLElement>): void {
+  const selectedText = window.getSelection()?.toString();
+  if (!selectedText || !e.clipboardData) return;
+  e.preventDefault();
+  e.clipboardData.setData('text/plain', selectedText);
+}
 
 function isTransientLocalAssetUrl(url: string): boolean {
   return (
@@ -2901,7 +2909,6 @@ function MySetsPanel({
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           void uploadFilesToMySets(Array.from(e.dataTransfer.files));
         }
-        void uploadFilesToMySets(Array.from(e.dataTransfer.files));
       }}
       className={`mx-auto max-w-6xl px-5 py-8 sm:px-8 relative transition-colors ${isDragOverMySets ? 'ring-2 ring-[#e5373f] bg-[#e5373f]/5 rounded-2xl' : ''
         }`}
@@ -2966,7 +2973,7 @@ function MySetsPanel({
             className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] hover:bg-[#4e4139] text-[#F5F0E7]' : 'border-white/15 hover:bg-white/10 text-white/70'
               }`}
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${(loadingSets || loadingGenerations) ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
           <button
@@ -3151,7 +3158,7 @@ function MySetsPanel({
                         <span className={`font-semibold ${isLight ? 'text-[#E7CFA4] font-bold' : 'text-amber-400'}`}>{gen.duration || 5}s &middot; {gen.aspectRatio || '9:16'}</span>
                       </div>
                       {gen.prompt && (
-                        <p className={`mt-2 text-xs line-clamp-2 ${isLight ? 'text-[#E2DDD4]' : 'text-white/60'}`}>
+                        <p onCopy={handlePlainTextCopy} className={`mt-2 text-xs line-clamp-2 ${isLight ? 'text-[#E2DDD4]' : 'text-white/60'}`}>
                           "{gen.prompt}"
                         </p>
                       )}
@@ -3514,7 +3521,7 @@ function MySetsPanel({
                         )}
                       </div>
                       {gen.prompt && (
-                        <p className={`mt-1.5 text-xs line-clamp-2 ${isLight ? 'text-[#E2DDD4]' : 'text-[var(--text-mid)]'}`}>
+                        <p onCopy={handlePlainTextCopy} className={`mt-1.5 text-xs line-clamp-2 ${isLight ? 'text-[#E2DDD4]' : 'text-[var(--text-mid)]'}`}>
                           "{gen.prompt}"
                         </p>
                       )}
@@ -3801,7 +3808,7 @@ function MySetsPanel({
                         </div>
 
                         {set.prompt && (
-                          <p className={`mt-3 rounded-xl p-2 text-[10px] line-clamp-2 ${isLight ? 'bg-[#4e4139] text-[#F5F0E7]' : 'bg-white/5 text-white/60'}`}>
+                          <p onCopy={handlePlainTextCopy} className={`mt-3 rounded-xl p-2 text-[10px] line-clamp-2 ${isLight ? 'bg-[#4e4139] text-[#F5F0E7]' : 'bg-white/5 text-white/60'}`}>
                             "{set.prompt}"
                           </p>
                         )}
@@ -4948,7 +4955,7 @@ function CustomRequestsPanel({
                         ) : null}
                       </div>
                       {req.prompt && (
-                        <div className={`mt-3 rounded-2xl border p-3 text-xs italic ${isLight ? 'border-gray-200 bg-gray-50 text-gray-900' : 'border-white/5 bg-black/40 text-white/70'
+                        <div onCopy={handlePlainTextCopy} className={`mt-3 rounded-2xl border p-3 text-xs italic ${isLight ? 'border-gray-200 bg-gray-50 text-gray-900' : 'border-white/5 bg-black/40 text-white/70'
                           }`}>
                           "{req.prompt}"
                         </div>
@@ -7601,7 +7608,7 @@ const [uploadSets, setUploadSets] = useState<UploadSet[]>(() => {
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.filter((g) => Boolean(getBestGenUrl(g)));
+        return parsed.filter((s) => Boolean(s?.id) && Boolean(s.clothUrl || s.modelUrl));
       }
     }
   } catch { }
@@ -9213,16 +9220,19 @@ const loadUserGenerations = useCallback(async () => {
   }
 }, []);
 
-const allStudioTabs = useMemo(() => [
-  { id: 'studio', label: 'Studio Canvas' },
-  { id: 'color-swap', label: 'Color Swap' },
-  { id: 'my-sets', label: 'My Sets' + (uploadSets.length ? ` (${uploadSets.length})` : '') },
-  { id: 'description', label: 'AI Description' },
-  { id: 'custom-requests', label: 'Send Request' },
-  { id: 'deliveries', label: 'Receive Deliveries' + (userDeliveriesCount ? ` (${userDeliveriesCount})` : ''), unread: deliveriesUnreadCount },
-  { id: 'video', label: 'Video Studio' },
-  { id: 'compare', label: 'Split Compare' },
-], [uploadSets.length, userDeliveriesCount, deliveriesUnreadCount]);
+const allStudioTabs = useMemo(() => {
+  const mySetsCount = userGenerations.length + uploadSets.length;
+  return [
+    { id: 'studio', label: 'Studio Canvas' },
+    { id: 'color-swap', label: 'Color Swap' },
+    { id: 'my-sets', label: 'My Sets' + (mySetsCount ? ` (${mySetsCount})` : '') },
+    { id: 'description', label: 'AI Description' },
+    { id: 'custom-requests', label: 'Send Request' },
+    { id: 'deliveries', label: 'Receive Deliveries' + (userDeliveriesCount ? ` (${userDeliveriesCount})` : ''), unread: deliveriesUnreadCount },
+    { id: 'video', label: 'Video Studio' },
+    { id: 'compare', label: 'Split Compare' },
+  ];
+}, [userGenerations.length, uploadSets.length, userDeliveriesCount, deliveriesUnreadCount]);
 
 const visibleStudioTabs = useMemo(() => {
   // Admins always have access to all studio tabs
@@ -11949,10 +11959,16 @@ return (
         onAddGenerations={(newItems) => {
           setUserGenerations((prev) => {
             const newIds = new Set(newItems.map((n) => n.id));
-            return [...newItems, ...prev.filter((p) => !newIds.has(p.id))];
+            const next = [...newItems, ...prev.filter((p) => !newIds.has(p.id))];
+            cacheUserGenerations(next);
+            return next;
           });
         }}
-        onDeleteGeneration={(id) => setUserGenerations((prev) => prev.filter((g) => g.id !== id))}
+        onDeleteGeneration={(id) => setUserGenerations((prev) => {
+          const next = prev.filter((g) => g.id !== id);
+          cacheUserGenerations(next);
+          return next;
+        })}
         onMoveFolder={async (id, folder) => {
           const now = Date.now();
           const snapshot = userGenerations;
