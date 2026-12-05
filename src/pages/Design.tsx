@@ -1205,8 +1205,8 @@ export async function loadSafeCanvasImage(rawUrl: string): Promise<HTMLImageElem
     return img;
   };
 
-  // 1. If already a data URL, decode directly without hanging
-  if (resolved.startsWith('data:')) {
+  // 1. If already a data/blob URL, decode directly without hanging
+  if (resolved.startsWith('data:') || resolved.startsWith('blob:')) {
     const img = new Image();
     return await decodeSafely(img, resolved);
   }
@@ -2375,6 +2375,31 @@ export function getBestGenUrl(g: UserGeneration): string {
   return g.url || g.highResUrl || g.remoteUrl || '';
 }
 
+function parseTimestampMs(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim()) {
+    const num = Number(v);
+    if (Number.isFinite(num)) return num;
+    const parsed = Date.parse(v);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function getLatestItemTimestamp(item: {
+  folderMovedAt?: unknown;
+  updatedAt?: unknown;
+  createdAt?: unknown;
+  timestamp?: unknown;
+}): number {
+  return Math.max(
+    parseTimestampMs(item.folderMovedAt),
+    parseTimestampMs(item.updatedAt),
+    parseTimestampMs(item.createdAt),
+    parseTimestampMs(item.timestamp),
+  );
+}
+
 function MySetsPanel({
   uploadSets,
   loadingSets,
@@ -2653,7 +2678,14 @@ function MySetsPanel({
   const editedGenerations = imageGenerations.filter((g) => g.folder === 'edited' || (g.isEdited && !g.folder));
   // "generated" = explicitly folder=generated OR no folder AND not edited
   const generatedGenerations = imageGenerations.filter((g) => g.folder === 'generated' || (!g.isEdited && !g.folder));
-  const videoGenerations = generations.filter((g) => g.type === 'video' && (Boolean(g.url) || Boolean(g.highResUrl)));
+  const videoGenerations = generations
+    .filter((g) => g.type === 'video' && (Boolean(g.url) || Boolean(g.highResUrl)))
+    .slice()
+    .sort((a, b) => getLatestItemTimestamp(b as any) - getLatestItemTimestamp(a as any));
+
+  const sortedUploadSets = uploadSets
+    .slice()
+    .sort((a, b) => getLatestItemTimestamp(b as any) - getLatestItemTimestamp(a as any));
 
   const displayedImages = (
     filter === 'ready'
@@ -2663,21 +2695,7 @@ function MySetsPanel({
         : filter === 'generated'
           ? generatedGenerations
           : imageGenerations
-  ).slice().sort((a, b) => {
-    const soA = typeof (a as any).sortOrder === 'number' ? (a as any).sortOrder : null;
-    const soB = typeof (b as any).sortOrder === 'number' ? (b as any).sortOrder : null;
-    if (soA !== null && soB !== null && soA !== soB) return soA - soB;
-    if (customGenOrder.length > 0) {
-      const idxA = customGenOrder.indexOf(a.id);
-      const idxB = customGenOrder.indexOf(b.id);
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-      if (idxA !== -1) return -1;
-      if (idxB !== -1) return 1;
-    }
-    const timeA = Math.max(a.folderMovedAt || 0, a.updatedAt || 0, a.createdAt || 0);
-    const timeB = Math.max(b.folderMovedAt || 0, b.updatedAt || 0, b.createdAt || 0);
-    return timeB - timeA;
-  });
+  ).slice().sort((a, b) => getLatestItemTimestamp(b as any) - getLatestItemTimestamp(a as any));
 
   const handleReorderGenCard = (fromId: string, toId: string) => {
     if (!fromId || !toId || fromId === toId) return;
@@ -3652,7 +3670,7 @@ function MySetsPanel({
                 <h3 className="text-xs font-semibold uppercase tracking-wider">Saved outfit sets ({uploadSets.length})</h3>
               </div>
               <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                {uploadSets.map((set) => {
+                {sortedUploadSets.map((set) => {
                   const isDragging = draggingSetId === set.id;
                   const isDragOver = dragOverSetId === set.id && draggingSetId !== set.id;
                   return (
@@ -9994,9 +10012,6 @@ async function stampHdLogoOntoImage(
     ctx.rotate(angleRad);
     ctx.scale(persp, tiltY);
     ctx.globalAlpha = 0.96;
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-    ctx.shadowBlur = Math.max(1, Math.round(logoW * 0.025));
-    ctx.shadowOffsetY = Math.max(1, Math.round(logoW * 0.015));
     ctx.drawImage(img, -logoW / 2, -logoH / 2, logoW, logoH);
     ctx.restore();
   };
@@ -15219,7 +15234,6 @@ return (
                         left: `${hdLogoX}%`,
                         top: `${hdLogoY}%`,
                         transform: `translate(-50%, -50%) rotate(${hdLogoAngle}deg) scale(${hdLogoPerspective}, ${hdLogoTiltY})`,
-                        filter: 'drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0.5px 1px rgba(255, 255, 255, 0.15))',
                         width: `${Math.max(6, hdLogoScale)}px`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'chest' ? 'grabbing' : 'grab',
@@ -15253,7 +15267,6 @@ return (
                         left: `${pantLogoX}%`,
                         top: `${pantLogoY}%`,
                         transform: `translate(-50%, -50%) rotate(${pantLogoAngle}deg) scale(${pantLogoPerspective}, ${pantLogoTiltY})`,
-                        filter: 'drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0.5px 1px rgba(255, 255, 255, 0.15))',
                         width: `${Math.max(6, pantLogoScale)}px`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'pant' ? 'grabbing' : 'grab',
@@ -15287,7 +15300,6 @@ return (
                         left: `${backLogoX}%`,
                         top: `${backLogoY}%`,
                         transform: `translate(-50%, -50%) rotate(${backLogoAngle}deg) scale(${backLogoPerspective}, ${backLogoTiltY})`,
-                        filter: 'drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0.5px 1px rgba(255, 255, 255, 0.15))',
                         width: `${Math.max(6, backLogoScale)}px`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'back' ? 'grabbing' : 'grab',
@@ -15321,7 +15333,6 @@ return (
                         left: `${extraLogoX}%`,
                         top: `${extraLogoY}%`,
                         transform: `translate(-50%, -50%) rotate(${extraLogoAngle}deg) scale(${extraLogoPerspective}, ${extraLogoTiltY})`,
-                        filter: 'drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.45)) drop-shadow(0 0.5px 1px rgba(255, 255, 255, 0.15))',
                         width: `${Math.max(6, extraLogoScale)}px`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'extra' ? 'grabbing' : 'grab',

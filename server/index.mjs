@@ -4245,6 +4245,10 @@ app.post('/api/upload', async (req, res) => {
           url: localUrl,
           dataUrl: String(dataUrl || ''),
           kind: String(kind || 'cloth'),
+          ...(req.user ? {
+            userId: String(req.user._id || req.user.id || ''),
+            userEmail: String(req.user.email || '').toLowerCase().trim(),
+          } : {}),
           createdAt: Date.now(),
         });
       }

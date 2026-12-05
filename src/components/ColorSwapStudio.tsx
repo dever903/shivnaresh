@@ -24,7 +24,7 @@ import {
   Trash2,
   ExternalLink,
 } from 'lucide-react';
-import { api, type UserGeneration, resolveImageUrl, getProxiedImageUrl } from '../lib/api';
+import { api, type UserGeneration, resolveImageUrl, getProxiedImageUrl, compressImageForUpload } from '../lib/api';
 import { getBestGenUrl, loadSafeCanvasImage, safeOpenMediaInNewTab } from '../pages/Design';
 import { MsPaintStudio } from './MsPaintStudio';
 
@@ -448,6 +448,9 @@ export default function ColorSwapStudio({
 
   // Processing state
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [isImageLoading, setIsImageLoading] = useState<boolean>(false);
+  const [imageLoadError, setImageLoadError] = useState<string | null>(null);
   const [progressMsg, setProgressMsg] = useState<string>('');
   const [progressPercent, setProgressPercent] = useState<number>(0);
   const [recolorResults, setRecolorResults] = useState<RecolorResult[]>([]);
@@ -569,31 +572,79 @@ export default function ColorSwapStudio({
 
   // Load and draw active image on canvas, cache original base image
   useEffect(() => {
-    if (!activeImage) return;
+    if (!activeImage) {
+      setIsImageLoading(false);
+      setImageLoadError(null);
+      return;
+    }
     let isCancelled = false;
+
+    // Reset previous image caches immediately so tab switches never redraw stale pixels
+    originalBaseDataUrlRef.current = null;
+    recoloredPreviewUrlRef.current = null;
+    setHasRecoloredPreview(false);
+    setImageLoadError(null);
+    setIsImageLoading(true);
+    if (previewCanvasRef.current) {
+      const clearCtx = previewCanvasRef.current.getContext('2d');
+      clearCtx?.clearRect(0, 0, previewCanvasRef.current.width, previewCanvasRef.current.height);
+    }
+
+    const drawLoadedImg = (img: HTMLImageElement) => {
+      if (isCancelled || !previewCanvasRef.current) return;
+      const canvas = previewCanvasRef.current;
+      canvas.width = img.naturalWidth || 1024;
+      canvas.height = img.naturalHeight || 1024;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      try {
+        originalBaseDataUrlRef.current = canvas.toDataURL('image/jpeg', 0.95);
+        const pal = extractDominantPalette(ctx, canvas.width, canvas.height, 8);
+        setExtractedPalette(pal);
+      } catch {
+        // Canvas may be tainted if CORS fallback was used; preview still displays
+      }
+      recoloredPreviewUrlRef.current = null;
+      setHasRecoloredPreview(false);
+      setImageLoadError(null);
+    };
 
     async function renderBase() {
       try {
         const img = await loadSafeCanvasImage(activeImage!.url);
-        if (isCancelled || !previewCanvasRef.current) return;
-        const canvas = previewCanvasRef.current;
-        canvas.width = img.naturalWidth || 1024;
-        canvas.height = img.naturalHeight || 1024;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-        // Cache original base Data URL for instant Undo/Restore
-        originalBaseDataUrlRef.current = canvas.toDataURL('image/jpeg', 0.95);
-        recoloredPreviewUrlRef.current = null;
-        setHasRecoloredPreview(false);
-
-        // Auto-extract dominant palette for Canva tab
-        const pal = extractDominantPalette(ctx, canvas.width, canvas.height, 8);
-        setExtractedPalette(pal);
+        drawLoadedImg(img);
       } catch (err: any) {
-        console.warn('[ColorSwap] Base image render error:', err);
+        if (isCancelled) return;
+        console.warn('[ColorSwap] Base image render error, trying proxied fallback:', err);
+        const resolved = resolveImageUrl(activeImage!.url);
+        const proxied = getProxiedImageUrl(resolved);
+        const fallbackCandidates = Array.from(new Set([proxied, resolved].filter(Boolean)));
+        let loaded = false;
+        for (const src of fallbackCandidates) {
+          if (isCancelled) return;
+          try {
+            const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+              const el = new Image();
+              el.crossOrigin = 'anonymous';
+              el.onload = () => resolve(el);
+              el.onerror = () => reject(new Error('Image load failed'));
+              el.src = src;
+            });
+            drawLoadedImg(img);
+            loaded = true;
+            break;
+          } catch {
+            // Try next fallback candidate
+          }
+        }
+        if (!loaded && !isCancelled) {
+          setImageLoadError('Could not load active image preview. Try re-uploading or selecting another image.');
+        }
+      } finally {
+        if (!isCancelled) setIsImageLoading(false);
       }
     }
 
@@ -603,24 +654,29 @@ export default function ColorSwapStudio({
     };
   }, [activeImage]);
 
-  // Keep live canvas restored when switching between subtabs
+  // Keep live canvas restored only when switching back to Swap sub-tab
   useEffect(() => {
-    if (subTab === 'swap' && previewCanvasRef.current) {
+    if (subTab === 'swap' && previewCanvasRef.current && activeImage) {
+      const canvas = previewCanvasRef.current;
+      const needsRestore = canvas.width === 0 || (hasRecoloredPreview && recoloredPreviewUrlRef.current);
+      if (!needsRestore) return;
       const srcUrl = (hasRecoloredPreview && recoloredPreviewUrlRef.current)
         ? recoloredPreviewUrlRef.current
-        : (originalBaseDataUrlRef.current || (activeImage ? activeImage.url : null));
+        : (originalBaseDataUrlRef.current || activeImage.url);
       if (srcUrl) {
+        let cancelled = false;
         loadSafeCanvasImage(srcUrl).then((img) => {
-          if (!previewCanvasRef.current) return;
-          const canvas = previewCanvasRef.current;
-          canvas.width = img.naturalWidth || 1024;
-          canvas.height = img.naturalHeight || 1024;
-          const ctx = canvas.getContext('2d');
+          if (cancelled || !previewCanvasRef.current) return;
+          const c = previewCanvasRef.current;
+          c.width = img.naturalWidth || 1024;
+          c.height = img.naturalHeight || 1024;
+          const ctx = c.getContext('2d');
           if (ctx) {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            ctx.clearRect(0, 0, c.width, c.height);
+            ctx.drawImage(img, 0, 0, c.width, c.height);
           }
         }).catch((err) => console.warn('[ColorSwap] Tab switch redraw:', err));
+        return () => { cancelled = true; };
       }
     } else if (subTab === 'paint' && !paintTargetImage) {
       const hasValidPreview = previewCanvasRef.current && hasRecoloredPreview && previewCanvasRef.current.width > 300;
@@ -632,7 +688,8 @@ export default function ColorSwapStudio({
         setPaintTargetTitle(activeImage?.title || 'Studio Garment');
       }
     }
-  }, [subTab, activeImage, paintTargetImage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subTab]);
 
   // Render fabric reference image when uploaded or selected from My Sets
   useEffect(() => {
@@ -781,46 +838,98 @@ export default function ColorSwapStudio({
     setSelectedIds(new Set());
   };
 
-  // Upload custom images for swap catalog
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    Array.from(files).forEach((file) => {
+  // Read a File as Data URL (fallback when canvas compression is unsupported, e.g. SVG)
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          const item: ImageItem = {
-            id: 'up_'+ Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-            url: reader.result,
-            title: file.name.replace(/\.[^/.]+$/, ''),
-            source: 'upload',
-          };
-          setCustomUploads((prev) => [item, ...prev]);
-          setActiveImage(item);
-          // Set selection exclusively to the newly uploaded image
-          setSelectedIds(new Set([item.id]));
-        }
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error(`Could not read ${file.name}`));
       };
+      reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
       reader.readAsDataURL(file);
     });
+
+  // Upload custom images for swap catalog (compressed + persisted via /api/upload)
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
     if (uploadInputRef.current) uploadInputRef.current.value = '';
+    if (files.length === 0) return;
+
+    setIsUploading(true);
+    setError('');
+    try {
+      let lastItem: ImageItem | null = null;
+      for (const file of files) {
+        let dataUrl: string;
+        try {
+          const compressed = await compressImageForUpload(file);
+          dataUrl = compressed.dataUrl;
+        } catch {
+          dataUrl = await readFileAsDataUrl(file);
+        }
+
+        const title = file.name.replace(/\.[^/.]+$/, '') || 'Uploaded Garment';
+        const item: ImageItem = {
+          id: 'up_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          url: dataUrl,
+          title,
+          folder: 'uploads',
+          source: 'upload',
+        };
+        lastItem = item;
+        setCustomUploads((prev) => [item, ...prev]);
+
+        // Persist upload to server so it remains in Uploads across reloads
+        try {
+          await api.upload(dataUrl, 'cloth', file.name);
+        } catch (upErr: any) {
+          console.warn('[ColorSwap] Server upload warning:', upErr);
+          setError(`Image loaded locally, but server upload failed: ${upErr?.message || upErr}`);
+        }
+      }
+
+      if (lastItem) {
+        setActiveImage(lastItem);
+        setSelectedIds(new Set([lastItem.id]));
+        if (filterFolder !== 'all' && filterFolder !== 'uploads') {
+          setFilterFolder('uploads');
+        }
+        if (subTab === 'paint') {
+          setPaintTargetImage(lastItem.url);
+          setPaintTargetTitle(lastItem.title);
+        } else if (subTab === 'palette') {
+          setFabricRefImage(lastItem.url);
+          setFabricRefTitle(lastItem.title);
+        }
+        showToast(`Uploaded ${files.length > 1 ? `${files.length} images` : lastItem.title}`);
+      }
+    } catch (err: any) {
+      setError(`Upload failed: ${err?.message || err}`);
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   // Upload reference fabric photo for Eyedropper & Palette extraction
-  const handleFabricUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const file = files[0];
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setFabricRefImage(reader.result);
-        setFabricRefTitle(file.name);
-        showToast(`Loaded fabric swatch: ${file.name}`);
-      }
-    };
-    reader.readAsDataURL(file);
+  const handleFabricUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     if (fabricUploadInputRef.current) fabricUploadInputRef.current.value = '';
+    if (!file) return;
+    try {
+      let dataUrl: string;
+      try {
+        const compressed = await compressImageForUpload(file);
+        dataUrl = compressed.dataUrl;
+      } catch {
+        dataUrl = await readFileAsDataUrl(file);
+      }
+      setFabricRefImage(dataUrl);
+      setFabricRefTitle(file.name);
+      showToast(`Loaded fabric swatch: ${file.name}`);
+    } catch (err: any) {
+      setError(`Could not load fabric swatch: ${err?.message || err}`);
+    }
   };
 
   // Canvas Mouse Move for Eyedropper on Active Model Image
@@ -1832,11 +1941,12 @@ export default function ColorSwapStudio({
                 />
                 <button
                   type="button"
+                  disabled={isUploading}
                   onClick={() => uploadInputRef.current?.click()}
-                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-[#e5373f] text-white hover:bg-[#d42d35] flex items-center gap-1 cursor-pointer shadow-xs"
+                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-[#e5373f] text-white hover:bg-[#d42d35] disabled:opacity-60 flex items-center gap-1 cursor-pointer shadow-xs"
                 >
                   <Upload className="w-3 h-3" />
-                  <span>Upload Image</span>
+                  <span>{isUploading ? 'Uploading…' : 'Upload Image'}</span>
                 </button>
               </div>
             </div>
@@ -2000,6 +2110,16 @@ export default function ColorSwapStudio({
               {!activeImage && (
                 <div className="absolute inset-0 flex items-center justify-center text-zinc-500 text-xs font-semibold">
                   Select an image or pose to preview & sample colors
+                </div>
+              )}
+              {activeImage && isImageLoading && (
+                <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/70 text-zinc-300 text-xs font-semibold">
+                  Loading preview…
+                </div>
+              )}
+              {activeImage && !isImageLoading && imageLoadError && (
+                <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-rose-400 text-xs font-semibold">
+                  {imageLoadError}
                 </div>
               )}
 
