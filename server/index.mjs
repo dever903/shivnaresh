@@ -585,7 +585,7 @@ function getGenerationKeys(g) {
   return keys;
 }
 
-function deduplicateGenerations(list) {
+export function deduplicateGenerations(list) {
   if (!Array.isArray(list)) return [];
   const seenKeys = new Set();
   const seenNormImages = new Set();
@@ -604,7 +604,7 @@ function deduplicateGenerations(list) {
     if (isEdited || item.isManualUpload) {
       if (item.id && seenKeys.has(item.id)) continue;
       if (item.id) seenKeys.add(item.id);
-      result.push({ ...item, isEdited: true });
+      result.push(isEdited ? { ...item, isEdited: true } : item);
       continue;
     }
     const keys = getGenerationKeys(item);
@@ -5494,7 +5494,7 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
 /* map job id to its active-job key so we can clean up on completion */
 const jobKeyMap = new Map();
 
-if (!isServerless) {
+if (!isServerless && process.env.NODE_ENV !== 'test') {
   const ONE_HOUR_MS = 60 * 60 * 1000;
   setInterval(() => {
     const cutoff = Date.now() - ONE_HOUR_MS;
@@ -5793,23 +5793,160 @@ app.post('/api/user/unlock', auth.requireUser, (req, res) => {
 });
 
 /* --------------------------------------------------- user generations (library) */
+export function buildGenerationOwnerFilter(user, { allowViewAll = false } = {}) {
+  if (!user) return { _id: { $exists: false } };
+  const isAdmin = Boolean(user.isAdmin || user.role === 'admin');
+  const canViewAll = allowViewAll && Boolean(user.features?.canViewAllAssets || user.canViewAllAssets);
+  if (isAdmin || canViewAll) return null;
+
+  const currentUserId = String(user._id || user.id || '').trim();
+  const currentUserEmail = String(user.email || '').toLowerCase().trim();
+  const ownerOr = [];
+  if (currentUserId) {
+    ownerOr.push({ userId: currentUserId });
+    if (/^[0-9a-fA-F]{24}$/.test(currentUserId)) {
+      ownerOr.push({ userId: new ObjectId(currentUserId) });
+    }
+  }
+  if (currentUserEmail) {
+    const emailRegex = new RegExp(`^${currentUserEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    ownerOr.push({ userEmail: emailRegex });
+  }
+  if (ownerOr.length === 0) return { _id: { $exists: false } };
+  return ownerOr.length === 1 ? ownerOr[0] : { $or: ownerOr };
+}
+
+export function isGenerationOwner(item, user) {
+  if (!item || !user) return false;
+  if (user.isAdmin || user.role === 'admin') return true;
+  const currentUserId = String(user._id || user.id || '').trim();
+  const currentUserEmail = String(user.email || '').toLowerCase().trim();
+  const gUserId = item.userId ? String(item.userId).trim() : '';
+  const gEmail = String(item.userEmail || '').toLowerCase().trim();
+  return Boolean(
+    (currentUserId && gUserId && gUserId === currentUserId) ||
+    (currentUserEmail && gEmail && gEmail === currentUserEmail)
+  );
+}
+
+export function buildGenerationIdFilter(rawIdOrIds) {
+  if (Array.isArray(rawIdOrIds)) {
+    const strIds = rawIdOrIds.map((v) => String(v || '').trim()).filter(Boolean);
+    if (strIds.length === 0) return { _id: { $exists: false } };
+    const orFilters = [{ id: { $in: strIds } }, { jobId: { $in: strIds } }];
+    const objIds = strIds.filter((v) => /^[0-9a-fA-F]{24}$/.test(v)).map((v) => new ObjectId(v));
+    if (objIds.length > 0) orFilters.push({ _id: { $in: objIds } });
+    return { $or: orFilters };
+  }
+  const id = String(rawIdOrIds || '').trim();
+  if (!id) return { _id: { $exists: false } };
+  const orFilters = [{ id }, { jobId: id }];
+  if (/^[0-9a-fA-F]{24}$/.test(id)) {
+    orFilters.push({ _id: new ObjectId(id) });
+  }
+  return { $or: orFilters };
+}
+
+export function sortUserGenerations(items) {
+  return [...items].sort((a, b) => {
+    const orderA = typeof a.sortOrder === 'number' ? a.sortOrder : Infinity;
+    const orderB = typeof b.sortOrder === 'number' ? b.sortOrder : Infinity;
+    if (orderA !== orderB) return orderA - orderB;
+    const timeA = Math.max(a.folderMovedAt || 0, a.createdAt || 0);
+    const timeB = Math.max(b.folderMovedAt || 0, b.createdAt || 0);
+    return timeB - timeA;
+  });
+}
+
+async function cleanupGenerationMedia(gen, db) {
+  if (!gen) return;
+  const rawUrls = [
+    gen.remoteUrl,
+    gen.url,
+    gen.outputUrl,
+    gen.highResUrl,
+    ...(Array.isArray(gen.output) ? gen.output : []),
+  ].filter((u) => typeof u === 'string' && u.trim().length > 0);
+  const uniqueUrls = [...new Set(rawUrls.map((u) => u.trim()))];
+
+  const uploadFiles = new Set();
+  const generatedFiles = new Set();
+  const hostedAssetIds = new Set();
+
+  const safeId = typeof gen.id === 'string' && gen.id && !gen.id.includes('..') && !gen.id.includes('/') && !gen.id.includes('\\')
+    ? gen.id
+    : null;
+  if (safeId) {
+    generatedFiles.add(`${safeId}-0.png`);
+    hostedAssetIds.add(safeId);
+  }
+
+  for (const u of uniqueUrls) {
+    if (u.includes('res.cloudinary.com')) {
+      await destroyCloudinaryByUrl(u);
+    }
+    const cleanPath = u.split(/[?#]/)[0];
+    const upMatch = /\/uploads\/([^/]+)$/i.exec(cleanPath);
+    if (upMatch && !upMatch[1].includes('..')) {
+      uploadFiles.add(upMatch[1]);
+    }
+    const genMatch = /\/generated\/([^/]+)$/i.exec(cleanPath);
+    if (genMatch && !genMatch[1].includes('..')) {
+      generatedFiles.add(genMatch[1]);
+    }
+    const hostedMatch = /\/hosted\/([^/]+)\/([^/]+)$/i.exec(cleanPath);
+    if (hostedMatch && !hostedMatch[1].includes('..') && !hostedMatch[2].includes('..')) {
+      hostedAssetIds.add(hostedMatch[2]);
+      await fs.unlink(path.join(PUBLIC_DIR, 'hosted', hostedMatch[1], hostedMatch[2])).catch(() => {});
+    }
+  }
+
+  await Promise.allSettled([
+    ...[...uploadFiles].map((f) => fs.unlink(path.join(UPLOADS, f)).catch(() => {})),
+    ...[...generatedFiles].map((f) => fs.unlink(path.join(GENERATED, f)).catch(() => {})),
+  ]);
+
+  if (db && hostedAssetIds.size > 0) {
+    await db.collection('hosted_assets').deleteMany({ id: { $in: [...hostedAssetIds] } }).catch(() => {});
+  }
+
+  try {
+    const hosted = await readHosted();
+    let changed = false;
+    for (const bucket of ['generated', 'uploads']) {
+      if (!hosted[bucket] || typeof hosted[bucket] !== 'object') continue;
+      for (const key of Object.keys(hosted[bucket])) {
+        if (
+          (safeId && key.includes(safeId)) ||
+          generatedFiles.has(key) ||
+          uploadFiles.has(key)
+        ) {
+          delete hosted[bucket][key];
+          changed = true;
+        }
+      }
+    }
+    if (changed) await saveHosted(hosted);
+  } catch { }
+}
+
 app.get('/api/user/generations', auth.requireUser, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    const currentUserId = String(req.user._id || req.user.id || '');
-    const currentUserEmail = (req.user.email || '').toLowerCase().trim();
     const canViewAll = Boolean(
       req.user.isAdmin ||
       req.user.role === 'admin' ||
       req.user.features?.canViewAllAssets ||
       req.user.canViewAllAssets
     );
+    const ownerFilter = buildGenerationOwnerFilter(req.user, { allowViewAll: true });
     const db = await getMongoDb();
 
     let list = [];
+    let fetchedFromDb = false;
     if (db) {
       try {
-        const query = {
+        const baseQuery = {
           deleted: { $ne: true },
           isDeleted: { $ne: true },
           status: { $ne: 'failed' },
@@ -5820,33 +5957,19 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
             },
           ],
         };
-        if (!canViewAll) {
-          const emailRegex = currentUserEmail ? new RegExp(`^${currentUserEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
-          query.$or = [
-            { userId: currentUserId },
-            ...(emailRegex ? [{ userEmail: emailRegex }] : []),
-            { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
-          ];
-          if (/^[0-9a-fA-F]{24}$/.test(currentUserId)) {
-            try {
-              const { ObjectId } = await import('mongodb');
-              query.$or.push({ userId: new ObjectId(currentUserId) });
-            } catch {}
-          }
-        }
+        const query = ownerFilter ? { $and: [baseQuery, ownerFilter] } : baseQuery;
         const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).toArray();
-        if (docs && docs.length > 0) {
-          list = docs.map((it) => {
-            const clean = { ...it };
-            delete clean._id;
-            return clean;
-          });
-        }
+        list = (docs || []).map((it) => {
+          const clean = { ...it };
+          delete clean._id;
+          return clean;
+        });
+        fetchedFromDb = true;
       } catch (dbErr) {
         console.warn('[generations] MongoDB direct fetch warning:', dbErr.message);
       }
     }
-    if (list.length === 0) {
+    if (!fetchedFromDb) {
       list = await readGenerations();
     }
 
@@ -5854,10 +5977,8 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
       .filter((g) => {
         if (g.deleted === true || g.isDeleted === true) return false;
         if (canViewAll) return true;
-        const gUserId = g.userId ? String(g.userId) : '';
-      const gEmail = (g.userEmail || '').toLowerCase().trim();
-      return (gUserId && gUserId === currentUserId) || (gEmail && currentUserEmail && gEmail === currentUserEmail) || (!gUserId && !gEmail);
-    }).map((g) => {
+        return isGenerationOwner(g, req.user);
+      }).map((g) => {
       const candidates = [g.outputUrl, g.highResUrl, g.url, g.remoteUrl, (Array.isArray(g.output) ? g.output[0] : '')]
         .filter(Boolean)
         .filter((u) => typeof u === 'string' && u.trim().length > 0);
@@ -5894,14 +6015,46 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
       };
     }).filter(Boolean);
 
-    items.sort((a, b) => {
-      const timeA = Math.max(a.folderMovedAt || 0, a.updatedAt || 0, a.createdAt || 0);
-      const timeB = Math.max(b.folderMovedAt || 0, b.updatedAt || 0, b.createdAt || 0);
-      return timeB - timeA;
-    });
-    res.json({ items });
+    res.json({ items: sortUserGenerations(items) });
   } catch (error) {
     res.status(500).json({ error: 'fetch_failed', message: error.message });
+  }
+});
+
+app.get('/api/user/generations/bin', auth.requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const ownerFilter = buildGenerationOwnerFilter(req.user);
+    const db = await getMongoDb();
+
+    let list = [];
+    let fetchedFromDb = false;
+    if (db) {
+      try {
+        const deletedFilter = { $or: [{ deleted: true }, { isDeleted: true }] };
+        const query = ownerFilter ? { $and: [deletedFilter, ownerFilter] } : deletedFilter;
+        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1, createdAt: -1 }).toArray();
+        list = (docs || []).map((it) => {
+          const clean = { ...it };
+          delete clean._id;
+          return clean;
+        });
+        fetchedFromDb = true;
+      } catch (dbErr) {
+        console.warn('[generations/bin] MongoDB fetch warning:', dbErr.message);
+      }
+    }
+    if (!fetchedFromDb) {
+      list = await readGenerations();
+    }
+
+    const items = list
+      .filter((g) => (g.deleted === true || g.isDeleted === true) && isGenerationOwner(g, req.user))
+      .sort((a, b) => (b.deletedAt || b.createdAt || 0) - (a.deletedAt || a.createdAt || 0));
+
+    res.json({ items });
+  } catch (error) {
+    res.status(500).json({ error: 'bin_fetch_failed', message: error.message });
   }
 });
 
@@ -6106,15 +6259,6 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
 /* PATCH / POST update generation to move between subtabs ('ready', 'edited', 'generated') or update metadata */
 const handleUpdateUserGeneration = async (req, res) => {
   try {
-    const currentUserId = String(req.user._id || req.user.id || '');
-    const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(
-      req.user.isAdmin ||
-      req.user.role === 'admin' ||
-      req.user.tier === 'ultra' ||
-      req.user.features?.canViewAllAssets ||
-      req.user.canViewAllAssets
-    );
     const { folder, title, isEdited } = req.body || {};
     const db = await getMongoDb();
     const now = Date.now();
@@ -6126,29 +6270,9 @@ const handleUpdateUserGeneration = async (req, res) => {
     if (title !== undefined) updateFields.title = title;
     if (isEdited !== undefined) updateFields.isEdited = Boolean(isEdited);
 
-    const idFilters = [{ id: req.params.id }, { jobId: req.params.id }];
-    if (/^[0-9a-fA-F]{24}$/.test(req.params.id)) {
-      try {
-        const { ObjectId } = await import('mongodb');
-        idFilters.push({ _id: new ObjectId(req.params.id) });
-      } catch {}
-    }
-    const query = idFilters.length > 1 ? { $or: idFilters } : idFilters[0];
-    if (!isAdmin) {
-      const emailRegex = currentUserEmail ? new RegExp(`^${currentUserEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
-      const ownerOr = [
-        { userId: currentUserId },
-        ...(emailRegex ? [{ userEmail: emailRegex }] : []),
-        { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
-      ];
-      if (/^[0-9a-fA-F]{24}$/.test(currentUserId)) {
-        try {
-          const { ObjectId } = await import('mongodb');
-          ownerOr.push({ userId: new ObjectId(currentUserId) });
-        } catch {}
-      }
-      query.$and = [{ $or: ownerOr }];
-    }
+    const idFilter = buildGenerationIdFilter(req.params.id);
+    const ownerFilter = buildGenerationOwnerFilter(req.user);
+    const query = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
     let matchedCount = 0;
     if (db) {
       const updateResult = await db.collection('generations').updateOne(query, { $set: updateFields });
@@ -6158,10 +6282,7 @@ const handleUpdateUserGeneration = async (req, res) => {
     const list = await readGenerations();
     const item = list.find((g) => g.id === req.params.id || g.jobId === req.params.id);
     if (item) {
-      const gUserId = item.userId ? String(item.userId) : '';
-      const gEmail = (item.userEmail || '').toLowerCase().trim();
-      const isOwner = isAdmin || (gUserId && gUserId === currentUserId) || (gEmail && currentUserEmail && gEmail === currentUserEmail) || (!gUserId && !gEmail);
-      if (isOwner) {
+      if (isGenerationOwner(item, req.user)) {
         Object.assign(item, updateFields);
         if (db && matchedCount === 0 && item.id) {
           const { _id, ...docToSave } = item;
@@ -6173,10 +6294,12 @@ const handleUpdateUserGeneration = async (req, res) => {
           if (upRes?.matchedCount || upRes?.upsertedCount) matchedCount = 1;
         }
         await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+      } else if (matchedCount === 0) {
+        return res.status(403).json({ error: 'forbidden', message: 'You do not have permission to update this item.' });
       }
     }
     cachedGenerations = { items: null, time: 0 };
-    if (db && matchedCount === 0 && !item) {
+    if (matchedCount === 0 && !item) {
       return res.status(404).json({ error: 'not_found', message: 'Generation not found.' });
     }
     res.json({ ok: true, matchedCount, item: item || { id: req.params.id, ...updateFields } });
@@ -6190,9 +6313,6 @@ app.post('/api/user/generations/:id/update', auth.requireUser, handleUpdateUserG
 /* POST /api/user/generations/batch-rename: Rename multiple selected generation images at once */
 app.post('/api/user/generations/batch-rename', auth.requireUser, async (req, res) => {
   try {
-    const currentUserId = String(req.user._id || req.user.id || '');
-    const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(req.user.isAdmin || req.user.role === 'admin' || req.user.tier === 'ultra');
     const { ids = [], title = '' } = req.body || {};
     const cleanTitle = String(title || '').trim();
 
@@ -6202,33 +6322,31 @@ app.post('/api/user/generations/batch-rename', auth.requireUser, async (req, res
 
     const db = await getMongoDb();
     const now = Date.now();
-    const idSet = new Set(ids);
+    const idSet = new Set(ids.map((v) => String(v)));
+    let matchedCount = 0;
 
     if (db) {
-      const query = { id: { $in: ids } };
-      if (!isAdmin) {
-        query.$or = [
-          { userId: currentUserId },
-          { userEmail: currentUserEmail },
-          { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
-        ];
-      }
-      await db.collection('generations').updateMany(query, { $set: { title: cleanTitle, updatedAt: now } });
+      const idFilter = buildGenerationIdFilter(ids);
+      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const query = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
+      const updateRes = await db.collection('generations').updateMany(query, { $set: { title: cleanTitle, updatedAt: now } });
+      matchedCount = updateRes?.matchedCount || 0;
     }
 
     const list = await readGenerations();
     let updatedCount = 0;
     for (const item of list) {
-      if (idSet.has(item.id)) {
+      if ((idSet.has(String(item.id)) || (item.jobId && idSet.has(String(item.jobId)))) && isGenerationOwner(item, req.user)) {
         item.title = cleanTitle;
         item.updatedAt = now;
         updatedCount++;
       }
     }
-    cachedGenerations = { items: list, time: Date.now() };
-    void writeGenerations(list).catch(() => {});
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+    cachedGenerations = { items: null, time: 0 };
 
-    res.json({ ok: true, count: updatedCount || ids.length, title: cleanTitle });
+    const finalCount = Math.max(matchedCount, updatedCount);
+    res.json({ ok: true, matchedCount: finalCount, count: finalCount, title: cleanTitle });
   } catch (error) {
     res.status(500).json({ error: 'batch_rename_failed', message: error.message });
   }
@@ -6240,48 +6358,45 @@ app.post('/api/user/generations/reorder', auth.requireUser, async (req, res) => 
     if (!Array.isArray(orderedIds)) {
       return res.status(400).json({ error: 'bad_request', message: 'orderedIds array required' });
     }
+    const ownerFilter = buildGenerationOwnerFilter(req.user);
     const db = await getMongoDb();
     if (db) {
-      const bulk = orderedIds.map((id, idx) => ({
-        updateOne: {
-          filter: { id: String(id) },
-          update: { $set: { sortOrder: idx } },
-        },
-      }));
+      const bulk = orderedIds.map((id, idx) => {
+        const idFilter = buildGenerationIdFilter(String(id));
+        const filter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
+        return {
+          updateOne: {
+            filter,
+            update: { $set: { sortOrder: idx } },
+          },
+        };
+      });
       if (bulk.length > 0) await db.collection('generations').bulkWrite(bulk, { ordered: false }).catch(() => { });
     }
     const list = await readGenerations();
     const orderMap = new Map(orderedIds.map((id, idx) => [String(id), idx]));
     for (const item of list) {
-      if (orderMap.has(item.id)) item.sortOrder = orderMap.get(item.id);
+      const matchedId = orderMap.has(String(item.id))
+        ? String(item.id)
+        : (item.jobId && orderMap.has(String(item.jobId)) ? String(item.jobId) : null);
+      if (matchedId !== null && isGenerationOwner(item, req.user)) {
+        item.sortOrder = orderMap.get(matchedId);
+      }
     }
-    cachedGenerations = { items: list, time: Date.now() };
-    void writeGenerations(list).catch(() => { });
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
+    cachedGenerations = { items: null, time: 0 };
     res.json({ ok: true });
   } catch (error) {
     res.status(500).json({ error: 'reorder_failed', message: error.message });
   }
 });
 
-const buildGenerationIdFilter = async (rawId) => {
-  const id = String(rawId || '').trim();
-  const orFilters = [{ id }];
-  if (/^[0-9a-fA-F]{24}$/.test(id)) {
-    try {
-      const { ObjectId } = await import('mongodb');
-      orFilters.push({ _id: new ObjectId(id) });
-    } catch { }
-  }
-  return orFilters.length === 1 ? orFilters[0] : { $or: orFilters };
-};
-
 const handleDeleteUserGeneration = async (req, res) => {
   try {
     const currentUserId = String(req.user._id || req.user.id || '');
     const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(req.user.isAdmin || req.user.role === 'admin' || req.user.tier === 'ultra');
     const db = await getMongoDb();
-    const idFilter = await buildGenerationIdFilter(req.params.id);
+    const idFilter = buildGenerationIdFilter(req.params.id);
 
     let gen = null;
     if (db) {
@@ -6290,17 +6405,14 @@ const handleDeleteUserGeneration = async (req, res) => {
       } catch { }
     }
     const list = await readGenerations();
-    const listGen = list.find((g) => g.id === req.params.id);
+    const listGen = list.find((g) => g.id === req.params.id || g.jobId === req.params.id);
     if (!gen) gen = listGen;
 
     if (!gen) {
       return res.json({ ok: true, deleted: req.params.id, inBin: true, alreadyGone: true });
     }
 
-    const gUserId = gen.userId ? String(gen.userId) : '';
-    const gEmail = (gen.userEmail || '').toLowerCase().trim();
-    const isOwner = isAdmin || (gUserId && gUserId === currentUserId) || (gEmail && currentUserEmail && gEmail === currentUserEmail) || (!gUserId && !gEmail);
-    if (!isOwner) {
+    if (!isGenerationOwner(gen, req.user)) {
       return res.status(403).json({ error: 'forbidden', message: 'You do not have permission to delete this item.' });
     }
 
@@ -6319,27 +6431,27 @@ const handleDeleteUserGeneration = async (req, res) => {
       }
     }
 
-    // Soft delete: move safely into Admin Recycle Bin
+    // Soft delete: move safely into Recycle Bin
     const now = Date.now();
     const deletedBy = currentUserEmail || currentUserId || 'user';
-    gen.deleted = true;
-    gen.isDeleted = true;
-    gen.deletedAt = now;
-    gen.deletedBy = deletedBy;
+    const deletePatch = {
+      deleted: true,
+      isDeleted: true,
+      deletedAt: now,
+      deletedBy,
+      ...(gen.refunded ? { refunded: true } : {}),
+    };
+    Object.assign(gen, deletePatch);
 
     if (listGen) {
-      listGen.deleted = true;
-      listGen.isDeleted = true;
-      listGen.deletedAt = now;
-      listGen.deletedBy = deletedBy;
-      await writeGenerations(list);
+      Object.assign(listGen, deletePatch);
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
     }
 
     if (db) {
-      await db.collection('generations').updateOne(
-        idFilter,
-        { $set: { deleted: true, isDeleted: true, deletedAt: now, deletedBy } }
-      );
+      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const dbFilter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
+      await db.collection('generations').updateOne(dbFilter, { $set: deletePatch });
     }
     cachedGenerations = { items: null, time: 0 };
 
@@ -6352,6 +6464,99 @@ const handleDeleteUserGeneration = async (req, res) => {
 app.delete('/api/user/generations/:id', auth.requireUser, handleDeleteUserGeneration);
 app.post('/api/user/generations/:id/delete', auth.requireUser, handleDeleteUserGeneration);
 
+app.post('/api/user/generations/:id/restore', auth.requireUser, async (req, res) => {
+  try {
+    const db = await getMongoDb();
+    const idFilter = buildGenerationIdFilter(req.params.id);
+
+    let gen = null;
+    if (db) {
+      gen = await db.collection('generations').findOne(idFilter).catch(() => null);
+    }
+    const list = await readGenerations();
+    const listGen = list.find((g) => g.id === req.params.id || g.jobId === req.params.id);
+    if (!gen) gen = listGen;
+
+    if (!gen) {
+      return res.status(404).json({ error: 'not_found', message: 'Generation not found.' });
+    }
+    if (!isGenerationOwner(gen, req.user)) {
+      return res.status(403).json({ error: 'forbidden', message: 'You do not have permission to restore this item.' });
+    }
+
+    if (db) {
+      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const dbFilter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
+      await db.collection('generations').updateOne(dbFilter, {
+        $set: { deleted: false, isDeleted: false },
+        $unset: { deletedAt: '', deletedBy: '' },
+      });
+    }
+    if (listGen) {
+      listGen.deleted = false;
+      listGen.isDeleted = false;
+      delete listGen.deletedAt;
+      delete listGen.deletedBy;
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+    }
+    cachedGenerations = { items: null, time: 0 };
+
+    res.json({ ok: true, restored: req.params.id });
+  } catch (error) {
+    res.status(500).json({ error: 'restore_failed', message: error.message });
+  }
+});
+
+const handlePermanentDeleteUserGeneration = async (req, res) => {
+  try {
+    const db = await getMongoDb();
+    const idFilter = buildGenerationIdFilter(req.params.id);
+
+    let gen = null;
+    if (db) {
+      gen = await db.collection('generations').findOne(idFilter).catch(() => null);
+    }
+    const list = await readGenerations();
+    const listGen = list.find((g) => g.id === req.params.id || g.jobId === req.params.id);
+    if (!gen) gen = listGen;
+
+    if (!gen) {
+      return res.status(404).json({ error: 'not_found', message: 'Generation not found.' });
+    }
+    if (!isGenerationOwner(gen, req.user)) {
+      return res.status(403).json({ error: 'forbidden', message: 'You do not have permission to permanently delete this item.' });
+    }
+    if (gen.deleted !== true && gen.isDeleted !== true) {
+      return res.status(400).json({ error: 'not_in_bin', message: 'Item must be in Recycle Bin before permanent deletion.' });
+    }
+
+    await cleanupGenerationMedia(gen, db);
+    if (listGen && listGen !== gen) {
+      await cleanupGenerationMedia(listGen, db);
+    }
+
+    if (db) {
+      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const dbFilter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
+      await db.collection('generations').deleteOne(dbFilter);
+    }
+    const filtered = list.filter((g) => !(
+      (g.id === req.params.id || g.jobId === req.params.id || (gen.id && g.id === gen.id)) &&
+      isGenerationOwner(g, req.user)
+    ));
+    if (filtered.length !== list.length) {
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => {});
+    }
+    cachedGenerations = { items: null, time: 0 };
+
+    res.json({ ok: true, deleted: req.params.id, permanent: true });
+  } catch (error) {
+    res.status(500).json({ error: 'permanent_delete_failed', message: error.message });
+  }
+};
+app.delete('/api/user/generations/:id/permanent', auth.requireUser, handlePermanentDeleteUserGeneration);
+app.post('/api/user/generations/:id/permanent-delete', auth.requireUser, handlePermanentDeleteUserGeneration);
+
 app.post('/api/user/generations/batch-delete', auth.requireUser, async (req, res) => {
   try {
     const { ids } = req.body || {};
@@ -6360,45 +6565,49 @@ app.post('/api/user/generations/batch-delete', auth.requireUser, async (req, res
     }
     const currentUserId = String(req.user._id || req.user.id || '');
     const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(req.user.isAdmin || req.user.role === 'admin' || req.user.tier === 'ultra');
     const db = await getMongoDb();
     const now = Date.now();
     const deletedBy = currentUserEmail || currentUserId || 'user';
 
-    const idSet = new Set(ids);
+    const idSet = new Set(ids.map((v) => String(v)));
     const list = await readGenerations();
+    let localDeletedCount = 0;
     for (const g of list) {
-      if (idSet.has(g.id)) {
-        const gUserId = g.userId ? String(g.userId) : '';
-        const gEmail = (g.userEmail || '').toLowerCase().trim();
-        const isOwner = isAdmin || (gUserId && gUserId === currentUserId) || (gEmail && currentUserEmail && gEmail === currentUserEmail) || (!gUserId && !gEmail);
-        if (isOwner) {
-          g.deleted = true;
-          g.isDeleted = true;
-          g.deletedAt = now;
-          g.deletedBy = deletedBy;
-        }
+      if ((idSet.has(String(g.id)) || (g.jobId && idSet.has(String(g.jobId)))) && isGenerationOwner(g, req.user)) {
+        g.deleted = true;
+        g.isDeleted = true;
+        g.deletedAt = now;
+        g.deletedBy = deletedBy;
+        localDeletedCount++;
       }
     }
-    cachedGenerations = { items: list, time: Date.now() };
-    void writeGenerations(list).catch(() => { });
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
 
+    let dbMatchedCount = 0;
+    let dbDeletedCount = 0;
     if (db) {
-      const filter = { id: { $in: ids } };
-      if (!isAdmin) {
-        filter.$or = [
-          { userId: currentUserId },
-          { userEmail: currentUserEmail },
-          { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
-        ];
-      }
-      await db.collection('generations').updateMany(filter, {
+      const idFilter = buildGenerationIdFilter(ids);
+      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const filter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
+      const delRes = await db.collection('generations').updateMany(filter, {
         $set: { deleted: true, isDeleted: true, deletedAt: now, deletedBy },
-      }).catch((err) => console.warn('[generations] batch delete MongoDB error:', err.message));
+      }).catch((err) => {
+        console.warn('[generations] batch delete MongoDB error:', err.message);
+        return null;
+      });
+      if (delRes) {
+        dbMatchedCount = delRes.matchedCount || 0;
+        dbDeletedCount = delRes.modifiedCount ?? delRes.matchedCount ?? 0;
+      }
     }
     cachedGenerations = { items: null, time: 0 };
 
-    res.json({ ok: true, deletedCount: ids.length, inBin: true });
+    res.json({
+      ok: true,
+      deletedCount: Math.max(dbDeletedCount, localDeletedCount),
+      matchedCount: Math.max(dbMatchedCount, localDeletedCount),
+      inBin: true,
+    });
   } catch (error) {
     res.status(500).json({ error: 'batch_delete_failed', message: error.message });
   }
@@ -6410,38 +6619,24 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
     if (!Array.isArray(ids) || ids.length === 0 || !folder) {
       return res.status(400).json({ error: 'invalid_params', message: 'ids array and folder are required.' });
     }
-    const currentUserId = String(req.user._id || req.user.id || '');
-    const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(
-      req.user.isAdmin ||
-      req.user.role === 'admin' ||
-      req.user.tier === 'ultra' ||
-      req.user.features?.canViewAllAssets ||
-      req.user.canViewAllAssets
-    );
     const db = await getMongoDb();
 
     const baseNow = Date.now();
     const idMoveTimes = new Map();
     ids.forEach((id, idx) => {
-      idMoveTimes.set(id, baseNow + (ids.length - idx) * 10);
+      idMoveTimes.set(String(id), baseNow + (ids.length - idx) * 10);
     });
 
     cachedGenerations = { items: null, time: 0 };
     const list = await readGenerations();
     let localUpdatedCount = 0;
     for (const g of list) {
-      const matchedKey = idMoveTimes.has(g.id) ? g.id : (g.jobId && idMoveTimes.has(g.jobId) ? g.jobId : null);
-      if (matchedKey) {
-        const gUserId = g.userId ? String(g.userId) : '';
-        const gEmail = (g.userEmail || '').toLowerCase().trim();
-        const isOwner = isAdmin || (gUserId && gUserId === currentUserId) || (gEmail && currentUserEmail && gEmail === currentUserEmail) || (!gUserId && !gEmail);
-        if (isOwner) {
-          g.folder = folder;
-          g.folderMovedAt = idMoveTimes.get(matchedKey);
-          g.updatedAt = baseNow;
-          localUpdatedCount += 1;
-        }
+      const matchedKey = idMoveTimes.has(String(g.id)) ? String(g.id) : (g.jobId && idMoveTimes.has(String(g.jobId)) ? String(g.jobId) : null);
+      if (matchedKey && isGenerationOwner(g, req.user)) {
+        g.folder = folder;
+        g.folderMovedAt = idMoveTimes.get(matchedKey);
+        g.updatedAt = baseNow;
+        localUpdatedCount += 1;
       }
     }
     cachedGenerations = { items: null, time: 0 };
@@ -6449,38 +6644,17 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
 
     let matchedCount = localUpdatedCount;
     if (db) {
-      let ownerFilter = null;
-      let ObjectIdCtor = null;
-      if (/^[0-9a-fA-F]{24}$/.test(currentUserId) || ids.some((id) => /^[0-9a-fA-F]{24}$/.test(id))) {
-        try {
-          ({ ObjectId: ObjectIdCtor } = await import('mongodb'));
-        } catch {}
-      }
-      if (!isAdmin) {
-        const emailRegex = currentUserEmail ? new RegExp(`^${currentUserEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
-        const ownerOr = [
-          { userId: currentUserId },
-          ...(emailRegex ? [{ userEmail: emailRegex }] : []),
-          { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
-        ];
-        if (ObjectIdCtor && /^[0-9a-fA-F]{24}$/.test(currentUserId)) {
-          ownerOr.push({ userId: new ObjectIdCtor(currentUserId) });
-        }
-        ownerFilter = { $or: ownerOr };
-      }
+      const ownerFilter = buildGenerationOwnerFilter(req.user);
       const bulkOps = ids.map((id) => {
-        const idFilters = [{ id }, { jobId: id }];
-        if (ObjectIdCtor && /^[0-9a-fA-F]{24}$/.test(id)) {
-          idFilters.push({ _id: new ObjectIdCtor(id) });
-        }
-        const filter = ownerFilter ? { $and: [{ $or: idFilters }, ownerFilter] } : { $or: idFilters };
+        const idFilter = buildGenerationIdFilter(String(id));
+        const filter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
         return {
           updateOne: {
             filter,
             update: {
               $set: {
                 folder,
-                folderMovedAt: idMoveTimes.get(id) || baseNow,
+                folderMovedAt: idMoveTimes.get(String(id)) || baseNow,
                 updatedAt: baseNow,
               },
             },
@@ -6628,19 +6802,13 @@ app.post('/api/upload-sets/reorder', auth.requireUser, async (req, res) => {
     if (!Array.isArray(orderedIds)) {
       return res.status(400).json({ error: 'invalid_order', message: 'orderedIds array is required.' });
     }
-    const currentUserId = String(req.user._id || req.user.id || '');
-    const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(req.user.isAdmin || req.user.role === 'admin' || req.user.tier === 'ultra');
     const allSets = await readUploadSets();
 
     const orderMap = new Map(orderedIds.map((id, idx) => [String(id), idx + 1]));
     let nextNumber = orderedIds.length + 1;
     const userSets = [];
     for (const s of allSets) {
-      const sUserId = s.userId ? String(s.userId) : '';
-      const sEmail = (s.userEmail || '').toLowerCase().trim();
-      const isOwner = isAdmin || (sUserId && sUserId === currentUserId) || (sEmail && currentUserEmail && sEmail === currentUserEmail) || (!sUserId && !sEmail);
-      if (!isOwner) continue;
+      if (!isGenerationOwner(s, req.user)) continue;
       if (orderMap.has(String(s.id))) {
         s.setNumber = orderMap.get(String(s.id));
       } else {
@@ -6659,16 +6827,8 @@ app.post('/api/upload-sets/reorder', auth.requireUser, async (req, res) => {
 
 app.delete('/api/upload-sets/:id', auth.requireUser, async (req, res) => {
   try {
-    const currentUserId = String(req.user._id || req.user.id || '');
-    const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(req.user.isAdmin || req.user.role === 'admin' || req.user.tier === 'ultra');
     const allSets = await readUploadSets();
-    const idx = allSets.findIndex((s) => {
-      const sUserId = s.userId ? String(s.userId) : '';
-      const sEmail = (s.userEmail || '').toLowerCase().trim();
-      const isOwner = isAdmin || (sUserId && sUserId === currentUserId) || (sEmail && currentUserEmail && sEmail === currentUserEmail) || (!sUserId && !sEmail);
-      return s.id === req.params.id && isOwner;
-    });
+    const idx = allSets.findIndex((s) => s.id === req.params.id && isGenerationOwner(s, req.user));
     if (idx === -1) return res.status(404).json({ error: 'not_found', message: 'Set not found.' });
     allSets.splice(idx, 1);
     await writeUploadSets(allSets);
@@ -7732,19 +7892,16 @@ app.delete('/api/admin/bin/:type/:id', requireAdmin, async (req, res) => {
       cachedAdminDeliveries = { items: null, time: 0 };
       return res.json({ ok: true, message: 'Delivery permanently deleted from bin.' });
     } else if (type === 'generation' || type === 'image') {
+      const idFilter = buildGenerationIdFilter(id);
       const all = await readGenerations();
-      const target = all.find((g) => g.id === id);
-      if (target?.remoteUrl) await destroyCloudinaryByUrl(target.remoteUrl);
-      if (target?.url) await destroyCloudinaryByUrl(target.url);
-      if (target?.outputUrl) await destroyCloudinaryByUrl(target.outputUrl);
-      const filtered = all.filter((g) => g.id !== id);
-      await writeGenerations(filtered);
+      const target = all.find((g) => g.id === id || g.jobId === id);
+      if (target) await cleanupGenerationMedia(target, db);
+      const filtered = all.filter((g) => g.id !== id && g.jobId !== id);
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => { });
       if (db) {
-        const doc = await db.collection('generations').findOne({ id }).catch(() => null);
-        if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
-        if (doc?.url) await destroyCloudinaryByUrl(doc.url);
-        if (doc?.outputUrl) await destroyCloudinaryByUrl(doc.outputUrl);
-        await db.collection('generations').deleteOne({ id });
+        const doc = await db.collection('generations').findOne(idFilter).catch(() => null);
+        if (doc) await cleanupGenerationMedia(doc, db);
+        await db.collection('generations').deleteOne(idFilter);
       }
       cachedGenerations = { items: null, time: 0 };
       return res.json({ ok: true, message: 'Generation permanently deleted from bin.' });
@@ -7797,10 +7954,14 @@ app.post('/api/admin/bin/empty', requireAdmin, async (_req, res) => {
     }
     cachedAdminDeliveries = { items: null, time: 0 };
 
+    const deletedGenerations = allGenerations.filter((g) => g.deleted === true || g.isDeleted === true);
     const activeGenerations = allGenerations.filter((g) => !g.deleted && !g.isDeleted);
-    const deletedGenCount = allGenerations.length - activeGenerations.length;
-    await writeGenerations(activeGenerations);
+    const deletedGenCount = deletedGenerations.length;
+    await Promise.allSettled(deletedGenerations.map((g) => cleanupGenerationMedia(g, db)));
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(activeGenerations).slice(0, 1000)).catch(() => { });
     if (db) {
+      const dbDeletedGens = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }).toArray().catch(() => []);
+      await Promise.allSettled(dbDeletedGens.map((g) => cleanupGenerationMedia(g, db)));
       await db.collection('generations').deleteMany({ $or: [{ deleted: true }, { isDeleted: true }] });
     }
     cachedGenerations = { items: null, time: 0 };
@@ -8957,8 +9118,10 @@ async function runDailyAndExpiryMaintenance() {
   }
 }
 
-setInterval(runDailyAndExpiryMaintenance, 30 * 60 * 1000);
-setTimeout(runDailyAndExpiryMaintenance, 5000);
+if (process.env.NODE_ENV !== 'test') {
+  setInterval(runDailyAndExpiryMaintenance, 30 * 60 * 1000);
+  setTimeout(runDailyAndExpiryMaintenance, 5000);
+}
 
 /* production build, if present */
 const dist = path.join(ROOT, 'dist');
@@ -9097,8 +9260,8 @@ async function recoverStaleGenerations() {
   }
 }
 
-// Start HTTP server in persistent environments (Local / Docker / Render). In serverless (Vercel), export app directly.
-if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+// Start HTTP server in persistent environments (Local / Docker / Render). In serverless (Vercel) or tests, export app directly.
+if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && process.env.NODE_ENV !== 'test') {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[shivnaresh] api listening on 0.0.0.0:${PORT}`);
 

@@ -1417,22 +1417,25 @@ function ZoomCropDownloadModal({
         destH
       );
 
-      canvas.toBlob((blob) => {
-        if (!blob) throw new Error('Failed to create image blob');
-        const objectUrl = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = objectUrl;
-        const cleanTitle = (imageTitle || 'render').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-        a.download = `shivnaresh-zoom-crop-1807x3000-${cleanTitle}-${Date.now().toString(36)}.png`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
-        setIsExporting(false);
-      }, 'image/png');
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((b) => {
+          if (b) resolve(b);
+          else reject(new Error('Failed to create image blob'));
+        }, 'image/png');
+      });
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      const cleanTitle = (imageTitle || 'render').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+      a.download = `shivnaresh-zoom-crop-1807x3000-${cleanTitle}-${Date.now().toString(36)}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
     } catch (err: any) {
       console.error('[zoom-crop] Export error:', err);
       alert(`Could not export 1807×3000 crop: ${err.message || err}`);
+    } finally {
       setIsExporting(false);
     }
   };
@@ -2425,7 +2428,6 @@ function getLatestItemTimestamp(item: {
 }): number {
   return Math.max(
     parseTimestampMs(item.folderMovedAt),
-    parseTimestampMs(item.updatedAt),
     parseTimestampMs(item.createdAt),
     parseTimestampMs(item.timestamp),
   );
@@ -2452,6 +2454,7 @@ function MySetsPanel({
   onAddGenerations,
   onRenameGeneration,
   onBatchRenameGenerations,
+  onReorderGenerations,
   onSendToDescription,
   isBatchBranding,
   batchBrandProgress,
@@ -2469,7 +2472,7 @@ function MySetsPanel({
   refreshGenerations: () => void;
   onDeleteGeneration: (id: string) => void;
   onMoveFolder?: (id: string, folder: 'ready' | 'edited' | 'generated') => Promise<void> | void;
-  onBatchMoveFolder?: (ids: string[], folder: 'ready' | 'edited' | 'generated') => Promise<void> | void;
+  onBatchMoveFolder?: (ids: string[], folder: 'ready' | 'edited' | 'generated') => Promise<{ failedIds?: string[] } | void> | void;
   onZoomCrop?: (url: string, title: string) => void;
   onAddLogo?: (gen: UserGeneration) => void;
   onEditLogo?: (gen: UserGeneration) => void;
@@ -2477,12 +2480,20 @@ function MySetsPanel({
   onAddGenerations?: (items: UserGeneration[]) => void;
   onRenameGeneration?: (id: string, newTitle: string) => Promise<void> | void;
   onBatchRenameGenerations?: (ids: string[], newTitle: string) => Promise<void> | void;
+  onReorderGenerations?: (orderedIds: string[]) => void;
   onSendToDescription?: (targets: UserGeneration[]) => void;
   isBatchBranding?: boolean;
   batchBrandProgress?: { current: number; total: number } | null;
   isLight: boolean;
 }) {
-  const [filter, setFilter] = useState<'ready' | 'edited' | 'generated' | 'all' | 'videos' | 'sets'>('ready');
+  const [filter, setFilter] = useState<'ready' | 'edited' | 'generated' | 'all' | 'videos' | 'sets' | 'bin'>('ready');
+  const [visibleImageCount, setVisibleImageCount] = useState(48);
+  const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
+  const [binGenerations, setBinGenerations] = useState<UserGeneration[]>([]);
+  const [loadingBin, setLoadingBin] = useState(false);
+  const [restoringBinId, setRestoringBinId] = useState('');
+  const [confirmPermDeleteId, setConfirmPermDeleteId] = useState('');
+  const [permDeletingId, setPermDeletingId] = useState('');
   const [draggedGenId, setDraggedGenId] = useState<string | null>(null);
   const [customGenOrder, setCustomGenOrder] = useState<string[]>(() => {
     try {
@@ -2517,18 +2528,32 @@ function MySetsPanel({
     const count = selectedGenIds.length;
     setBatchMovingFolder(targetFolder);
     const idsToMove = [...selectedGenIds];
-    setSelectedGenIds([]);
 
     const label = targetFolder === 'ready' ? 'Ready to Use' : targetFolder === 'edited' ? 'Edited' : 'Generated';
-    setFolderActionNotice(`✓ Moving ${count} image${count > 1 ? 's' : ''} to ${label}…`);
+    setFolderActionNotice(`Moving ${count} image${count > 1 ? 's' : ''} to ${label}…`);
 
     try {
+      let failedIds: string[] = [];
       if (onBatchMoveFolder) {
-        await onBatchMoveFolder(idsToMove, targetFolder);
+        const res = (await onBatchMoveFolder(idsToMove, targetFolder)) as { failedIds?: string[] } | void;
+        if (res && Array.isArray(res.failedIds)) failedIds = res.failedIds;
       } else if (onMoveFolder) {
-        await Promise.allSettled(idsToMove.map((id) => onMoveFolder(id, targetFolder)));
+        const results = await Promise.allSettled(idsToMove.map((id) => onMoveFolder(id, targetFolder)));
+        failedIds = idsToMove.filter((_, idx) => results[idx]?.status === 'rejected');
+        if (failedIds.length === idsToMove.length) {
+          throw new Error('Could not move selected items');
+        }
       }
-      setFolderActionNotice(`✓ Moved ${count} image${count > 1 ? 's' : ''} to ${label}`);
+      const movedCount = count - failedIds.length;
+      if (movedCount === 0) {
+        throw new Error('Could not move selected items');
+      }
+      setSelectedGenIds(failedIds);
+      setFolderActionNotice(
+        failedIds.length > 0
+          ? `✓ Moved ${movedCount} of ${count} images to ${label} (${failedIds.length} failed)`
+          : `✓ Moved ${movedCount} image${movedCount > 1 ? 's' : ''} to ${label}`
+      );
       setTimeout(() => setFolderActionNotice(''), 3500);
     } catch (err: any) {
       setError(err?.message || 'Could not move selected items');
@@ -2545,8 +2570,8 @@ function MySetsPanel({
 
     try {
       let completed = 0;
-      const uploadedGens: UserGeneration[] = [];
-      const processOne = async (file: File) => {
+      const uploadedByIndex: (UserGeneration | undefined)[] = new Array(fileArr.length);
+      const processOne = async (file: File, fileIdx: number) => {
         const standardized = await prepareAndStandardizeImage(file);
         const uploaded = await api.upload(standardized.dataUrl, 'cloth', file.name);
         const cleanName = file.name.replace(/\.[^/.]+$/, '');
@@ -2560,7 +2585,7 @@ function MySetsPanel({
           folder: 'generated', // Preserved in All Archive / Generated
         });
         if (saved) {
-          uploadedGens.push(saved);
+          uploadedByIndex[fileIdx] = saved;
         }
         completed++;
         setMySetsUploadProgress({ current: completed, total: fileArr.length });
@@ -2570,10 +2595,11 @@ function MySetsPanel({
       const workers = Array(Math.min(4, fileArr.length)).fill(0).map(async () => {
         while (index < fileArr.length) {
           const i = index++;
-          await processOne(fileArr[i]);
+          await processOne(fileArr[i], i);
         }
       });
       await Promise.all(workers);
+      const uploadedGens = uploadedByIndex.filter((g): g is UserGeneration => Boolean(g));
       if (uploadedGens.length > 0 && onAddGenerations) {
         onAddGenerations(uploadedGens);
       }
@@ -2605,14 +2631,19 @@ function MySetsPanel({
       return;
     }
     setEditingGenId('');
-    if (onRenameGeneration) {
-      await onRenameGeneration(id, trimmed);
-    } else {
-      await api.updateUserGeneration(id, { title: trimmed });
-      refreshGenerations();
+    try {
+      if (onRenameGeneration) {
+        await onRenameGeneration(id, trimmed);
+      } else {
+        await api.updateUserGeneration(id, { title: trimmed });
+        refreshGenerations();
+      }
+      setFolderActionNotice('✓ Image title updated');
+      setTimeout(() => setFolderActionNotice(''), 3000);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to rename image');
+      setFolderActionNotice('');
     }
-    setFolderActionNotice('✓ Image title updated');
-    setTimeout(() => setFolderActionNotice(''), 3000);
   }
 
   async function handleSaveBatchTitle() {
@@ -2647,29 +2678,33 @@ function MySetsPanel({
       const folder = zip.folder('shivnaresh-catalog-ready');
       const selectedGens = generations.filter((g) => selectedGenIds.includes(g.id));
       let addedFilesCount = 0;
+      let failedFilesCount = 0;
 
       for (let i = 0; i < selectedGens.length; i++) {
         const g = selectedGens[i];
         try {
           const rawUrl = getBestGenUrl(g);
-          if (!rawUrl) continue;
+          if (!rawUrl) {
+            failedFilesCount++;
+            continue;
+          }
           const isVideo = rawUrl.endsWith('.mp4') || rawUrl.includes('.mp4');
           if (isVideo) {
             const res = await fetch(getProxiedImageUrl(rawUrl));
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const blob = await res.blob();
             const fileName = `render-${i + 1}-${g.id.slice(0, 6)}.mp4`;
-            zip.file(fileName, blob);
             folder?.file(fileName, blob);
             addedFilesCount++;
           } else {
             // Standardize every catalog image to exact Width 1807px, Height 3000px
             const fileName = `catalog-1807x3000-${i + 1}-${g.id.slice(0, 6)}.png`;
             const blob = await scaleToEcommerceCatalog(rawUrl, 1807, 3000, fileName);
-            zip.file(fileName, blob);
             folder?.file(fileName, blob);
             addedFilesCount++;
           }
         } catch (itemErr) {
+          failedFilesCount++;
           console.warn(`[zip] Skipping render ${g.id}:`, itemErr);
         }
       }
@@ -2687,6 +2722,10 @@ function MySetsPanel({
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
+      if (failedFilesCount > 0) {
+        setFolderActionNotice(`✓ Downloaded ZIP (${addedFilesCount} packed, ${failedFilesCount} skipped)`);
+        setTimeout(() => setFolderActionNotice(''), 4000);
+      }
     } catch (err) {
       setError('Failed to create ZIP: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
@@ -2698,6 +2737,57 @@ function MySetsPanel({
   const [deletingSetId, setDeletingSetId] = useState('');
   const [deletingGenId, setDeletingGenId] = useState('');
   const [batchDeleting, setBatchDeleting] = useState(false);
+
+  const loadBinGenerations = useCallback(async () => {
+    setLoadingBin(true);
+    try {
+      const res = await api.userBinGenerations();
+      setBinGenerations((res.items || []).map(normalizeGen));
+    } catch (err: any) {
+      setError(err?.message || 'Could not load Recycle Bin');
+    } finally {
+      setLoadingBin(false);
+    }
+  }, [setError]);
+
+  useEffect(() => {
+    if (filter === 'bin') {
+      void loadBinGenerations();
+    }
+  }, [filter, loadBinGenerations]);
+
+  async function handleRestoreBinGen(id: string) {
+    setRestoringBinId(id);
+    try {
+      const res = await api.restoreUserGeneration(id);
+      setBinGenerations((prev) => prev.filter((g) => g.id !== id));
+      if (res?.item) {
+        onAddGenerations?.([normalizeGen(res.item)]);
+      }
+      refreshGenerations();
+      setFolderActionNotice('✓ Restored item to My Sets');
+      setTimeout(() => setFolderActionNotice(''), 3000);
+    } catch (err: any) {
+      setError(err?.message || 'Could not restore item');
+    } finally {
+      setRestoringBinId('');
+    }
+  }
+
+  async function handlePermanentDeleteBinGen(id: string) {
+    setPermDeletingId(id);
+    try {
+      await api.permanentDeleteUserGeneration(id);
+      setBinGenerations((prev) => prev.filter((g) => g.id !== id));
+      setConfirmPermDeleteId('');
+      setFolderActionNotice('✓ Permanently deleted');
+      setTimeout(() => setFolderActionNotice(''), 3000);
+    } catch (err: any) {
+      setError(err?.message || 'Could not permanently delete item');
+    } finally {
+      setPermDeletingId('');
+    }
+  }
 
   const clothRef = useRef<HTMLInputElement>(null);
   const modelRef = useRef<HTMLInputElement>(null);
@@ -2711,9 +2801,10 @@ function MySetsPanel({
     .slice()
     .sort((a, b) => getLatestItemTimestamp(b as any) - getLatestItemTimestamp(a as any));
 
-  const sortedUploadSets = uploadSets
-    .slice()
-    .sort((a, b) => getLatestItemTimestamp(b as any) - getLatestItemTimestamp(a as any));
+  const sortedUploadSets = uploadSets;
+
+  const customOrderMap = new Map<string, number>();
+  customGenOrder.forEach((id, idx) => customOrderMap.set(id, idx));
 
   const displayedImages = (
     filter === 'ready'
@@ -2723,7 +2814,12 @@ function MySetsPanel({
         : filter === 'generated'
           ? generatedGenerations
           : imageGenerations
-  ).slice().sort((a, b) => getLatestItemTimestamp(b as any) - getLatestItemTimestamp(a as any));
+  ).slice().sort((a, b) => {
+    const aOrder = a.sortOrder ?? customOrderMap.get(a.id) ?? Infinity;
+    const bOrder = b.sortOrder ?? customOrderMap.get(b.id) ?? Infinity;
+    if (aOrder !== bOrder) return aOrder - bOrder;
+    return getLatestItemTimestamp(b as any) - getLatestItemTimestamp(a as any);
+  });
 
   const handleReorderGenCard = (fromId: string, toId: string) => {
     if (!fromId || !toId || fromId === toId) return;
@@ -2736,6 +2832,7 @@ function MySetsPanel({
     nextOrder.splice(toIdx, 0, moved);
     const merged = Array.from(new Set([...nextOrder, ...customGenOrder]));
     setCustomGenOrder(merged);
+    onReorderGenerations?.(merged);
     try {
       localStorage.setItem('my_sets_gen_order', JSON.stringify(merged));
     } catch { }
@@ -2816,12 +2913,12 @@ function MySetsPanel({
       setDragOverSetId(null);
       return;
     }
-    const fromIdx = uploadSets.findIndex((s) => s.id === draggingSetId);
-    const toIdx = uploadSets.findIndex((s) => s.id === targetSetId);
+    const fromIdx = sortedUploadSets.findIndex((s) => s.id === draggingSetId);
+    const toIdx = sortedUploadSets.findIndex((s) => s.id === targetSetId);
     setDraggingSetId(null);
     setDragOverSetId(null);
     if (fromIdx === -1 || toIdx === -1) return;
-    const next = [...uploadSets];
+    const next = [...sortedUploadSets];
     const [moved] = next.splice(fromIdx, 1);
     next.splice(toIdx, 0, moved);
     onReorderSets?.(next);
@@ -2833,12 +2930,13 @@ function MySetsPanel({
   }
 
   async function handleDeleteGen(id: string) {
-    if (!confirm('Move this item to the Admin Recycle Bin? (Admin can restore it anytime or permanently delete it)')) return;
+    if (!confirm('Move this item to the Recycle Bin? (You can restore it anytime or permanently delete it)')) return;
     setDeletingGenId(id);
     try {
       onDeleteGeneration(id);
       await api.deleteUserGeneration(id);
       refreshGenerations();
+      if (filter === 'bin' || binGenerations.length > 0) void loadBinGenerations();
     } catch (e) {
       refreshGenerations();
       setError(e instanceof Error ? e.message : 'Could not delete item');
@@ -2851,7 +2949,7 @@ function MySetsPanel({
     if (selectedGenIds.length === 0) return;
     const count = selectedGenIds.length;
     const confirmed = window.confirm(
-      `Are you sure you want to delete ${count} selected image${count > 1 ? 's' : ''}?\n\nThey will be safely moved to the Admin Recycle Bin where admin can view, restore, or permanently delete them.`
+      `Are you sure you want to delete ${count} selected image${count > 1 ? 's' : ''}?\n\nThey will be safely moved to the Recycle Bin where you can restore or permanently delete them.`
     );
     if (!confirmed) return;
 
@@ -2864,10 +2962,12 @@ function MySetsPanel({
     try {
       await api.batchDeleteUserGenerations(idsToDelete);
       refreshGenerations();
+      if (filter === 'bin' || binGenerations.length > 0) void loadBinGenerations();
     } catch {
       try {
         await Promise.allSettled(idsToDelete.map((id) => api.deleteUserGeneration(id)));
         refreshGenerations();
+        if (filter === 'bin' || binGenerations.length > 0) void loadBinGenerations();
       } catch (e: any) {
         refreshGenerations();
         setError(e?.message || 'Could not delete selected items');
@@ -2969,11 +3069,15 @@ function MySetsPanel({
           </button>
           <button
             type="button"
-            onClick={() => { refreshSets(); refreshGenerations(); }}
+            onClick={() => {
+              refreshSets();
+              refreshGenerations();
+              if (filter === 'bin') void loadBinGenerations();
+            }}
             className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] hover:bg-[#4e4139] text-[#F5F0E7]' : 'border-white/15 hover:bg-white/10 text-white/70'
               }`}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${(loadingSets || loadingGenerations) ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${(loadingSets || loadingGenerations || loadingBin) ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
           <button
@@ -3017,6 +3121,7 @@ function MySetsPanel({
           { id: 'all', label: `All Archive (${totalCount})` },
           { id: 'videos', label: `Videos (${videoGenerations.length})` },
           { id: 'sets', label: `Saved Outfits (${uploadSets.length})` },
+          { id: 'bin', label: binGenerations.length > 0 ? `Recycle Bin (${binGenerations.length})` : 'Recycle Bin' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -3024,6 +3129,7 @@ function MySetsPanel({
             onClick={() => {
               setFilter(tab.id as typeof filter);
               setSelectedGenIds([]);
+              setVisibleImageCount(48);
             }}
             className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors ${filter === tab.id
               ? 'bg-[#e5373f] text-white shadow-md'
@@ -3194,11 +3300,25 @@ function MySetsPanel({
                   </div>
                 ))}
               </div>
+              {displayedImages.length > visibleImageCount && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleImageCount((c) => c + 48)}
+                    className={`rounded-full border px-6 py-2.5 text-xs font-bold transition cursor-pointer ${isLight
+                      ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4e4139]'
+                      : 'border-white/15 bg-white/5 text-white hover:bg-white/10'
+                      }`}
+                  >
+                    Load More ({displayedImages.length - visibleImageCount} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
           {/* Section B: Generated Images (Sub-tabs: Ready to Use, Edited, Generated, All) */}
-          {filter !== 'videos' && filter !== 'sets' && displayedImages.length > 0 && (
+          {filter !== 'videos' && filter !== 'sets' && filter !== 'bin' && displayedImages.length > 0 && (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
@@ -3343,7 +3463,7 @@ function MySetsPanel({
                 </div>
               </div>
               <div className="grid gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-                {displayedImages.map((gen) => (
+                {displayedImages.slice(0, visibleImageCount).map((gen) => (
                   <div
                     key={gen.id}
                     draggable
@@ -3377,6 +3497,14 @@ function MySetsPanel({
                         {(() => {
                           const primary = getBestGenUrl(gen);
                           if (!primary) return null;
+                          if (brokenImgIds[gen.id]) {
+                            return (
+                              <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-zinc-900/90 text-zinc-400 select-none">
+                                <span className="text-xs font-semibold text-zinc-200">Image Expired or Incomplete</span>
+                                <span className="text-[10px] text-zinc-400 mt-1">Click trash icon below to move to Recycle Bin</span>
+                              </div>
+                            );
+                          }
                           return (
                             <img
                               src={resolveImageUrl(primary)}
@@ -3408,14 +3536,7 @@ function MySetsPanel({
                                     return;
                                   }
                                 }
-                                el.style.display = 'none';
-                                const parent = el.parentElement;
-                                if (parent && !parent.querySelector('.broken-img-placeholder')) {
-                                  const ph = document.createElement('div');
-                                  ph.className = 'broken-img-placeholder absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-zinc-900/90 text-zinc-400 select-none';
-                                  ph.innerHTML = '<span class="text-3xl mb-1"></span><span class="text-xs font-semibold text-zinc-200">Image Expired or Incomplete</span><span class="text-[10px] text-zinc-400 mt-1">Click trash icon below to move to Recycle Bin</span>';
-                                  parent.appendChild(ph);
-                                }
+                                setBrokenImgIds((prev) => ({ ...prev, [gen.id]: true }));
                               }}
                             />
                           );
@@ -3583,8 +3704,8 @@ function MySetsPanel({
                         )}
                       </div>
 
-                      {/* Utilities Bar: 4 columns (Crop, Zoom, View, Delete) */}
-                      <div className="grid grid-cols-4 gap-1.5">
+                      {/* Utilities Bar: 3 columns (Crop, View, Delete) */}
+                      <div className="grid grid-cols-3 gap-1.5">
                         {onZoomCrop && (
                           <button
                             type="button"
@@ -3597,28 +3718,10 @@ function MySetsPanel({
                               ? 'border-gray-200 text-slate-700 hover:bg-gray-100'
                               : 'border-white/10 text-white/70 hover:bg-white/10 hover:text-white'
                               }`}
-                            title="Crop any part of this image and save to Ready to Use or Edited"
+                            title="Crop & Zoom this image (1807×3000 px) and save to Ready to Use or Edited"
                           >
                             <Crop className="h-3 w-3 text-sky-400 shrink-0" />
                             <span className="whitespace-nowrap">Crop</span>
-                          </button>
-                        )}
-                        {onZoomCrop && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const primary = getBestGenUrl(gen);
-                              const targetUrl = resolveImageUrl(primary);
-                              if (targetUrl) onZoomCrop(targetUrl, `studio-${gen.id.slice(0, 6)}`);
-                            }}
-                            className={`w-full rounded-lg border py-1 px-1 text-[10px] font-semibold transition cursor-pointer flex items-center justify-center gap-1 ${isLight
-                              ? 'border-gray-200 text-slate-700 hover:bg-gray-100'
-                              : 'border-white/10 text-white/70 hover:bg-white/10 hover:text-white'
-                              }`}
-                            title="Open interactive Zoom & Macro Crop Studio (1807×3000 px)"
-                          >
-                            <Maximize2 className="h-3 w-3 text-emerald-400 shrink-0" />
-                            <span className="whitespace-nowrap">Zoom</span>
                           </button>
                         )}
                         <button
@@ -3716,6 +3819,20 @@ function MySetsPanel({
                   </div>
                 ))}
               </div>
+              {displayedImages.length > visibleImageCount && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleImageCount((c) => c + 48)}
+                    className={`rounded-full border px-6 py-2.5 text-xs font-bold transition cursor-pointer ${isLight
+                      ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4e4139]'
+                      : 'border-white/15 bg-white/5 text-white hover:bg-white/10'
+                      }`}
+                  >
+                    Load More ({displayedImages.length - visibleImageCount} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -3866,8 +3983,137 @@ function MySetsPanel({
             </div>
           )}
 
+          {/* Section D: User Recycle Bin */}
+          {filter === 'bin' && (
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <Trash2 className="h-4 w-4 text-red-400" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider">
+                    Recycle Bin ({binGenerations.length})
+                  </h3>
+                </div>
+              </div>
+              {loadingBin && binGenerations.length === 0 ? (
+                <div className="py-16 text-center text-sm opacity-50 flex flex-col items-center justify-center gap-3">
+                  <RefreshCw className="h-5 w-5 animate-spin text-[#e5373f]" />
+                  <span>Loading Recycle Bin…</span>
+                </div>
+              ) : binGenerations.length === 0 ? (
+                <div className={`rounded-2xl border p-12 text-center ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-white/[0.01]'}`}>
+                  <Trash2 className="h-8 w-8 mx-auto mb-2 text-current/30" />
+                  <p className="text-sm font-semibold">Recycle Bin is empty.</p>
+                  <p className="text-xs opacity-50 mt-1 max-w-sm mx-auto">
+                    Deleted images and videos appear here so you can restore them anytime or delete them permanently.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+                  {binGenerations.map((gen) => {
+                    const primary = getBestGenUrl(gen);
+                    return (
+                      <div
+                        key={gen.id}
+                        className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#F5F0E7]' : 'border-white/10 bg-black/50'}`}
+                      >
+                        <div>
+                          <div className="relative rounded-xl overflow-hidden bg-black/60 aspect-[4/5]">
+                            {primary && !brokenImgIds[gen.id] ? (
+                              <img
+                                src={resolveImageUrl(primary)}
+                                alt=""
+                                loading="lazy"
+                                className="h-full w-full object-contain bg-black/25 opacity-80"
+                                onError={() => setBrokenImgIds((prev) => ({ ...prev, [gen.id]: true }))}
+                              />
+                            ) : (
+                              <div className="absolute inset-0 flex items-center justify-center p-4 text-center bg-zinc-900/90 text-zinc-400 text-xs">
+                                Preview unavailable
+                              </div>
+                            )}
+                          </div>
+                          <div className="mt-2.5 flex items-center justify-between text-[10px] opacity-70">
+                            <span className="font-mono uppercase">{new Date(gen.createdAt).toLocaleDateString()}</span>
+                            <span className="uppercase">{gen.type || 'image'}</span>
+                          </div>
+                          <p className="mt-1 text-xs font-bold truncate">
+                            {gen.title || gen.prompt || `Render #${gen.id.slice(0, 6)}`}
+                          </p>
+                        </div>
+
+                        <div className="mt-3 pt-3 border-t border-white/10 space-y-2">
+                          <button
+                            type="button"
+                            disabled={restoringBinId === gen.id || permDeletingId === gen.id}
+                            onClick={() => void handleRestoreBinGen(gen.id)}
+                            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white py-1.5 px-3 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                          >
+                            {restoringBinId === gen.id ? 'Restoring…' : 'Restore'}
+                          </button>
+
+                          {confirmPermDeleteId === gen.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={permDeletingId === gen.id}
+                                onClick={() => void handlePermanentDeleteBinGen(gen.id)}
+                                className="flex-1 rounded-lg bg-red-600 hover:bg-red-500 text-white py-1.5 px-2 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                              >
+                                {permDeletingId === gen.id ? 'Deleting…' : 'Confirm Delete'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={permDeletingId === gen.id}
+                                onClick={() => setConfirmPermDeleteId('')}
+                                className="rounded-lg border border-white/15 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-white/10 transition cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={restoringBinId === gen.id}
+                              onClick={() => setConfirmPermDeleteId(gen.id)}
+                              className="w-full rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 py-1.5 px-3 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                            >
+                              Delete Permanently
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Per-tab empty states */}
+          {filter !== 'videos' && filter !== 'sets' && filter !== 'bin' && displayedImages.length === 0 && totalCount > 0 && (
+            <div className={`rounded-2xl border p-12 text-center ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-white/[0.01]'}`}>
+              <Camera className="h-8 w-8 mx-auto mb-2 text-current/30" />
+              <p className="text-sm font-semibold">
+                No images in {filter === 'ready' ? 'Ready to Use' : filter === 'edited' ? 'Edited' : filter === 'generated' ? 'Generated' : 'All Archive'} yet.
+              </p>
+              <p className="text-xs opacity-50 mt-1 max-w-sm mx-auto">
+                Move images here from another sub-tab or generate new ones in the studio.
+              </p>
+            </div>
+          )}
+
+          {filter === 'videos' && videoGenerations.length === 0 && totalCount > 0 && (
+            <div className={`rounded-2xl border p-12 text-center ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-white/[0.01]'}`}>
+              <Film className="h-8 w-8 mx-auto mb-2 text-current/30" />
+              <p className="text-sm font-semibold">No generated fashion videos yet.</p>
+              <p className="text-xs opacity-50 mt-1 max-w-sm mx-auto">
+                Generate a fashion video in the studio to see it here.
+              </p>
+            </div>
+          )}
+
           {/* Empty state if nothing matches filter */}
-          {totalCount === 0 && (
+          {filter !== 'bin' && filter !== 'sets' && totalCount === 0 && (
             <div className={`rounded-2xl border p-12 text-center ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-white/[0.01]'}`}>
               <Layers className="h-8 w-8 mx-auto mb-2 text-current/30" />
               <p className="text-sm font-semibold">Your wardrobe archive is empty.</p>
@@ -7644,27 +7890,50 @@ const [descriptionPreselectedImages, setDescriptionPreselectedImages] = useState
 >([]);
 
 const handleRenameGeneration = async (id: string, newTitle: string) => {
-  setUserGenerations((prev) =>
-    prev.map((g) => (g.id === id ? { ...g, title: newTitle, updatedAt: Date.now() } : g))
-  );
+  const snapshot = userGenerations;
+  setUserGenerations((prev) => {
+    const next = prev.map((g) => (g.id === id ? { ...g, title: newTitle, updatedAt: Date.now() } : g));
+    cacheUserGenerations(next);
+    return next;
+  });
   try {
     await api.updateUserGeneration(id, { title: newTitle });
   } catch (err: any) {
+    setUserGenerations(snapshot);
+    cacheUserGenerations(snapshot);
+    setError(err?.message || 'Failed to save title');
     console.warn('[handleRenameGeneration] Failed to save title:', err?.message);
+    throw err;
   }
 };
 
 const handleBatchRenameGenerations = async (ids: string[], newTitle: string) => {
   const idSet = new Set(ids);
   const now = Date.now();
-  setUserGenerations((prev) =>
-    prev.map((g) => (idSet.has(g.id) ? { ...g, title: newTitle, updatedAt: now } : g))
-  );
+  const snapshot = userGenerations;
+  setUserGenerations((prev) => {
+    const next = prev.map((g) => (idSet.has(g.id) ? { ...g, title: newTitle, updatedAt: now } : g));
+    cacheUserGenerations(next);
+    return next;
+  });
   try {
     await api.batchRenameUserGenerations(ids, newTitle);
   } catch (err: any) {
     console.warn('[handleBatchRenameGenerations] API fallback:', err?.message);
-    await Promise.allSettled(ids.map((id) => api.updateUserGeneration(id, { title: newTitle })));
+    const results = await Promise.allSettled(ids.map((id) => api.updateUserGeneration(id, { title: newTitle })));
+    const failedIds = new Set(ids.filter((_, idx) => results[idx]?.status === 'rejected'));
+    if (failedIds.size > 0) {
+      const snapshotMap = new Map(snapshot.map((g) => [g.id, g]));
+      setUserGenerations((prev) => {
+        const next = prev.map((g) => (failedIds.has(g.id) ? (snapshotMap.get(g.id) ?? g) : g));
+        cacheUserGenerations(next);
+        return next;
+      });
+    }
+    if (failedIds.size === ids.length) {
+      setError(err?.message || 'Failed to rename selected images');
+      throw err;
+    }
   }
 };
 
@@ -10199,17 +10468,19 @@ async function handleBatchAddLogo(targetGens: UserGeneration[]) {
         };
 
         await api.saveUserGeneration(savePayload);
+        completed++;
+        setBatchBrandProgress({ current: completed, total: targetGens.length });
       } catch (itemErr) {
         console.warn(`[Batch Brand] Error for gen ${gen.id}:`, itemErr);
       }
-      completed++;
-      setBatchBrandProgress({ current: completed, total: targetGens.length });
     }
 
     await loadUserGenerations();
-    alert(`HD Vector Branding successfully applied to ${completed} image${completed > 1 ? 's' : ''}! They are now available in My Sets.`);
+    if (completed === 0) {
+      setError('Could not apply HD Vector Branding to the selected images.');
+    }
   } catch (err: any) {
-    alert('Batch branding error: ' + (err?.message || err));
+    setError('Batch branding error: ' + (err?.message || err));
   } finally {
     setIsBatchBranding(false);
     setBatchBrandProgress(null);
@@ -12016,20 +12287,27 @@ return (
           });
           try {
             await api.batchUpdateGenerationsFolder(ids, folder);
+            return { failedIds: [] };
           } catch (err: any) {
             console.warn('[batchMoveFolder] API fallback:', err?.message);
             const results = await Promise.allSettled(
               ids.map((id) => api.updateUserGeneration(id, { folder, folderMovedAt: idTimes.get(id) || baseNow, updatedAt: baseNow } as any))
             );
-            const anySucceeded = results.some((r) => r.status === 'fulfilled');
-            if (!anySucceeded) {
-              if (snapshot) {
-                setUserGenerations(snapshot);
-                cacheUserGenerations(snapshot);
-              }
+            const failedIds = ids.filter((_, idx) => results[idx]?.status === 'rejected');
+            if (failedIds.length > 0 && snapshot) {
+              const failedSet = new Set(failedIds);
+              const snapshotMap = new Map(snapshot.map((g) => [g.id, g]));
+              setUserGenerations((prev) => {
+                const next = prev.map((g) => (failedSet.has(g.id) ? (snapshotMap.get(g.id) ?? g) : g));
+                cacheUserGenerations(next);
+                return next;
+              });
+            }
+            if (failedIds.length === ids.length) {
               setError(err?.message || 'Could not move selected items');
               throw err;
             }
+            return { failedIds };
           }
         }}
         onZoomCrop={(url, title) => {
@@ -12075,6 +12353,15 @@ return (
         onBatchAddLogo={handleBatchAddLogo}
         onRenameGeneration={handleRenameGeneration}
         onBatchRenameGenerations={handleBatchRenameGenerations}
+        onReorderGenerations={(orderedIds) => {
+          const orderMap = new Map<string, number>();
+          orderedIds.forEach((id, idx) => orderMap.set(id, idx));
+          setUserGenerations((prev) => {
+            const next = prev.map((g) => (orderMap.has(g.id) ? { ...g, sortOrder: orderMap.get(g.id)! } : g));
+            cacheUserGenerations(next);
+            return next;
+          });
+        }}
         onSendToDescription={handleSendToDescription}
         isBatchBranding={isBatchBranding}
         batchBrandProgress={batchBrandProgress}
@@ -15816,20 +16103,6 @@ return (
                       <RotateCw className="w-3.5 h-3.5" />
                       <span>Redo {eraseRedoStack.length > 0 ? `(${eraseRedoStack.length})` : ''}</span>
                     </button>
-
-                    {/* Save to My Sets */}
-                    {eraseUndoStack.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleSaveToMySets()}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-md cursor-pointer disabled:opacity-50 flex items-center gap-1"
-                        title="Save this erased image to My Sets archive"
-                      >
-                        <Bookmark className="w-3.5 h-3.5" />
-                        <span>{busy ? 'Saving…' : 'Save to My Sets'}</span>
-                      </button>
-                    )}
 
                     {/* Save to My Sets */}
                     {eraseUndoStack.length > 0 && (

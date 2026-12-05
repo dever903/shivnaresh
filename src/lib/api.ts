@@ -218,6 +218,7 @@ export type UserGeneration = {
   folder?: 'ready' | 'edited' | 'generated';
   folderMovedAt?: number;
   updatedAt?: number;
+  sortOrder?: number;
   deleted?: boolean;
   isDeleted?: boolean;
   status?: string;
@@ -722,6 +723,11 @@ export const api = {
 
   /* user generations library (images & videos in My Sets) */
   userGenerations: () => request<{ items: UserGeneration[] }>('/api/user/generations'),
+  userBinGenerations: () => request<{ items: UserGeneration[] }>('/api/user/generations/bin'),
+  restoreUserGeneration: (id: string) =>
+    request<{ ok: boolean; item?: UserGeneration }>(`/api/user/generations/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  permanentDeleteUserGeneration: (id: string) =>
+    request<{ ok: boolean }>(`/api/user/generations/${encodeURIComponent(id)}/permanent-delete`, { method: 'POST' }),
   saveUserGeneration: (body: Partial<UserGeneration>) =>
     request<UserGeneration>('/api/user/generations', json(body)),
   updateUserGeneration: (id: string, body: Partial<UserGeneration>) =>

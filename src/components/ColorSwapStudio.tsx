@@ -356,6 +356,18 @@ export function extractDominantPalette(
   return result;
 }
 
+const handleThumbError = (e: React.SyntheticEvent<HTMLImageElement>, fallbackUrl?: string) => {
+  const el = e.currentTarget;
+  if (fallbackUrl && !el.dataset.fb && el.src !== fallbackUrl) {
+    el.dataset.fb = '1';
+    el.src = fallbackUrl;
+    return;
+  }
+  el.onerror = null;
+  el.style.opacity = '0.25';
+  el.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23666" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg>';
+};
+
 /* ----------------------------------------------------------------
    Color Swap Studio Props
    ---------------------------------------------------------------- */
@@ -532,7 +544,7 @@ export default function ColorSwapStudio({
             id: g.id,
             url: u,
             title: g.title || `Render #${g.id.slice(-4)}`,
-            folder: g.folder || (g.isEdited ? 'edited' : 'generated'),
+            folder: g.folder || (g.isManualUpload ? 'ready' : g.isEdited ? 'edited' : 'generated'),
             source: g.isManualUpload ? 'upload' : 'mysets',
           });
         }
@@ -1040,7 +1052,7 @@ export default function ColorSwapStudio({
         // User cancelled
       }
     } else {
-      alert('Native desktop eyedropper is supported on Chromium browsers. Please click directly on the canvas image!');
+      setError('Native desktop eyedropper is supported on Chromium browsers. Please click directly on the canvas image!');
     }
   };
 
@@ -1738,11 +1750,27 @@ export default function ColorSwapStudio({
       const JSZip = (await import('jszip')).default;
       const zip = new JSZip();
 
+      const extFromMime = (mime: string) => {
+        const m = mime.toLowerCase();
+        if (m.includes('png')) return 'png';
+        if (m.includes('webp')) return 'webp';
+        return 'jpg';
+      };
+
       for (let i = 0; i < recolorResults.length; i++) {
         const item = recolorResults[i];
         const cleanTitle = item.title.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-        const base64Data = item.recoloredUrl.replace(/^data:image\/\w+;base64,/, '');
-        zip.file(`${cleanTitle}-${i + 1}.jpg`, base64Data, { base64: true });
+        const dataMatch = item.recoloredUrl.match(/^data:image\/([^;]+);base64,(.*)$/i);
+        if (dataMatch) {
+          zip.file(`${cleanTitle}-${i + 1}.${extFromMime(dataMatch[1])}`, dataMatch[2], { base64: true });
+        } else {
+          const urlMatch = item.recoloredUrl.match(/\.(png|webp|jpe?g)(?:[?#]|$)/i);
+          const resp = await fetch(item.recoloredUrl);
+          if (!resp.ok) throw new Error(`Failed to fetch ${item.title} (${resp.status})`);
+          const blob = await resp.blob();
+          const ext = urlMatch ? extFromMime(urlMatch[1]) : extFromMime(blob.type);
+          zip.file(`${cleanTitle}-${i + 1}.${ext}`, blob);
+        }
       }
 
       const zipBlob = await zip.generateAsync({ type: 'blob' });
@@ -1896,7 +1924,12 @@ export default function ColorSwapStudio({
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => setFilterFolder(f.id as any)}
+                  onClick={() => {
+                    if (f.id !== filterFolder) {
+                      setFilterFolder(f.id as any);
+                      setSelectedIds(new Set());
+                    }
+                  }}
                   className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${filterFolder === f.id
                     ? 'border-[#e5373f] bg-[#e5373f]/15 text-[#e5373f] font-bold'
                     : isLight
@@ -2002,6 +2035,8 @@ export default function ColorSwapStudio({
                       <img
                         src={getProxiedImageUrl(resolveImageUrl(img.url))}
                         alt={img.title}
+                        loading="lazy"
+                        onError={(e) => handleThumbError(e, resolveImageUrl(img.url))}
                         className="w-12 h-16 object-cover rounded-lg border border-white/10 shrink-0 bg-black/40"
                       />
 
@@ -2632,6 +2667,8 @@ export default function ColorSwapStudio({
                           <img
                             src={item.recoloredUrl}
                             alt={item.title}
+                            loading="lazy"
+                            onError={(e) => handleThumbError(e)}
                             className="w-full h-full object-cover"
                           />
                           <span
@@ -2859,6 +2896,8 @@ export default function ColorSwapStudio({
                             <img
                               src={proxiedThumb}
                               alt={img.title}
+                              loading="lazy"
+                              onError={(e) => handleThumbError(e, resolved)}
                               className="w-16 h-20 object-cover rounded-lg bg-black/40 mb-1"
                             />
                             <p className="text-[10px] font-semibold truncate w-full px-0.5">{img.title}</p>
