@@ -6102,8 +6102,8 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
   }
 });
 
-/* PATCH generation to move between subtabs ('ready', 'edited', 'generated') or update metadata */
-app.patch('/api/user/generations/:id', auth.requireUser, async (req, res) => {
+/* PATCH / POST update generation to move between subtabs ('ready', 'edited', 'generated') or update metadata */
+const handleUpdateUserGeneration = async (req, res) => {
   try {
     const currentUserId = String(req.user._id || req.user.id || '');
     const currentUserEmail = (req.user.email || '').toLowerCase().trim();
@@ -6182,7 +6182,9 @@ app.patch('/api/user/generations/:id', auth.requireUser, async (req, res) => {
   } catch (error) {
     res.status(500).json({ error: 'update_failed', message: error.message });
   }
-});
+};
+app.patch('/api/user/generations/:id', auth.requireUser, handleUpdateUserGeneration);
+app.post('/api/user/generations/:id/update', auth.requireUser, handleUpdateUserGeneration);
 
 /* POST /api/user/generations/batch-rename: Rename multiple selected generation images at once */
 app.post('/api/user/generations/batch-rename', auth.requireUser, async (req, res) => {

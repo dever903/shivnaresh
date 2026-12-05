@@ -724,7 +724,7 @@ export const api = {
   saveUserGeneration: (body: Partial<UserGeneration>) =>
     request<UserGeneration>('/api/user/generations', json(body)),
   updateUserGeneration: (id: string, body: Partial<UserGeneration>) =>
-    request<{ ok: boolean; item?: UserGeneration }>(`/api/user/generations/${encodeURIComponent(id)}`, { ...json(body), method: 'PATCH' }),
+    request<{ ok: boolean; item?: UserGeneration }>(`/api/user/generations/${encodeURIComponent(id)}/update`, json(body)),
   batchRenameUserGenerations: (ids: string[], title: string) =>
     request<{ ok: boolean; count: number; title: string }>('/api/user/generations/batch-rename', json({ ids, title })),
   deleteUserGeneration: (id: string, refund = false) =>

@@ -11955,9 +11955,8 @@ return (
         onDeleteGeneration={(id) => setUserGenerations((prev) => prev.filter((g) => g.id !== id))}
         onMoveFolder={async (id, folder) => {
           const now = Date.now();
-          let snapshot: UserGeneration[] | null = null;
+          const snapshot = userGenerations;
           setUserGenerations((prev) => {
-            snapshot = prev;
             const next = prev.map((g) => (g.id === id ? { ...g, folder, folderMovedAt: now, updatedAt: now } : g));
             cacheUserGenerations(next);
             return next;
@@ -11993,9 +11992,8 @@ return (
           ids.forEach((id, idx) => {
             idTimes.set(id, baseNow + (ids.length - idx) * 10);
           });
-          let snapshot: UserGeneration[] | null = null;
+          const snapshot = userGenerations;
           setUserGenerations((prev) => {
-            snapshot = prev;
             const next = prev.map((g) => (idTimes.has(g.id) ? { ...g, folder, folderMovedAt: idTimes.get(g.id), updatedAt: baseNow } : g));
             cacheUserGenerations(next);
             return next;
