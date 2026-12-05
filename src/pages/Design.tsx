@@ -2676,8 +2676,8 @@ function MySetsPanel({
   const readyGenerations = imageGenerations.filter((g) => g.folder === 'ready' || (g.isManualUpload && !g.folder));
   // "edited" = explicitly folder=edited OR isEdited=true with no explicit folder (but not ready/generated)
   const editedGenerations = imageGenerations.filter((g) => g.folder === 'edited' || (g.isEdited && !g.folder));
-  // "generated" = explicitly folder=generated OR no folder AND not edited
-  const generatedGenerations = imageGenerations.filter((g) => g.folder === 'generated' || (!g.isEdited && !g.folder));
+  // "generated" = explicitly folder=generated OR no folder AND not edited AND not manual upload
+  const generatedGenerations = imageGenerations.filter((g) => g.folder === 'generated' || (!g.isEdited && !g.isManualUpload && !g.folder));
   const videoGenerations = generations
     .filter((g) => g.type === 'video' && (Boolean(g.url) || Boolean(g.highResUrl)))
     .slice()
@@ -3604,13 +3604,15 @@ function MySetsPanel({
                       </div>
 
                       {/* Sub-tab Mover: Move image between Ready to Use, Edited, and Generated */}
-                      {onMoveFolder && (
+                      {onMoveFolder && (() => {
+                        const currentFolder = gen.folder || (gen.isManualUpload ? 'ready' : gen.isEdited ? 'edited' : 'generated');
+                        return (
                         <div className="flex items-center justify-between gap-1 pt-2 border-t border-white/10 text-[9px]">
                           <span className={`font-semibold uppercase tracking-wider ${isLight ? 'text-[#E2DDD4]' : 'text-white/40'}`}>
                             Move To:
                           </span>
                           <div className="flex items-center gap-1">
-                            {gen.folder !== 'ready' && (
+                            {currentFolder !== 'ready' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3624,7 +3626,7 @@ function MySetsPanel({
                                 ⭐ Ready
                               </button>
                             )}
-                            {gen.folder !== 'edited' && (
+                            {currentFolder !== 'edited' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3638,7 +3640,7 @@ function MySetsPanel({
                                 Edited
                               </button>
                             )}
-                            {gen.folder !== 'generated' && (
+                            {currentFolder !== 'generated' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3654,7 +3656,8 @@ function MySetsPanel({
                             )}
                           </div>
                         </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   </div>
                 ))}
@@ -11840,6 +11843,7 @@ return (
             await api.updateUserGeneration(id, { folder, folderMovedAt: now, updatedAt: now } as any);
           } catch (err: any) {
             console.warn('[moveGenFolder] Failed:', err?.message);
+            setError(err?.message || 'Failed to move image folder');
           }
         }}
         onBatchMoveFolder={async (ids, folder) => {

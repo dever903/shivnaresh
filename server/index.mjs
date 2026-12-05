@@ -666,7 +666,7 @@ const readGenerations = async () => {
   try {
     const db = await getMongoDb();
     if (db) {
-      const items = await db.collection('generations').find({}, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(150).toArray();
+      const items = await db.collection('generations').find({}, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(5000).toArray();
       if (items && items.length > 0) {
         const cleanItems = items.map((it) => {
           const clean = { ...it };
@@ -5806,6 +5806,7 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
           query.$or = [
             { userId: currentUserId },
             ...(emailRegex ? [{ userEmail: emailRegex }] : []),
+            { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
           ];
           if (/^[0-9a-fA-F]{24}$/.test(currentUserId)) {
             try {
@@ -5814,7 +5815,7 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
             } catch {}
           }
         }
-        const docs = await db.collection('generations').find(query).sort({ createdAt: -1 }).limit(300).toArray();
+        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).toArray();
         if (docs && docs.length > 0) {
           list = docs.map((it) => {
             const clean = { ...it };
@@ -5870,7 +5871,7 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
         url: resolvedUrl,
         highResUrl: cleanCandidate || fallbackUrl || candidates[0] || resolvedUrl,
         isEdited: isEditedCalculated,
-        folder: g.folder || (isEditedCalculated ? 'edited' : 'generated'),
+        folder: g.folder || (g.isManualUpload ? 'ready' : isEditedCalculated ? 'edited' : 'generated'),
       };
     }).filter(Boolean);
 
@@ -6069,7 +6070,13 @@ app.patch('/api/user/generations/:id', auth.requireUser, async (req, res) => {
   try {
     const currentUserId = String(req.user._id || req.user.id || '');
     const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(req.user.isAdmin || req.user.role === 'admin' || req.user.tier === 'ultra');
+    const isAdmin = Boolean(
+      req.user.isAdmin ||
+      req.user.role === 'admin' ||
+      req.user.tier === 'ultra' ||
+      req.user.features?.canViewAllAssets ||
+      req.user.canViewAllAssets
+    );
     const { folder, title, isEdited } = req.body || {};
     const db = await getMongoDb();
     const now = Date.now();
@@ -6081,13 +6088,28 @@ app.patch('/api/user/generations/:id', auth.requireUser, async (req, res) => {
     if (title !== undefined) updateFields.title = title;
     if (isEdited !== undefined) updateFields.isEdited = Boolean(isEdited);
 
-    const query = { id: req.params.id };
+    const idFilters = [{ id: req.params.id }];
+    if (/^[0-9a-fA-F]{24}$/.test(req.params.id)) {
+      try {
+        const { ObjectId } = await import('mongodb');
+        idFilters.push({ _id: new ObjectId(req.params.id) });
+      } catch {}
+    }
+    const query = idFilters.length > 1 ? { $or: idFilters } : idFilters[0];
     if (!isAdmin) {
-      query.$or = [
+      const emailRegex = currentUserEmail ? new RegExp(`^${currentUserEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
+      const ownerOr = [
         { userId: currentUserId },
-        { userEmail: currentUserEmail },
+        ...(emailRegex ? [{ userEmail: emailRegex }] : []),
         { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
       ];
+      if (/^[0-9a-fA-F]{24}$/.test(currentUserId)) {
+        try {
+          const { ObjectId } = await import('mongodb');
+          ownerOr.push({ userId: new ObjectId(currentUserId) });
+        } catch {}
+      }
+      query.$and = [{ $or: ownerOr }];
     }
     if (db) {
       await db.collection('generations').updateOne(query, { $set: updateFields });
@@ -6330,7 +6352,13 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
     }
     const currentUserId = String(req.user._id || req.user.id || '');
     const currentUserEmail = (req.user.email || '').toLowerCase().trim();
-    const isAdmin = Boolean(req.user.isAdmin || req.user.role === 'admin' || req.user.tier === 'ultra');
+    const isAdmin = Boolean(
+      req.user.isAdmin ||
+      req.user.role === 'admin' ||
+      req.user.tier === 'ultra' ||
+      req.user.features?.canViewAllAssets ||
+      req.user.canViewAllAssets
+    );
     const db = await getMongoDb();
 
     const baseNow = Date.now();
@@ -6356,17 +6384,27 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
     void writeGenerations(list).catch(() => { });
 
     if (db) {
+      let ownerFilter = {};
+      if (!isAdmin) {
+        const emailRegex = currentUserEmail ? new RegExp(`^${currentUserEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
+        const ownerOr = [
+          { userId: currentUserId },
+          ...(emailRegex ? [{ userEmail: emailRegex }] : []),
+          { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
+        ];
+        if (/^[0-9a-fA-F]{24}$/.test(currentUserId)) {
+          try {
+            const { ObjectId } = await import('mongodb');
+            ownerOr.push({ userId: new ObjectId(currentUserId) });
+          } catch {}
+        }
+        ownerFilter = { $or: ownerOr };
+      }
       const bulkOps = ids.map((id) => ({
         updateOne: {
           filter: {
             id,
-            ...(isAdmin ? {} : {
-              $or: [
-                { userId: currentUserId },
-                { userEmail: currentUserEmail },
-                { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
-              ],
-            }),
+            ...ownerFilter,
           },
           update: {
             $set: {
