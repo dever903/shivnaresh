@@ -6118,9 +6118,9 @@ app.patch('/api/user/generations/:id', auth.requireUser, async (req, res) => {
     const item = list.find((g) => g.id === req.params.id);
     if (item) {
       Object.assign(item, updateFields);
-      cachedGenerations = { items: list, time: Date.now() };
-      void writeGenerations(list).catch(() => {});
+      writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
     }
+    cachedGenerations = { items: null, time: 0 };
     res.json({ ok: true, item: item || { id: req.params.id, ...updateFields } });
   } catch (error) {
     res.status(500).json({ error: 'update_failed', message: error.message });
@@ -6380,8 +6380,8 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
         }
       }
     }
-    cachedGenerations = { items: list, time: Date.now() };
-    void writeGenerations(list).catch(() => { });
+    cachedGenerations = { items: null, time: 0 };
+    writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
 
     if (db) {
       let ownerFilter = {};
