@@ -214,6 +214,7 @@ export type UserGeneration = {
   title?: string;
   isManualUpload?: boolean;
   isEdited?: boolean;
+  isNewSnapshot?: boolean;
   folder?: 'ready' | 'edited' | 'generated';
   folderMovedAt?: number;
   updatedAt?: number;

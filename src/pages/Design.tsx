@@ -2366,6 +2366,29 @@ function UserProfileModal({
 /* ----------------------------------------------------------------
    My Sets panel — Production Archive & Generated Media Gallery
    ---------------------------------------------------------------- */
+function getGenFolder(g: UserGeneration): 'ready' | 'edited' | 'generated' {
+  if (g.folder === 'ready' || g.folder === 'edited' || g.folder === 'generated') return g.folder;
+  if (g.isManualUpload) return 'ready';
+  if (g.isEdited) return 'edited';
+  return 'generated';
+}
+
+function normalizeGen(g: UserGeneration): UserGeneration {
+  const rawId = g.id || (g as any)._id || g.jobId || '';
+  return rawId && rawId !== g.id ? { ...g, id: String(rawId) } : g;
+}
+
+function cacheUserGenerations(items: UserGeneration[]) {
+  try {
+    const light = items.slice(0, 300).map((g) => ({
+      ...g,
+      url: g.url && g.url.length > 150000 ? '' : g.url,
+      highResUrl: g.highResUrl && g.highResUrl.length > 150000 ? '' : g.highResUrl,
+    }));
+    localStorage.setItem('cached_user_generations', JSON.stringify(light));
+  } catch { }
+}
+
 export function getBestGenUrl(g: UserGeneration): string {
   const candidates = [g.highResUrl, g.remoteUrl, g.outputUrl, g.url, (g as any).dataUrl]
     .filter((u): u is string => typeof u === 'string' && u.length > 0);
@@ -2672,12 +2695,9 @@ function MySetsPanel({
   const modelRef = useRef<HTMLInputElement>(null);
 
   const imageGenerations = generations.filter((g) => g.type !== 'video' && Boolean(getBestGenUrl(g)));
-  // "ready" = explicitly folder=ready OR a manual upload that hasn't been moved away
-  const readyGenerations = imageGenerations.filter((g) => g.folder === 'ready' || (g.isManualUpload && !g.folder));
-  // "edited" = explicitly folder=edited OR isEdited=true with no explicit folder (but not ready/generated)
-  const editedGenerations = imageGenerations.filter((g) => g.folder === 'edited' || (g.isEdited && !g.folder));
-  // "generated" = explicitly folder=generated OR no folder AND not edited AND not manual upload
-  const generatedGenerations = imageGenerations.filter((g) => g.folder === 'generated' || (!g.isEdited && !g.isManualUpload && !g.folder));
+  const readyGenerations = imageGenerations.filter((g) => getGenFolder(g) === 'ready');
+  const editedGenerations = imageGenerations.filter((g) => getGenFolder(g) === 'edited');
+  const generatedGenerations = imageGenerations.filter((g) => getGenFolder(g) === 'generated');
   const videoGenerations = generations
     .filter((g) => g.type === 'video' && (Boolean(g.url) || Boolean(g.highResUrl)))
     .slice()
@@ -2994,7 +3014,10 @@ function MySetsPanel({
           <button
             key={tab.id}
             type="button"
-            onClick={() => setFilter(tab.id as typeof filter)}
+            onClick={() => {
+              setFilter(tab.id as typeof filter);
+              setSelectedGenIds([]);
+            }}
             className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors ${filter === tab.id
               ? 'bg-[#e5373f] text-white shadow-md'
               : isLight
@@ -3256,25 +3279,40 @@ function MySetsPanel({
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => void handleBatchMove('ready')}
-                        disabled={Boolean(batchMovingFolder) || zipping || batchDeleting || isBatchBranding}
-                        className="rounded-lg bg-amber-500 hover:bg-amber-400 text-black px-3 py-1 text-[11px] font-bold shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                        title="Send all selected images directly to Ready to Use (stays on this tab)"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>{batchMovingFolder === 'ready' ? 'Moving…' : `⭐ Move to Ready (${selectedGenIds.length})`}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleBatchMove('edited')}
-                        disabled={Boolean(batchMovingFolder) || zipping || batchDeleting || isBatchBranding}
-                        className="rounded-lg bg-sky-600 hover:bg-sky-500 text-white px-3 py-1 text-[11px] font-bold shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                        title="Move all selected images to Edited sub-tab"
-                      >
-                        <span>{batchMovingFolder === 'edited' ? 'Moving…' : `Move to Edited (${selectedGenIds.length})`}</span>
-                      </button>
+                      {filter !== 'ready' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleBatchMove('ready')}
+                          disabled={Boolean(batchMovingFolder) || zipping || batchDeleting || isBatchBranding}
+                          className="rounded-lg bg-amber-500 hover:bg-amber-400 text-black px-3 py-1 text-[11px] font-bold shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          title="Send all selected images directly to Ready to Use (stays on this tab)"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>{batchMovingFolder === 'ready' ? 'Moving…' : `⭐ Move to Ready (${selectedGenIds.length})`}</span>
+                        </button>
+                      )}
+                      {filter !== 'edited' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleBatchMove('edited')}
+                          disabled={Boolean(batchMovingFolder) || zipping || batchDeleting || isBatchBranding}
+                          className="rounded-lg bg-sky-600 hover:bg-sky-500 text-white px-3 py-1 text-[11px] font-bold shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          title="Move all selected images to Edited sub-tab"
+                        >
+                          <span>{batchMovingFolder === 'edited' ? 'Moving…' : `Move to Edited (${selectedGenIds.length})`}</span>
+                        </button>
+                      )}
+                      {filter !== 'generated' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleBatchMove('generated')}
+                          disabled={Boolean(batchMovingFolder) || zipping || batchDeleting || isBatchBranding}
+                          className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1 text-[11px] font-bold shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          title="Move all selected images to Generated sub-tab"
+                        >
+                          <span>{batchMovingFolder === 'generated' ? 'Moving…' : `Move to Generated (${selectedGenIds.length})`}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleDownloadZip()}
@@ -3605,55 +3643,64 @@ function MySetsPanel({
 
                       {/* Sub-tab Mover: Move image between Ready to Use, Edited, and Generated */}
                       {onMoveFolder && (() => {
-                        const currentFolder = gen.folder || (gen.isManualUpload ? 'ready' : gen.isEdited ? 'edited' : 'generated');
+                        const currentFolder = getGenFolder(gen);
+                        const moveTargets: Array<{
+                          id: 'ready' | 'edited' | 'generated';
+                          label: string;
+                          notice: string;
+                          title: string;
+                          cls: string;
+                        }> = [
+                          {
+                            id: 'ready',
+                            label: '⭐ Ready',
+                            notice: '✓ Moved image to Ready to Use',
+                            title: 'Move this image to Ready to Use (stays on this tab)',
+                            cls: 'bg-amber-500/20 text-amber-300 hover:bg-amber-500 hover:text-black',
+                          },
+                          {
+                            id: 'edited',
+                            label: 'Edited',
+                            notice: '✓ Moved image to Edited',
+                            title: 'Move this image to Edited sub-tab',
+                            cls: 'bg-blue-500/20 text-blue-300 hover:bg-blue-500 hover:text-white',
+                          },
+                          {
+                            id: 'generated',
+                            label: 'Generated',
+                            notice: '✓ Moved image to Generated',
+                            title: 'Move this image to Generated sub-tab',
+                            cls: 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500 hover:text-white',
+                          },
+                        ];
                         return (
                         <div className="flex items-center justify-between gap-1 pt-2 border-t border-white/10 text-[9px]">
                           <span className={`font-semibold uppercase tracking-wider ${isLight ? 'text-[#E2DDD4]' : 'text-white/40'}`}>
                             Move To:
                           </span>
                           <div className="flex items-center gap-1">
-                            {currentFolder !== 'ready' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void onMoveFolder(gen.id, 'ready');
-                                  setFolderActionNotice('✓ Moved image to Ready to Use');
-                                  setTimeout(() => setFolderActionNotice(''), 3000);
-                                }}
-                                className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500 hover:text-black font-bold transition cursor-pointer"
-                                title="Move this image to Ready to Use (stays on this tab)"
-                              >
-                                ⭐ Ready
-                              </button>
-                            )}
-                            {currentFolder !== 'edited' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void onMoveFolder(gen.id, 'edited');
-                                  setFolderActionNotice('✓ Moved image to Edited');
-                                  setTimeout(() => setFolderActionNotice(''), 3000);
-                                }}
-                                className="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 hover:bg-blue-500 hover:text-white font-bold transition cursor-pointer"
-                                title="Move this image to Edited sub-tab"
-                              >
-                                Edited
-                              </button>
-                            )}
-                            {currentFolder !== 'generated' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void onMoveFolder(gen.id, 'generated');
-                                  setFolderActionNotice('✓ Moved image to Generated');
-                                  setTimeout(() => setFolderActionNotice(''), 3000);
-                                }}
-                                className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500 hover:text-white font-bold transition cursor-pointer"
-                                title="Move this image to Generated sub-tab"
-                              >
-                                Generated
-                              </button>
-                            )}
+                            {moveTargets
+                              .filter((t) => t.id !== currentFolder)
+                              .map((t) => (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await onMoveFolder(gen.id, t.id);
+                                      setSelectedGenIds((prev) => prev.filter((id) => id !== gen.id));
+                                      setFolderActionNotice(t.notice);
+                                      setTimeout(() => setFolderActionNotice(''), 3000);
+                                    } catch {
+                                      setFolderActionNotice('');
+                                    }
+                                  }}
+                                  className={`px-2 py-0.5 rounded font-bold transition cursor-pointer ${t.cls}`}
+                                  title={t.title}
+                                >
+                                  {t.label}
+                                </button>
+                              ))}
                           </div>
                         </div>
                         );
@@ -7567,13 +7614,14 @@ const [userGenerations, setUserGenerations] = useState<UserGeneration[]>(() => {
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.filter((g) => Boolean(getBestGenUrl(g)));
+        return parsed.map(normalizeGen).filter((g) => Boolean(g.id) && Boolean(getBestGenUrl(g)));
       }
     }
   } catch { }
   return [];
 });
 const [loadingGenerations, setLoadingGenerations] = useState(false);
+const loadGenSeqRef = useRef(0);
 
 const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(loadCleanedBrokenUrls);
 
@@ -9117,29 +9165,47 @@ const loadDeliveriesUnread = useCallback(async () => {
 }, []);
 
 const loadUserGenerations = useCallback(async () => {
+  const seq = ++loadGenSeqRef.current;
   setLoadingGenerations(true);
   try {
     const res = await api.userGenerations();
-    const items = (res.items || []).filter((g) => Boolean(getBestGenUrl(g)));
+    if (seq !== loadGenSeqRef.current) return;
+    const items = (res.items || []).map(normalizeGen).filter((g) => Boolean(g.id) && Boolean(getBestGenUrl(g)));
+    const now = Date.now();
     setUserGenerations((prev) => {
-      const itemIds = new Set(items.map((it) => it.id));
+      const prevMap = new Map(prev.map((p) => [p.id, p]));
+      const mergedItems = items.map((it) => {
+        const local = prevMap.get(it.id);
+        if (!local) return it;
+        const localMutAt = Math.max(local.folderMovedAt || 0, local.updatedAt || 0);
+        const serverMutAt = Math.max(it.folderMovedAt || 0, it.updatedAt || 0, it.createdAt || 0);
+        // Preserve recent local folder/metadata edits if an in-flight GET resolved with stale state
+        if (localMutAt > serverMutAt && now - localMutAt < 60000) {
+          return {
+            ...it,
+            folder: local.folder ?? it.folder,
+            folderMovedAt: local.folderMovedAt ?? it.folderMovedAt,
+            updatedAt: local.updatedAt ?? it.updatedAt,
+            title: local.title ?? it.title,
+            isEdited: local.isEdited ?? it.isEdited,
+          };
+        }
+        return it;
+      });
+      const itemIds = new Set(mergedItems.map((it) => it.id));
       const recentOptimistic = prev.filter(
-        (p) => !itemIds.has(p.id) && !p.deleted && !p.isDeleted && Date.now() - (p.createdAt || 0) < 60000 && Boolean(getBestGenUrl(p))
+        (p) => !itemIds.has(p.id) && !p.deleted && !p.isDeleted && now - (p.createdAt || 0) < 60000 && Boolean(getBestGenUrl(p))
       );
-      return [...recentOptimistic, ...items];
+      const next = [...recentOptimistic, ...mergedItems];
+      cacheUserGenerations(next);
+      return next;
     });
-    try {
-      const light = items.slice(0, 300).map((g) => ({
-        ...g,
-        url: g.url && g.url.length > 150000 ? '' : g.url,
-        highResUrl: g.highResUrl && g.highResUrl.length > 150000 ? '' : g.highResUrl,
-      }));
-      localStorage.setItem('cached_user_generations', JSON.stringify(light));
-    } catch { }
   } catch {
     /* non-fatal */
   } finally {
-    setLoadingGenerations(false);
+    if (seq === loadGenSeqRef.current) {
+      setLoadingGenerations(false);
+    }
   }
 }, []);
 
@@ -10842,12 +10908,25 @@ const handleSaveToMySets = async (targetFolder: 'ready' | 'edited' | 'generated'
     }
 
     if (savedGen) {
-      setUserGenerations((prev) => [savedGen!, ...prev.filter((g) => g.id !== savedGen!.id && g.id !== newGenId)]);
+      const confirmedGen = normalizeGen({
+        ...savedGen,
+        folder: savedGen.folder || targetFolder,
+        updatedAt: savedGen.updatedAt || Date.now(),
+      });
+      setUserGenerations((prev) => {
+        const next = [confirmedGen, ...prev.filter((g) => g.id !== confirmedGen.id && g.id !== newGenId)];
+        cacheUserGenerations(next);
+        return next;
+      });
     }
     void loadUserGenerations();
-    setAutoSaveStatus('Saved to My Sets');
+    setAutoSaveStatus(targetFolder === 'ready' ? 'Saved to Ready to Use' : 'Saved to My Sets');
     setTimeout(() => setAutoSaveStatus(''), 3000);
-    alert('Saved! The edited image is now permanently saved to My Sets with the EDITED badge.');
+    alert(
+      targetFolder === 'ready'
+        ? 'Saved! The image is now permanently saved to My Sets → Ready to Use.'
+        : 'Saved! The edited image is now permanently saved to My Sets with the EDITED badge.'
+    );
   } catch (e: any) {
     setAutoSaveStatus('');
     alert('Could not save to My Sets: ' + (e?.message || e));
@@ -11316,17 +11395,29 @@ return (
       onUseCrop={zoomCropOnUse || undefined}
       onSaveCrop={async (croppedDataUrl, targetFolder) => {
         try {
+          const newCropId = crypto.randomUUID();
           const saved = await api.saveUserGeneration({
+            id: newCropId,
             type: 'image',
             url: croppedDataUrl,
             isEdited: true,
+            isNewSnapshot: true,
             folder: targetFolder,
             title: `Cropped Studio Image (${targetFolder === 'ready' ? 'Ready to Use' : 'Edited'})`,
             prompt: `Cropped & Zoomed Macro Asset · ${targetFolder === 'ready' ? 'Ready to Use' : 'Edited'}`,
             resolution: '2k',
           });
           if (saved) {
-            setUserGenerations((prev) => [saved, ...prev.filter((g) => g.id !== saved.id)]);
+            const confirmed = normalizeGen({
+              ...saved,
+              folder: saved.folder || targetFolder,
+              updatedAt: saved.updatedAt || Date.now(),
+            });
+            setUserGenerations((prev) => {
+              const next = [confirmed, ...prev.filter((g) => g.id !== confirmed.id && g.id !== newCropId)];
+              cacheUserGenerations(next);
+              return next;
+            });
           }
           void loadUserGenerations();
         } catch (err: any) {
@@ -11836,14 +11927,36 @@ return (
         onDeleteGeneration={(id) => setUserGenerations((prev) => prev.filter((g) => g.id !== id))}
         onMoveFolder={async (id, folder) => {
           const now = Date.now();
-          setUserGenerations((prev) =>
-            prev.map((g) => (g.id === id ? { ...g, folder, folderMovedAt: now, updatedAt: now } : g))
-          );
+          let snapshot: UserGeneration[] | null = null;
+          setUserGenerations((prev) => {
+            snapshot = prev;
+            const next = prev.map((g) => (g.id === id ? { ...g, folder, folderMovedAt: now, updatedAt: now } : g));
+            cacheUserGenerations(next);
+            return next;
+          });
           try {
-            await api.updateUserGeneration(id, { folder, folderMovedAt: now, updatedAt: now } as any);
+            const res = await api.updateUserGeneration(id, { folder, folderMovedAt: now, updatedAt: now } as any);
+            if (res?.item) {
+              const confirmed = normalizeGen({
+                ...res.item,
+                folder: res.item.folder || folder,
+                folderMovedAt: res.item.folderMovedAt || now,
+                updatedAt: res.item.updatedAt || now,
+              });
+              setUserGenerations((prev) => {
+                const next = prev.map((g) => (g.id === id ? { ...g, ...confirmed } : g));
+                cacheUserGenerations(next);
+                return next;
+              });
+            }
           } catch (err: any) {
+            if (snapshot) {
+              setUserGenerations(snapshot);
+              cacheUserGenerations(snapshot);
+            }
             console.warn('[moveGenFolder] Failed:', err?.message);
             setError(err?.message || 'Failed to move image folder');
+            throw err;
           }
         }}
         onBatchMoveFolder={async (ids, folder) => {
@@ -11852,14 +11965,29 @@ return (
           ids.forEach((id, idx) => {
             idTimes.set(id, baseNow + (ids.length - idx) * 10);
           });
-          setUserGenerations((prev) =>
-            prev.map((g) => (idTimes.has(g.id) ? { ...g, folder, folderMovedAt: idTimes.get(g.id), updatedAt: baseNow } : g))
-          );
+          let snapshot: UserGeneration[] | null = null;
+          setUserGenerations((prev) => {
+            snapshot = prev;
+            const next = prev.map((g) => (idTimes.has(g.id) ? { ...g, folder, folderMovedAt: idTimes.get(g.id), updatedAt: baseNow } : g));
+            cacheUserGenerations(next);
+            return next;
+          });
           try {
             await api.batchUpdateGenerationsFolder(ids, folder);
           } catch (err: any) {
             console.warn('[batchMoveFolder] API fallback:', err?.message);
-            await Promise.allSettled(ids.map((id) => api.updateUserGeneration(id, { folder, folderMovedAt: idTimes.get(id) || baseNow, updatedAt: baseNow } as any)));
+            const results = await Promise.allSettled(
+              ids.map((id) => api.updateUserGeneration(id, { folder, folderMovedAt: idTimes.get(id) || baseNow, updatedAt: baseNow } as any))
+            );
+            const anySucceeded = results.some((r) => r.status === 'fulfilled');
+            if (!anySucceeded) {
+              if (snapshot) {
+                setUserGenerations(snapshot);
+                cacheUserGenerations(snapshot);
+              }
+              setError(err?.message || 'Could not move selected items');
+              throw err;
+            }
           }
         }}
         onZoomCrop={(url, title) => {

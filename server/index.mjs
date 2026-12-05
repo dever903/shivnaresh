@@ -644,6 +644,14 @@ function deduplicateGenerations(list) {
       if (!existing.highResUrl && item.highResUrl) existing.highResUrl = item.highResUrl;
       if (!existing.url && item.url) existing.url = item.url;
       if (!existing.outputUrl && item.outputUrl) existing.outputUrl = item.outputUrl;
+      if (item.folder) {
+        const itemMovedAt = item.folderMovedAt || 0;
+        const existingMovedAt = existing.folderMovedAt || 0;
+        if (!existing.folder || itemMovedAt > existingMovedAt || (item.folder === 'ready' && existing.folder !== 'ready' && existingMovedAt === 0)) {
+          existing.folder = item.folder;
+          if (item.folderMovedAt) existing.folderMovedAt = item.folderMovedAt;
+        }
+      }
       for (const k of keys) seenKeys.add(k);
       if (normImg) seenNormImages.add(normImg);
       continue;
@@ -696,13 +704,23 @@ const writeGenerations = async (list) => {
     const db = await getMongoDb();
     if (db && safeList.length > 0) {
       const recent = safeList.slice(0, 100);
-      const bulkOps = recent.map((gen) => ({
-        updateOne: {
-          filter: { id: gen.id },
-          update: { $set: gen },
-          upsert: true,
-        },
-      }));
+      const bulkOps = recent.map((gen) => {
+        // Never overwrite concurrent folder moves on existing docs via background list sync
+        const { folder, folderMovedAt, ...rest } = gen;
+        const onInsert = {};
+        if (folder !== undefined) onInsert.folder = folder;
+        if (folderMovedAt !== undefined) onInsert.folderMovedAt = folderMovedAt;
+        return {
+          updateOne: {
+            filter: { id: gen.id },
+            update: {
+              $set: rest,
+              ...(Object.keys(onInsert).length > 0 ? { $setOnInsert: onInsert } : {}),
+            },
+            upsert: true,
+          },
+        };
+      });
       if (bulkOps.length > 0) {
         await db.collection('generations').bulkWrite(bulkOps, { ordered: false });
       }
@@ -5999,22 +6017,41 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       }
     }
     if (existing) {
+      const now = Date.now();
       // Update in place, do NOT duplicate!
+      if (!existing.id) existing.id = targetId || crypto.randomUUID();
       existing.url = finalUrl || existing.url;
       existing.highResUrl = finalHighRes || resolvedRemoteUrl || existing.highResUrl || finalUrl;
       existing.remoteUrl = resolvedRemoteUrl || existing.remoteUrl || '';
       existing.status = 'completed';
+      existing.updatedAt = now;
       if (prompt && !prompt.startsWith('Multi-Angle Garment Synthesis')) existing.prompt = String(prompt).slice(0, 600);
       if (title) existing.title = title;
       if (color) existing.color = color;
       if (colorName) existing.colorName = colorName;
       if (req.body.isManualUpload) existing.isManualUpload = true;
       if (isEditedValue) existing.isEdited = true;
-      if (req.body.folder) existing.folder = req.body.folder;
+      if (req.body.folder) {
+        existing.folder = req.body.folder;
+        existing.folderMovedAt = now;
+      }
       if (!existing.userId && req.user?._id) existing.userId = req.user._id;
       if (!existing.userEmail && req.user?.email) existing.userEmail = req.user.email;
-      cachedGenerations = { items: list, time: 0 };
-      void writeGenerations(list).catch((err) => console.warn('[generations] background write error:', err.message));
+      try {
+        const db = await getMongoDb();
+        if (db) {
+          const { _id, ...docToSave } = existing;
+          await db.collection('generations').updateOne(
+            { id: existing.id },
+            { $set: docToSave },
+            { upsert: true }
+          );
+        }
+      } catch (dbErr) {
+        console.warn('[generations] direct MongoDB existing-item update warning:', dbErr.message);
+      }
+      cachedGenerations = { items: null, time: 0 };
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
       return res.json(existing);
     }
 
@@ -6056,8 +6093,8 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
     }
 
     list.unshift(item);
-    cachedGenerations = { items: list, time: 0 };
-    void writeGenerations(list).catch((err) => console.warn('[generations] background write error:', err.message));
+    cachedGenerations = { items: null, time: 0 };
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
 
     res.json(item);
   } catch (error) {
@@ -6088,7 +6125,7 @@ app.patch('/api/user/generations/:id', auth.requireUser, async (req, res) => {
     if (title !== undefined) updateFields.title = title;
     if (isEdited !== undefined) updateFields.isEdited = Boolean(isEdited);
 
-    const idFilters = [{ id: req.params.id }];
+    const idFilters = [{ id: req.params.id }, { jobId: req.params.id }];
     if (/^[0-9a-fA-F]{24}$/.test(req.params.id)) {
       try {
         const { ObjectId } = await import('mongodb');
@@ -6111,17 +6148,37 @@ app.patch('/api/user/generations/:id', auth.requireUser, async (req, res) => {
       }
       query.$and = [{ $or: ownerOr }];
     }
+    let matchedCount = 0;
     if (db) {
-      await db.collection('generations').updateOne(query, { $set: updateFields });
-    }
-    const list = await readGenerations();
-    const item = list.find((g) => g.id === req.params.id);
-    if (item) {
-      Object.assign(item, updateFields);
-      writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+      const updateResult = await db.collection('generations').updateOne(query, { $set: updateFields });
+      matchedCount = updateResult?.matchedCount || 0;
     }
     cachedGenerations = { items: null, time: 0 };
-    res.json({ ok: true, item: item || { id: req.params.id, ...updateFields } });
+    const list = await readGenerations();
+    const item = list.find((g) => g.id === req.params.id || g.jobId === req.params.id);
+    if (item) {
+      const gUserId = item.userId ? String(item.userId) : '';
+      const gEmail = (item.userEmail || '').toLowerCase().trim();
+      const isOwner = isAdmin || (gUserId && gUserId === currentUserId) || (gEmail && currentUserEmail && gEmail === currentUserEmail) || (!gUserId && !gEmail);
+      if (isOwner) {
+        Object.assign(item, updateFields);
+        if (db && matchedCount === 0 && item.id) {
+          const { _id, ...docToSave } = item;
+          const upRes = await db.collection('generations').updateOne(
+            { id: item.id },
+            { $set: docToSave },
+            { upsert: true }
+          );
+          if (upRes?.matchedCount || upRes?.upsertedCount) matchedCount = 1;
+        }
+        await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+      }
+    }
+    cachedGenerations = { items: null, time: 0 };
+    if (db && matchedCount === 0 && !item) {
+      return res.status(404).json({ error: 'not_found', message: 'Generation not found.' });
+    }
+    res.json({ ok: true, matchedCount, item: item || { id: req.params.id, ...updateFields } });
   } catch (error) {
     res.status(500).json({ error: 'update_failed', message: error.message });
   }
@@ -6367,24 +6424,35 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
       idMoveTimes.set(id, baseNow + (ids.length - idx) * 10);
     });
 
+    cachedGenerations = { items: null, time: 0 };
     const list = await readGenerations();
+    let localUpdatedCount = 0;
     for (const g of list) {
-      if (idMoveTimes.has(g.id)) {
+      const matchedKey = idMoveTimes.has(g.id) ? g.id : (g.jobId && idMoveTimes.has(g.jobId) ? g.jobId : null);
+      if (matchedKey) {
         const gUserId = g.userId ? String(g.userId) : '';
         const gEmail = (g.userEmail || '').toLowerCase().trim();
         const isOwner = isAdmin || (gUserId && gUserId === currentUserId) || (gEmail && currentUserEmail && gEmail === currentUserEmail) || (!gUserId && !gEmail);
         if (isOwner) {
           g.folder = folder;
-          g.folderMovedAt = idMoveTimes.get(g.id);
+          g.folderMovedAt = idMoveTimes.get(matchedKey);
           g.updatedAt = baseNow;
+          localUpdatedCount += 1;
         }
       }
     }
     cachedGenerations = { items: null, time: 0 };
-    writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
 
+    let matchedCount = localUpdatedCount;
     if (db) {
-      let ownerFilter = {};
+      let ownerFilter = null;
+      let ObjectIdCtor = null;
+      if (/^[0-9a-fA-F]{24}$/.test(currentUserId) || ids.some((id) => /^[0-9a-fA-F]{24}$/.test(id))) {
+        try {
+          ({ ObjectId: ObjectIdCtor } = await import('mongodb'));
+        } catch {}
+      }
       if (!isAdmin) {
         const emailRegex = currentUserEmail ? new RegExp(`^${currentUserEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') : null;
         const ownerOr = [
@@ -6392,37 +6460,40 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
           ...(emailRegex ? [{ userEmail: emailRegex }] : []),
           { userId: { $in: [null, ''] }, userEmail: { $in: [null, ''] } },
         ];
-        if (/^[0-9a-fA-F]{24}$/.test(currentUserId)) {
-          try {
-            const { ObjectId } = await import('mongodb');
-            ownerOr.push({ userId: new ObjectId(currentUserId) });
-          } catch {}
+        if (ObjectIdCtor && /^[0-9a-fA-F]{24}$/.test(currentUserId)) {
+          ownerOr.push({ userId: new ObjectIdCtor(currentUserId) });
         }
         ownerFilter = { $or: ownerOr };
       }
-      const bulkOps = ids.map((id) => ({
-        updateOne: {
-          filter: {
-            id,
-            ...ownerFilter,
-          },
-          update: {
-            $set: {
-              folder,
-              folderMovedAt: idMoveTimes.get(id) || baseNow,
-              updatedAt: baseNow,
+      const bulkOps = ids.map((id) => {
+        const idFilters = [{ id }, { jobId: id }];
+        if (ObjectIdCtor && /^[0-9a-fA-F]{24}$/.test(id)) {
+          idFilters.push({ _id: new ObjectIdCtor(id) });
+        }
+        const filter = ownerFilter ? { $and: [{ $or: idFilters }, ownerFilter] } : { $or: idFilters };
+        return {
+          updateOne: {
+            filter,
+            update: {
+              $set: {
+                folder,
+                folderMovedAt: idMoveTimes.get(id) || baseNow,
+                updatedAt: baseNow,
+              },
             },
           },
-        },
-      }));
+        };
+      });
       if (bulkOps.length > 0) {
-        await db.collection('generations').bulkWrite(bulkOps, { ordered: false }).catch((err) =>
-          console.warn('[generations] batch folder bulkWrite error:', err.message)
-        );
+        const bulkRes = await db.collection('generations').bulkWrite(bulkOps, { ordered: false }).catch((err) => {
+          console.warn('[generations] batch folder bulkWrite error:', err.message);
+          return null;
+        });
+        if (bulkRes) matchedCount = bulkRes.matchedCount || 0;
       }
     }
 
-    res.json({ ok: true, updatedCount: ids.length, folder });
+    res.json({ ok: true, updatedCount: matchedCount, matchedCount, folder });
   } catch (error) {
     res.status(500).json({ error: 'batch_folder_failed', message: error.message });
   }
