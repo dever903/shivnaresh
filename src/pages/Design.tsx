@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { SeasonDockFilter } from '../components/SeasonDockFilter';
 import {
   Bell,
@@ -66,8 +66,8 @@ import {
   type User,
   type UserGeneration,
 } from '../lib/api';
-import ColorSwapStudio from '../components/ColorSwapStudio';
-import DescriptionStudio from '../components/DescriptionStudio';
+const ColorSwapStudio = lazy(() => import('../components/ColorSwapStudio'));
+const DescriptionStudio = lazy(() => import('../components/DescriptionStudio'));
 
 type Pick = { url: string; name: string; preview?: string } | null;
 
@@ -370,8 +370,13 @@ export const HOOD_STYLE_OPTIONS = [
   },
 ];
 
-export type LogoStyle = 'classic' | 'modern' | 'embroidered';
+export type LogoStyle = 'classic' | 'modern' | 'embroidered' | 'sn';
 export type LogoTarget = 'chest' | 'pant' | 'back' | 'extra';
+
+export const SN_MONOGRAM_PATHS = [
+  "M 56 16 L 132 16 C 138 16 144 19 148 25 L 204 110 C 209 118 206 128 199 133 C 191 138 182 135 177 127 L 128 50 C 125 44 121 40 114 40 L 58 40 C 50 40 46 44 46 48 C 46 52 50 56 58 56 L 94 56 C 116 56 130 70 130 90 C 130 110 116 124 94 124 L 24 124 L 35 100 L 92 100 C 101 100 106 96 106 90 C 106 84 101 80 92 80 L 56 80 C 34 80 22 67 22 48 C 22 29 36 16 56 16 Z",
+  "M 186 26 L 210 26 L 210 109 L 186 72 Z",
+];
 
 export const MODERN_SLASH_PATHS = [
   "M 301.1 81.6 L 299.5 78.4 L 291.6 75.2 L 286.8 75.2 L 282.1 72.1 L 258.3 68.9 L 239.3 68.9 L 210.7 72.1 L 206.0 75.2 L 199.6 75.2 L 193.3 78.4 L 131.5 76.8 L 107.7 83.2 L 104.5 86.3 L 98.2 87.9 L 96.6 91.1 L 107.7 86.3 L 136.2 81.6 L 158.4 83.2 L 174.3 86.3 L 190.1 94.3 L 202.8 107.0 L 225.0 124.4 L 247.2 137.1 L 250.4 137.1 L 253.5 140.2 L 259.9 141.8 L 263.0 145.0 L 267.8 141.8 L 266.2 138.7 L 256.7 133.9 L 247.2 126.0 L 242.4 124.4 L 236.1 118.0 L 229.8 114.9 L 220.2 103.8 L 213.9 92.7 L 215.5 86.3 L 220.2 81.6 L 229.8 76.8 L 247.2 73.7 L 266.2 73.7 L 288.4 76.8 L 293.2 80.0 Z",
@@ -424,6 +429,25 @@ export function ShivNareshSvgLogo({
       >
         <g fill={resolvedColor}>
           {MODERN_SLASH_PATHS.map((d, i) => (
+            <path key={i} d={d} />
+          ))}
+        </g>
+      </svg>
+    );
+  }
+
+  if (logoStyle === 'sn') {
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 236 156"
+        width="100%"
+        height="100%"
+        className={className}
+        style={{ color: resolvedColor }}
+      >
+        <g fill={resolvedColor}>
+          {SN_MONOGRAM_PATHS.map((d, i) => (
             <path key={i} d={d} />
           ))}
         </g>
@@ -5615,13 +5639,21 @@ function VideoStudioPanel({
     }
   }
 
+  const isVideoPollingRef = useRef(false);
+
   /* Poll video job */
   useEffect(() => {
     if (!job || job.status === 'completed' || job.status === 'failed') return;
 
+    let isSubscribed = true;
     const timer = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (isVideoPollingRef.current) return;
+      isVideoPollingRef.current = true;
       try {
+        if (!isSubscribed) return;
         const next = await api.job(job.id);
+        if (!isSubscribed) return;
         setJob(next);
 
         if (next.status === 'processing') {
@@ -5636,6 +5668,7 @@ function VideoStudioPanel({
         }
 
         if (next.status === 'completed' && next.output?.[0]) {
+          clearInterval(timer);
           const vidUrl = next.output[0];
           setVideoResult(vidUrl);
           setProgress(100);
@@ -5655,20 +5688,27 @@ function VideoStudioPanel({
         }
 
         if (next.status === 'failed') {
+          clearInterval(timer);
           setError(next.error?.message || 'Video generation failed — please try again.');
           setProgress(0);
           setBusy(false);
           setIsGlobalBusy(false);
         }
       } catch (e) {
+        clearInterval(timer);
         setError(e instanceof Error ? e.message : 'Video polling failed');
         setBusy(false);
         setIsGlobalBusy(false);
+      } finally {
+        isVideoPollingRef.current = false;
       }
     }, 2000);
 
-    return () => clearInterval(timer);
-  }, [job, duration, videoImg, setIsGlobalBusy]);
+    return () => {
+      isSubscribed = false;
+      clearInterval(timer);
+    };
+  }, [job?.id, job?.status, duration, videoImg, setIsGlobalBusy]);
 
   /* Elapsed timer */
   useEffect(() => {
@@ -9198,7 +9238,8 @@ useEffect(() => {
   let cancelled = false;
   (async () => {
     // 0. Pre-fetch archive media immediately in background if session token exists
-    if (getToken()) {
+    const prefetchedArchive = Boolean(getToken());
+    if (prefetchedArchive) {
       void Promise.allSettled([
         loadUploadSets(),
         loadUserGenerations(),
@@ -9281,14 +9322,16 @@ useEffect(() => {
     // Always default to 1K Standard across all plans (including Ultra)
     setQuality('1k');
 
-    // Secondary panels loaded concurrently
-    void Promise.allSettled([
-      loadUploads(),
-      loadUploadSets(),
-      loadCustomRequests(),
-      loadDeliveriesUnread(),
-      loadUserGenerations(),
-    ]);
+    // Secondary panels loaded concurrently (skip if already prefetched above)
+    if (!prefetchedArchive) {
+      void Promise.allSettled([
+        loadUploads(),
+        loadUploadSets(),
+        loadCustomRequests(),
+        loadDeliveriesUnread(),
+        loadUserGenerations(),
+      ]);
+    }
   })();
 
   return () => {
@@ -9312,6 +9355,7 @@ useEffect(() => {
   let isSubscribed = true;
 
   const timer = setInterval(async () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (isPollingRef.current) return;
     isPollingRef.current = true;
 
@@ -9599,6 +9643,7 @@ useEffect(() => {
         setIsEditingRender(false);
       }
     } catch (e) {
+      clearInterval(timer);
       setError(e instanceof Error ? e.message : 'Polling failed');
       setBusy(false);
       generatingRef.current = false;
@@ -9614,7 +9659,7 @@ useEffect(() => {
     isSubscribed = false;
     clearInterval(timer);
   };
-}, [job]);
+}, [job?.id, job?.status]);
 
 /* Elapsed timer */
 useEffect(() => {
@@ -9820,7 +9865,7 @@ async function stampHdLogoOntoImage(
   const buildLogoImg = async (style: LogoStyle, colorStr: string, customLogoUrl?: string | null) => {
     const logoImg = new Image();
     logoImg.crossOrigin = 'anonymous';
-    const logoAspect = style === 'modern' ? 160 / 320 : style === 'embroidered' ? 409 / 939 : 210 / 360;
+    const logoAspect = style === 'modern' ? 160 / 320 : style === 'embroidered' ? 409 / 939 : style === 'sn' ? 156 / 236 : 210 / 360;
     let blobUrl = '';
 
     if (customLogoUrl) {
@@ -9832,6 +9877,13 @@ async function stampHdLogoOntoImage(
       if (style === 'modern') {
         const pathsXml = MODERN_SLASH_PATHS.map((d) => `<path d="${d}" />`).join('\n');
         svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg"viewBox="0 0 320 160"width="1280"height="640">
+            <g fill="${cleanColor}">
+              ${pathsXml}
+            </g>
+          </svg>`;
+      } else if (style === 'sn') {
+        const pathsXml = SN_MONOGRAM_PATHS.map((d) => `<path d="${d}" />`).join('\n');
+        svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 236 156" width="944" height="624">
             <g fill="${cleanColor}">
               ${pathsXml}
             </g>
@@ -10938,7 +10990,7 @@ async function runActualGeneration() {
             id: `pose-${i + 1}`,
             name: m?.name || `Pose ${i + 1}`,
             angle: tryOnTarget === 'both' ? `Full Outfit on ${angleLabel}` : angleLabel,
-            icon: isBack ? '' : '',
+            icon: isBack ? '🔄' : '📸',
             model: m,
             cloth: effectiveCloth,
             promptSuffix: isBack ? 'Back angle view' : 'Front angle view',
@@ -11720,26 +11772,28 @@ return (
 
     {/* ============= COLOR SWAP & PALETTE STUDIO ============= */}
     {pageView === 'color-swap' && (
-      <ColorSwapStudio
-        userGenerations={userGenerations}
-        isLight={isLight}
-        onSaveToMySets={async (dataUrl, folder, title) => {
-          try {
-            await api.saveUserGeneration({
-              url: dataUrl,
-              highResUrl: dataUrl,
-              folder,
-              isEdited: true,
-              title: title || `Color Variant (${folder})`,
-            });
-            loadUserGenerations();
-          } catch (err: any) {
-            setError('Failed to save color variant: ' + (err?.message || err));
-          }
-        }}
-        onRefreshGenerations={loadUserGenerations}
-        setError={(msg) => setError(msg || '')}
-      />
+      <Suspense fallback={<div className="p-8 text-center text-sm opacity-60">Loading studio…</div>}>
+        <ColorSwapStudio
+          userGenerations={userGenerations}
+          isLight={isLight}
+          onSaveToMySets={async (dataUrl, folder, title) => {
+            try {
+              await api.saveUserGeneration({
+                url: dataUrl,
+                highResUrl: dataUrl,
+                folder,
+                isEdited: true,
+                title: title || `Color Variant (${folder})`,
+              });
+              loadUserGenerations();
+            } catch (err: any) {
+              setError('Failed to save color variant: ' + (err?.message || err));
+            }
+          }}
+          onRefreshGenerations={loadUserGenerations}
+          setError={(msg) => setError(msg || '')}
+        />
+      </Suspense>
     )}
 
     {/* ============= MY SETS VIEW ============= */}
@@ -11869,13 +11923,15 @@ return (
 
     {/* ============= AI DESCRIPTION STUDIO VIEW ============= */}
     {pageView === 'description' && (
-      <DescriptionStudio
-        user={user}
-        isLight={isLight}
-        userGenerations={userGenerations}
-        preselectedImages={descriptionPreselectedImages}
-        onClearPreselected={() => setDescriptionPreselectedImages([])}
-      />
+      <Suspense fallback={<div className="p-8 text-center text-sm opacity-60">Loading studio…</div>}>
+        <DescriptionStudio
+          user={user}
+          isLight={isLight}
+          userGenerations={userGenerations}
+          preselectedImages={descriptionPreselectedImages}
+          onClearPreselected={() => setDescriptionPreselectedImages([])}
+        />
+      </Suspense>
     )}
 
     {/* ============= VIDEO VIEW ============= */}
@@ -12344,6 +12400,17 @@ return (
                       title="Authentic Needle & Thread Embroidered Cheetah + Block Lettering (3D Stitch Weave)"
                     >
                       <span>🧵 Embroidered</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTargetStyle('sn')}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${getActiveTargetStyle() === 'sn'
+                          ? 'bg-emerald-500 text-white shadow-xs'
+                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
+                        }`}
+                      title="SN Monogram Logo"
+                    >
+                      <span>SN Monogram</span>
                     </button>
                   </div>
                 </div>
@@ -15942,6 +16009,15 @@ return (
                       title="Authentic Needle & Thread Embroidered (3D Stitch Weave)"
                     >
                       🧵 Thread
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTargetStyle('sn')}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-all cursor-pointer ${getActiveTargetStyle() === 'sn' ? 'bg-emerald-500 text-white shadow-xs' : 'text-current opacity-70 hover:opacity-100'
+                        }`}
+                      title="SN Monogram Logo"
+                    >
+                      SN
                     </button>
                   </div>
 

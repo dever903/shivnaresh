@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import Design from './pages/Design';
-import Admin from './pages/Admin';
-import Login from './pages/Login';
-import Pricing from './pages/Pricing';
-import About from './pages/About';
-import Contact from './pages/Contact';
-import Terms from './pages/Terms';
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
+const Design = lazy(() => import('./pages/Design'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Login = lazy(() => import('./pages/Login'));
+const Pricing = lazy(() => import('./pages/Pricing'));
+const About = lazy(() => import('./pages/About'));
+const Contact = lazy(() => import('./pages/Contact'));
+const Terms = lazy(() => import('./pages/Terms'));
 import SiteFooter from './components/SiteFooter';
 import { CustomCursor } from './components/CustomCursor';
 import { useTheme, ThemeToggle } from './lib/theme';
@@ -510,8 +510,8 @@ function Hero() {
       /* force a repaint at the new bitmap size on the next frame */
       lastMask.x = -Infinity;
       lastMask.y = -Infinity;
+      if (!raf) raf = window.requestAnimationFrame(frame);
     };
-    resize();
 
     const onMove = (event: PointerEvent) => {
       const w = window.innerWidth || 1;
@@ -541,7 +541,7 @@ function Hero() {
       target.y = event.clientY;
       grid.tx = (event.clientX / w - 0.5) * 16;
       grid.ty = (event.clientY / h - 0.5) * 16;
-
+      if (!raf) raf = window.requestAnimationFrame(frame);
     };
 
     const frame = () => {
@@ -634,17 +634,23 @@ function Hero() {
         reveal.style.setProperty('-webkit-mask-size', '100% 100%');
       }
 
+      if (introA === 0 && introPrev === 0 && !moved && !ramping) {
+        raf = 0;
+        return;
+      }
+
       raf = window.requestAnimationFrame(frame);
     };
 
     window.addEventListener('pointermove', onMove, { passive: true });
     window.addEventListener('resize', resize);
-    raf = window.requestAnimationFrame(frame);
+    resize();
+    if (!raf) raf = window.requestAnimationFrame(frame);
 
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('resize', resize);
-      window.cancelAnimationFrame(raf);
+      if (raf) window.cancelAnimationFrame(raf);
     };
   }, []);
 
@@ -822,7 +828,9 @@ export default function App() {
     <>
       <CustomCursor />
       <div className="grain-overlay" aria-hidden="true" />
-      {renderPage()}
+      <Suspense fallback={<div className="min-h-screen bg-[#0C0C0E]" />}>
+        {renderPage()}
+      </Suspense>
     </>
   );
 }

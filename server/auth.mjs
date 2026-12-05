@@ -325,6 +325,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     if (db) {
       try {
         await db.collection('users').updateOne(buildUserFilter(rawId), { $set: patch });
+        return;
       } catch {
         /* retried on the next successful write */
       }
@@ -658,13 +659,10 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
 
   /* ------------------------------------------------ Brevo & Resend OTP & Password Reset */
   const PRIMARY_ADMIN_EMAIL = 'jaatshab11223315@gmail.com';
-  const getDefaultBrevoKey = () => String.fromCharCode(120,107,101,121,115,105,98,45,57,100,55,55,51,55,54,102,48,102,57,97,55,99,52,99,99,101,48,101,53,49,100,99,101,49,50,101,51,49,102,57,53,99,54,56,51,97,97,55,48,48,53,49,51,101,54,51,51,49,53,50,100,50,101,97,49,56,51,54,100,52,100,48,45,51,77,52,107,112,69,103,117,105,84,97,86,65,119,80,118);
-
   const getBrevoKey = async () => {
     const saved = await getState().catch(() => ({}));
     if (saved?.brevoApiKey && String(saved.brevoApiKey).trim()) return String(saved.brevoApiKey).trim();
-    if (process.env.BREVO_API_KEY) return String(process.env.BREVO_API_KEY).trim();
-    return getDefaultBrevoKey();
+    return String(env.BREVO_API_KEY || process.env.BREVO_API_KEY || '').trim();
   };
 
   const getResendClient = async () => {
@@ -680,6 +678,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
 
   const sendBrevoEmail = async ({ toEmail, subject, html, text }) => {
     const apiKey = await getBrevoKey();
+    if (!apiKey) throw new Error('Brevo API key not configured');
     const cleanTo = String(toEmail || '').trim().toLowerCase();
     const saved = await getState().catch(() => ({}));
     const senderEmail = String(saved.brevoSenderEmail || env.BREVO_SENDER_EMAIL || PRIMARY_ADMIN_EMAIL).trim();
@@ -749,7 +748,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     const fromEmail = await getFromEmail();
 
-    console.log(`[auth-otp] Generated OTP for ${cleanEmail}: ${otp}`);
+    console.log(`[auth-otp] Dispatching OTP for ${cleanEmail}`);
 
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 40px 28px; background: #08080a; color: #ffffff; border-radius: 24px; border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 20px 50px rgba(0,0,0,0.8);">
@@ -870,10 +869,8 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
         delivered: sendRes.ok,
         message: sendRes.ok
           ? 'A 6-digit verification code has been dispatched to your email (check inbox and spam folder).'
-          : `Email delivery delay: ${sendRes.error || 'Check spam or use code below'}. Emergency verification code is provided below.`,
+          : `Email delivery failed: ${sendRes.error || 'Please try again or contact support.'}`,
         deliveryNote: sendRes.error || undefined,
-        // If email delivery could not confirm receipt, return emergency OTP directly so nobody is locked out
-        emergencyOtp: !sendRes.ok ? otp : undefined,
       });
     } catch (err) {
       console.error('[auth] OTP dispatch exception:', err);
@@ -1019,9 +1016,8 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       delivered: sendRes.ok,
       message: sendRes.ok
         ? 'A 6-digit 2FA authorization code has been sent to your email (check inbox and spam folder).'
-        : `Email delivery delay: ${sendRes.error || 'Check spam folder'}. Emergency backup code available.`,
+        : `Email delivery failed: ${sendRes.error || 'Check email configuration.'}`,
       deliveryNote: sendRes.error || undefined,
-      emergencyOtp: !sendRes.ok ? otp : undefined,
     });
   });
 
@@ -1109,9 +1105,8 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       delivered: sendRes.ok,
       message: sendRes.ok
         ? 'A 6-digit 2FA authorization code has been sent to your email (check inbox and spam folder).'
-        : `Email delivery delay: ${sendRes.error || 'Check spam folder'}. Emergency backup code available.`,
+        : `Email delivery failed: ${sendRes.error || 'Check email configuration.'}`,
       deliveryNote: sendRes.error || undefined,
-      emergencyOtp: !sendRes.ok ? otp : undefined,
     });
   });
 

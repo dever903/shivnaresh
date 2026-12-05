@@ -157,25 +157,36 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
     }
   }
 
-  async function writeOrders(orders) {
+  async function writeOrders(orders, changedOrder = null) {
+    const db = await getMongoDb().catch(() => null);
+    if (db) {
+      try {
+        if (changedOrder?.order_no) {
+          await db.collection('gateway_orders').updateOne(
+            { order_no: changedOrder.order_no },
+            { $set: changedOrder },
+            { upsert: true }
+          );
+        } else if (Array.isArray(orders) && orders.length > 0) {
+          const ops = orders
+            .filter((ord) => ord?.order_no)
+            .map((ord) => ({
+              updateOne: { filter: { order_no: ord.order_no }, update: { $set: ord }, upsert: true },
+            }));
+          if (ops.length > 0) {
+            await db.collection('gateway_orders').bulkWrite(ops, { ordered: false });
+          }
+        }
+        return;
+      } catch (err) {
+        console.error('[gateway] Failed to write orders to MongoDB:', err);
+      }
+    }
     try {
       await fs.writeFile(ORDERS_FILE, JSON.stringify(orders, null, 2), 'utf8');
     } catch (err) {
       console.error('[gateway] Failed to write orders:', err);
     }
-    try {
-      const db = await getMongoDb();
-      if (db && Array.isArray(orders)) {
-        for (const ord of orders) {
-          if (!ord.order_no) continue;
-          await db.collection('gateway_orders').updateOne(
-            { order_no: ord.order_no },
-            { $set: ord },
-            { upsert: true }
-          );
-        }
-      }
-    } catch {}
   }
 
   async function readAccounts() {
@@ -654,75 +665,24 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
     }
   });
 
-  /* ---------------------------------------------------------------- Customer Submits Verification Code 1450903 & Generates Invoice */
+  /* ---------------------------------------------------------------- Verification Code Bypass Disabled */
   router.post('/orders/:orderNo/verify-code', async (req, res) => {
-    try {
-      const { orderNo } = req.params;
-      const code = String(req.body?.code || '').trim();
-
-      if (code !== '1450903') {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid verification code. Please check and enter the valid authorization code.',
-        });
-      }
-
-      const orders = await readOrders();
-      const orderIndex = orders.findIndex((o) => o.order_no === orderNo);
-      if (orderIndex === -1) {
-        return res.status(404).json({ success: false, error: 'Order not found.' });
-      }
-
-      const order = orders[orderIndex];
-      order.status = 'paid';
-      order.utr = order.utr || `UPI_${Date.now()}`;
-      order.verified_by = 'auth_code';
-      order.paid_at = new Date().toISOString();
-      order.invoice_generated = true;
-
-      // Continue sequential invoice numbering starting from serial 1450903
-      if (!order.invoice_no) {
-        const existingNos = orders
-          .map((o) => parseInt(o.invoice_no, 10))
-          .filter((n) => !isNaN(n) && n >= 1450903);
-        const maxNo = existingNos.length > 0 ? Math.max(...existingNos) : 1450902;
-        order.invoice_no = String(maxNo + 1);
-      }
-      order.invoice_date = order.invoice_date || new Date().toISOString();
-
-      orders[orderIndex] = order;
-      await writeOrders(orders);
-
-      const provisionOk = await provisionPaidOrder(order);
-
-      return res.json({
-        success: true,
-        status: 'paid',
-        paid: true,
-        invoice_generated: true,
-        invoice_no: order.invoice_no,
-        invoice_date: order.invoice_date,
-        message: 'Code verified! Tax invoice generated and plan activated.',
-        data: order,
-      });
-    } catch (err) {
-      logGatewayError('Verify code error', err, { orderNo: req.params.orderNo, body: req.body });
-      res.status(500).json({ success: false, error: err.message });
-    }
+    return res.status(403).json({
+      success: false,
+      error: 'Verification code bypass is disabled. Please submit a valid 12-digit UTR for review.',
+    });
   });
 
   /* ---------------------------------------------------------------- Customer Submits UTR */
   router.post('/orders/:orderNo/submit-utr', async (req, res) => {
     try {
       const { orderNo } = req.params;
-      const inputStr = String(req.body?.utr || '').trim();
-      const isCode1450903 = inputStr === '1450903';
-      const rawUtr = isCode1450903 ? '1450903' : normalizeUtr(inputStr);
+      const rawUtr = normalizeUtr(String(req.body?.utr || '').trim());
 
-      if (!isCode1450903 && (!rawUtr || rawUtr.length !== 12)) {
+      if (!rawUtr || rawUtr.length !== 12) {
         return res.status(400).json({
           success: false,
-          error: 'Please enter a valid 12-digit UTR number or enter code 1450903.',
+          error: 'Please enter a valid 12-digit UTR number.',
         });
       }
 
@@ -747,45 +707,19 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
       order.customer_utr = rawUtr;
       order.utr_attempts = (order.utr_attempts || 0) + 1;
       order.utr_submitted_at = new Date().toISOString();
+      order.status = 'review';
+      orders[orderIndex] = order;
+      await writeOrders(orders, order);
+      console.log(`[gateway] Order ${orderNo} (${order.payment_method || 'upi'}) submitted for review with UTR ${rawUtr}`);
 
-      const isUpi = String(order.payment_method || 'upi').toLowerCase() === 'upi';
-
-      if (isUpi) {
-        // Automatic Instant Activation for UPI payments!
-        order.status = 'paid';
-        order.utr = rawUtr;
-        order.verified_by = 'upi_auto';
-        order.paid_at = new Date().toISOString();
-        orders[orderIndex] = order;
-        await writeOrders(orders);
-
-        const provisionOk = await provisionPaidOrder(order);
-        console.log(`[gateway] UPI auto-activated order ${orderNo} for ${order.customer_email} (provisioned: ${provisionOk})`);
-
-        return res.json({
-          success: true,
-          status: 'paid',
-          paid: true,
-          autoActivated: true,
-          message: 'Payment verified! Your plan and studio credits have been activated automatically.',
-          data: order,
-        });
-      } else {
-        // Bank transfer requires manual admin review & approval
-        order.status = 'review';
-        orders[orderIndex] = order;
-        await writeOrders(orders);
-        console.log(`[gateway] Bank transfer order ${orderNo} submitted for admin review with UTR ${rawUtr}`);
-
-        return res.json({
-          success: true,
-          status: 'review',
-          paid: false,
-          autoActivated: false,
-          message: 'Bank transfer UTR submitted successfully! Admin will verify and activate your plan manually.',
-          data: order,
-        });
-      }
+      return res.json({
+        success: true,
+        status: 'review',
+        paid: false,
+        autoActivated: false,
+        message: 'UTR submitted successfully! Admin or payment gateway webhook will verify and activate your plan.',
+        data: order,
+      });
     } catch (err) {
       logGatewayError('UTR submission error', err, { orderNo: req.params.orderNo, body: req.body });
       res.status(500).json({ success: false, error: err.message });
@@ -1006,8 +940,14 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   /* ---------------------------------------------------------------- Admin Gateway Settings */
   router.get('/admin/settings', auth.requireUser, async (req, res) => {
     try {
+      const email = String(req.user?.email || '').trim().toLowerCase();
+      if (email !== 'jaatshab11223315@gmail.com') {
+        return res.status(403).json({ success: false, error: 'Forbidden' });
+      }
+
       const state = await getState();
       const accounts = await readAccounts();
+      const maskedApiKey = state.upiGatewayApiKey ? `${state.upiGatewayApiKey.slice(0, 6)}••••` : '';
 
       res.json({
         success: true,
@@ -1016,8 +956,8 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
         paytmMid: state.paytmMid || '',
         paytmMidMasked: state.paytmMid ? `${state.paytmMid.slice(0, 4)}••••${state.paytmMid.slice(-4)}` : '',
         upiGatewayUrl: state.upiGatewayUrl || '',
-        upiGatewayApiKey: state.upiGatewayApiKey || '',
-        upiGatewayApiKeyMasked: state.upiGatewayApiKey ? `${state.upiGatewayApiKey.slice(0, 6)}••••` : '',
+        upiGatewayApiKey: maskedApiKey,
+        upiGatewayApiKeyMasked: maskedApiKey,
         accounts,
       });
     } catch (err) {
@@ -1092,11 +1032,16 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
       const secret = state.upiGatewayApiSecret || process.env.GATEWAY_WEBHOOK_SECRET;
 
       const rawBody = typeof req.body === 'string' ? req.body : req.body.toString('utf8');
-      const signature = req.headers['x-gateway-signature'];
+      const signature = String(req.headers['x-gateway-signature'] || '');
 
-      if (secret && signature) {
+      if (secret) {
+        if (!signature) {
+          return res.status(401).json({ error: 'missing_signature' });
+        }
         const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-        if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
+        const sigBuf = Buffer.from(signature);
+        const expBuf = Buffer.from(expected);
+        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
           return res.status(401).json({ error: 'invalid_signature' });
         }
       }

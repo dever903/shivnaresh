@@ -12,6 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import { ObjectId } from 'mongodb';
 import { createAuth } from './auth.mjs';
 import { createUpiGateway } from './upiGateway.mjs';
 import { getMongoDb } from './db.mjs';
@@ -1209,10 +1210,22 @@ app.use('/api', (req, _res, next) => {
   next();
 });
 
-/* Enable Cross-Origin Resource Sharing (CORS) for all Render and web origins */
+/* Enable Cross-Origin Resource Sharing (CORS) for allowed web origins */
+const ALLOWED_CORS_ORIGINS = new Set([
+  'http://localhost:5173',
+  'http://localhost:8787',
+  'https://shivnaresh.vercel.app',
+  'https://shivnaresh-9o5q.onrender.com',
+  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.replace(/\/+$/, '')] : []),
+]);
+const VERCEL_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.vercel\.app$/;
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  res.header('Access-Control-Allow-Origin', origin || '*');
+  if (origin && (ALLOWED_CORS_ORIGINS.has(origin) || VERCEL_ORIGIN_RE.test(origin))) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+  }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept');
   res.header('Access-Control-Allow-Credentials', 'true');
@@ -1668,8 +1681,15 @@ app.get('/api/proxy-image', async (req, res) => {
   try {
     if (imageUrl.startsWith('/')) {
       const cleanPath = imageUrl.replace(/^\/+/, '');
-      const localFile = path.join(DATA, cleanPath);
-      if (fsSync.existsSync(localFile) && fsSync.statSync(localFile).isFile()) {
+      const allowedBases = [
+        { base: path.resolve(DATA), file: path.resolve(DATA, cleanPath) },
+        { base: path.resolve(PUBLIC_DIR), file: path.resolve(PUBLIC_DIR, cleanPath) },
+      ];
+      if (allowedBases.some(({ base, file }) => !file.startsWith(base + path.sep))) {
+        return res.status(403).json({ error: 'Forbidden path' });
+      }
+      const localFile = allowedBases.map((x) => x.file).find((f) => fsSync.existsSync(f) && fsSync.statSync(f).isFile());
+      if (localFile) {
         const buffer = await fs.readFile(localFile);
         const contentType = localFile.endsWith('.jpg') || localFile.endsWith('.jpeg') ? 'image/jpeg' : 'image/png';
         res.set('Access-Control-Allow-Origin', '*');
@@ -1688,10 +1708,12 @@ app.get('/api/proxy-image', async (req, res) => {
     if (
       host === 'localhost' ||
       host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
       host === '::1' ||
+      host === '[::1]' ||
       host.startsWith('10.') ||
       host.startsWith('192.168.') ||
-      host.startsWith('172.16.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
       host.startsWith('169.254.')
     ) {
       return res.status(403).json({ error: 'Private network addresses are forbidden' });
@@ -3882,7 +3904,7 @@ app.get('/api/models/asset', async (req, res) => {
           const ext = path.extname(parts[1]).toLowerCase();
           const mime = ext === '.webp' ? 'image/webp' : ext === '.png' ? 'image/png' : 'image/jpeg';
           res.setHeader('Content-Type', mime);
-          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.setHeader('Cache-Control', 'public, max-age=2592000');
           return res.send(buf);
         } catch { }
       }
@@ -3894,7 +3916,7 @@ app.get('/api/models/asset', async (req, res) => {
         const match = /^data:([^;]+);base64,(.*)$/is.exec(doc.dataUrl.trim());
         if (match) {
           res.setHeader('Content-Type', match[1]);
-          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.setHeader('Cache-Control', 'public, max-age=2592000');
           return res.send(Buffer.from(match[2], 'base64'));
         }
       }
@@ -3909,8 +3931,8 @@ app.get('/api/models/asset', async (req, res) => {
 });
 
 app.get('/api/models', async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
   const forceFresh = String(req.query?.fresh || '') === '1';
+  res.setHeader('Cache-Control', forceFresh ? 'no-store' : 'public, max-age=120');
   const categories = await listModels(forceFresh);
   const state = await readState();
   const seasons = Array.isArray(state.seasons) && state.seasons.length > 0 ? state.seasons : ['Summer', 'Winter'];
@@ -4714,6 +4736,50 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
 
 const recentUserGenerations = new Map();
 
+async function deductUserCredits(user, creditsNeeded, dailyModels = 0) {
+  const userCredits = typeof user?.credits === 'number' ? user.credits : 10;
+  const db = await getMongoDb().catch(() => null);
+  if (db && user?._id) {
+    const rawId = String(user._id).trim();
+    const idClauses = [{ _id: rawId }, { id: rawId }];
+    if (/^[0-9a-fA-F]{24}$/.test(rawId)) {
+      try { idClauses.push({ _id: new ObjectId(rawId) }); } catch { }
+    }
+    const res = await db.collection('users').findOneAndUpdate(
+      { $or: idClauses, credits: { $gte: creditsNeeded } },
+      { $inc: { credits: -creditsNeeded, modelsGenerated: 1, dailyModelsUsed: 1 } },
+      { returnDocument: 'after' }
+    );
+    const updated = res?.value ?? res;
+    if (!updated) {
+      return { ok: false, remainingCredits: userCredits };
+    }
+    const remainingCredits = typeof updated.credits === 'number' ? updated.credits : Math.max(0, userCredits - creditsNeeded);
+    const nextModelsGenerated = typeof updated.modelsGenerated === 'number' ? updated.modelsGenerated : (Number(user.modelsGenerated) || 0) + 1;
+    const nextDailyModels = typeof updated.dailyModelsUsed === 'number' ? updated.dailyModelsUsed : dailyModels + 1;
+    await auth.patchUser(user._id, {
+      credits: remainingCredits,
+      modelsGenerated: nextModelsGenerated,
+      dailyModelsUsed: nextDailyModels,
+    });
+    return { ok: true, remainingCredits, modelsGenerated: nextModelsGenerated, dailyModelsUsed: nextDailyModels };
+  }
+  if (userCredits < creditsNeeded) {
+    return { ok: false, remainingCredits: userCredits };
+  }
+  const remainingCredits = Math.max(0, userCredits - creditsNeeded);
+  const nextModelsGenerated = (Number(user?.modelsGenerated) || 0) + 1;
+  const nextDailyModels = dailyModels + 1;
+  if (user?._id) {
+    await auth.patchUser(user._id, {
+      credits: remainingCredits,
+      modelsGenerated: nextModelsGenerated,
+      dailyModelsUsed: nextDailyModels,
+    });
+  }
+  return { ok: true, remainingCredits, modelsGenerated: nextModelsGenerated, dailyModelsUsed: nextDailyModels };
+}
+
 app.post('/api/generate', auth.requireUser, async (req, res) => {
   try {
     const isForce = Boolean(req.body?.forceUnlock || req.query?.force === 'true');
@@ -4983,13 +5049,15 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
     );
 
     if (isOutfit || isSwap || (mode === 'tryon' && (body.cloth || garmentViews) && body.model)) {
-      // Deduct credits ONCE before running (1 credit for 1K, 3 for 2K)
-      const remainingCredits = Math.max(0, userCredits - creditsNeeded);
-      await auth.patchUser(req.user._id, {
-        credits: remainingCredits,
-        modelsGenerated: modelsGenerated + 1,
-        dailyModelsUsed: dailyModels + 1,
-      });
+      // Deduct credits atomically ONCE before running (1 credit for 1K, 3 for 2K)
+      const deducted = await deductUserCredits(req.user, creditsNeeded, dailyModels);
+      if (!deducted.ok) {
+        return res.status(402).json({
+          error: 'insufficient_credits',
+          message: `You have ${deducted.remainingCredits} credit${deducted.remainingCredits === 1 ? '' : 's'} remaining, but ${creditsNeeded} credits are required for ${resolution.toUpperCase()} quality. Please upgrade your plan.`,
+        });
+      }
+      const remainingCredits = deducted.remainingCredits;
       req.user.credits = remainingCredits;
 
       const agentJobId = `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -5304,6 +5372,7 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
           userId: req.user?._id,
           userLockKey: getUserLockKey(req),
           creditsUsed: creditsNeeded,
+          createdAt: Date.now(),
         });
 
         /* Record active generation in generations.json so it is tracked immediately in Admin Panel */
@@ -5337,17 +5406,13 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
       /* deduct credits and increment model usage counters (credits are permanent — no daily reset) */
       let remainingCredits = userCredits;
       if (req.user && req.user._id) {
-        remainingCredits = Math.max(0, userCredits - creditsNeeded);
-        const nextModelsGenerated = (Number(req.user.modelsGenerated) || 0) + 1;
-        const nextDailyModels = dailyModels + 1;
-        await auth.patchUser(req.user._id, {
-          credits: remainingCredits,
-          modelsGenerated: nextModelsGenerated,
-          dailyModelsUsed: nextDailyModels,
-        });
+        const deducted = await deductUserCredits(req.user, creditsNeeded, dailyModels);
+        remainingCredits = deducted.ok ? deducted.remainingCredits : Math.max(0, userCredits - creditsNeeded);
         req.user.credits = remainingCredits;
-        req.user.modelsGenerated = nextModelsGenerated;
-        req.user.dailyModelsUsed = nextDailyModels;
+        if (deducted.ok) {
+          req.user.modelsGenerated = deducted.modelsGenerated;
+          req.user.dailyModelsUsed = deducted.dailyModelsUsed;
+        }
         console.log(`[billing] Deducted ${creditsNeeded} credit(s) for ${resolution.toUpperCase()} generation (${mode}). User ${req.user.email} remaining: ${remainingCredits}`);
       }
 
@@ -5406,6 +5471,25 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
 
 /* map job id to its active-job key so we can clean up on completion */
 const jobKeyMap = new Map();
+
+if (!isServerless) {
+  const ONE_HOUR_MS = 60 * 60 * 1000;
+  setInterval(() => {
+    const cutoff = Date.now() - ONE_HOUR_MS;
+    for (const [k, v] of localJobMap) {
+      if ((v?.startedAt || 0) < cutoff) localJobMap.delete(k);
+    }
+    for (const [k, v] of recentUserGenerations) {
+      if ((v?.time || 0) < cutoff) recentUserGenerations.delete(k);
+    }
+    for (const [k, v] of jobKeyMap) {
+      if ((v?.createdAt || 0) < cutoff) {
+        if (v?.clearTimer) clearTimeout(v.clearTimer);
+        jobKeyMap.delete(k);
+      }
+    }
+  }, 15 * 60 * 1000).unref?.();
+}
 
 app.get('/api/job/:id', async (req, res) => {
   try {
@@ -8603,7 +8687,7 @@ app.post('/api/generate-video', auth.requireUser, async (req, res) => {
 
     if (data.id) {
       lockUser(req, data.id);
-      jobKeyMap.set(data.id, { requestKey: `video-${data.id}`, userKey: getUserLockKey(req), userId: req.user?._id, creditsUsed: creditsNeeded });
+      jobKeyMap.set(data.id, { requestKey: `video-${data.id}`, userKey: getUserLockKey(req), userId: req.user?._id, creditsUsed: creditsNeeded, createdAt: Date.now() });
       try {
         const genList = await readGenerations();
         genList.unshift({

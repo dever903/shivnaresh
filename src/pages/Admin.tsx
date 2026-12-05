@@ -868,7 +868,10 @@ export default function Admin() {
 
   useEffect(() => {
     if (!host?.running) return;
-    const timer = setInterval(() => void loadHost(), 2000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void loadHost();
+    }, 2000);
     return () => clearInterval(timer);
   }, [host?.running]);
 

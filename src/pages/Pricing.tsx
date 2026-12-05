@@ -105,10 +105,10 @@ function printInvoiceDocument(order: GatewayOrder | null, plan: Plan | null, _cl
   const formattedSubtotal = computedSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const amountWords = numberToWordsINR(computedSubtotal);
 
-  const bankName = bankDetailsOverride?.bankName || 'State Bank of India';
-  const beneficiaryName = bankDetailsOverride?.accountHolder || 'PAWAN KUMAR';
-  const accountNumber = bankDetailsOverride?.accountNumber || '41614259248';
-  const ifscCode = bankDetailsOverride?.ifsc || 'SBIN0011558';
+  const bankName = bankDetailsOverride?.bankName || '';
+  const beneficiaryName = bankDetailsOverride?.accountHolder || '';
+  const accountNumber = bankDetailsOverride?.accountNumber || '';
+  const ifscCode = bankDetailsOverride?.ifsc || '';
 
   const html = `<!DOCTYPE html>
 <html>
@@ -669,13 +669,13 @@ export default function Pricing() {
       ? selectedPlan.priceINR
       : Math.round(selectedPlan.priceUSD * usdToInrRate))
     : 0;
-  const upiId = gatewayConfig?.upiId || '6398743132@ybl';
-  const payeeName = gatewayConfig?.payeeName || 'PAWAN KUMAR';
+  const upiId = gatewayConfig?.upiId || '';
+  const payeeName = gatewayConfig?.payeeName || '';
   const bankDetails = gatewayConfig?.bankDetails || {
-    accountNumber: '41614259248',
-    ifsc: 'SBIN0011558',
-    bankName: 'State Bank of India',
-    accountHolder: 'PAWAN KUMAR',
+    accountNumber: '',
+    ifsc: '',
+    bankName: '',
+    accountHolder: '',
   };
 
   // Create or retrieve existing gateway order
@@ -706,6 +706,10 @@ export default function Pricing() {
   };
 
   const handleVerifyCode = async () => {
+    if (!gatewayConfig) {
+      setCodeSubmitError('Payment gateway is still loading. Please wait a moment.');
+      return;
+    }
     const code = verificationCode.trim();
     if (!code) {
       setCodeSubmitError('Please enter your authorization code.');
@@ -1438,10 +1442,10 @@ export default function Pricing() {
                       </div>
                       <div className="p-3 space-y-0.5 text-gray-700">
                         <p><span className="font-semibold text-gray-900">Payment method:</span> Bank Transfer (NEFT / RTGS / IMPS)</p>
-                        <p><span className="font-semibold text-gray-900">Bank Name:</span> {bankDetails.bankName || 'State Bank of India'}</p>
-                        <p><span className="font-semibold text-gray-900">Beneficiary / Account Name:</span> {bankDetails.accountHolder || 'PAWAN KUMAR'}</p>
-                        <p><span className="font-semibold text-gray-900">Account Number:</span> <span className="font-mono font-bold">{bankDetails.accountNumber || '41614259248'}</span></p>
-                        <p><span className="font-semibold text-gray-900">IFSC Code:</span> <span className="font-mono font-bold">{bankDetails.ifsc || 'SBIN0011558'}</span></p>
+                        <p><span className="font-semibold text-gray-900">Bank Name:</span> {bankDetails.bankName || '—'}</p>
+                        <p><span className="font-semibold text-gray-900">Beneficiary / Account Name:</span> {bankDetails.accountHolder || '—'}</p>
+                        <p><span className="font-semibold text-gray-900">Account Number:</span> <span className="font-mono font-bold">{bankDetails.accountNumber || '—'}</span></p>
+                        <p><span className="font-semibold text-gray-900">IFSC Code:</span> <span className="font-mono font-bold">{bankDetails.ifsc || '—'}</span></p>
                       </div>
                     </div>
 
@@ -1597,9 +1601,9 @@ export default function Pricing() {
 
                       <button
                         type="button"
-                        disabled={!verificationCode.trim() || verifyingCode}
+                        disabled={!gatewayConfig || !verificationCode.trim() || verifyingCode}
                         onClick={handleVerifyCode}
-                        className={`w-full py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${verificationCode.trim().length > 0
+                        className={`w-full py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${gatewayConfig && verificationCode.trim().length > 0
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/30'
                           : 'bg-white/10 text-white/40 cursor-not-allowed border border-white/10'
                           }`}
@@ -1690,7 +1694,7 @@ export default function Pricing() {
               <X className="w-5 h-5" />
             </button>
             <h4 className="text-base font-bold text-white mb-2">Scan & Pay via UPI</h4>
-            <p className="text-xs text-slate-400 mb-3">{selectedPlan?.name} Plan &middot; PAWAN KUMAR</p>
+            <p className="text-xs text-slate-400 mb-3">{selectedPlan?.name} Plan{payeeName ? ` \u00B7 ${payeeName}` : ''}</p>
             <div className="bg-white p-3 rounded-2xl shadow-xl inline-block mb-3">
               <img src={localQrDataUrl} alt="Enlarged UPI QR" className="w-64 h-64 sm:w-72 sm:h-72 object-contain mx-auto" />
             </div>
