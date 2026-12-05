@@ -8828,6 +8828,10 @@ const [isEditOpen, setIsEditOpen] = useState(false);
 const [editPrompt, setEditPrompt] = useState('');
 const [editRefImage, setEditRefImage] = useState<Pick>(null);
 const [isEditingRender, setIsEditingRender] = useState(false);
+const isEditingRenderRef = useRef(false);
+useEffect(() => {
+  isEditingRenderRef.current = isEditingRender;
+}, [isEditingRender]);
 const editRefInput = useRef<HTMLInputElement>(null);
 
 const [tab, setTab] = useState<'library' | 'uploads' | 'sets'>('library');
@@ -9676,15 +9680,19 @@ useEffect(() => {
           setProgressLabel('Complete!');
           setBusy(false);
           generatingRef.current = false;
-          const wasEdit = isEditingRender;
+          const wasEdit = isEditingRenderRef.current || isEditingRender;
           setIsEditingRender(false);
+          isEditingRenderRef.current = false;
           sendDesktopNotification('Render Complete', wasEdit ? 'Your edited sportswear render is ready.' : 'Your virtual try-on render is ready.', imgUrl);
           const saveSingleGen = async () => {
+            const targetFolder: 'edited' | 'generated' = wasEdit ? 'edited' : 'generated';
             const payload = {
               id: next.id,
               jobId: next.id,
               type: 'image' as const,
               isEdited: wasEdit,
+              isNewSnapshot: wasEdit,
+              folder: targetFolder,
               url: imgUrl,
               prompt: wasEdit ? (editPrompt.trim() || 'Studio Sportswear Edit') : (prompt.trim() || (mode === 'swap' ? 'Model Swap' : 'Virtual Try-On')),
               resolution: quality,
@@ -9692,14 +9700,24 @@ useEffect(() => {
             try {
               const res = await api.saveUserGeneration(payload);
               if (res) {
-                setUserGenerations((prev) => [{ ...res, isEdited: wasEdit || res.isEdited }, ...prev.filter((g) => g.id !== res.id && g.url !== imgUrl)]);
+                const confirmed = normalizeGen({ ...res, folder: res.folder || targetFolder, isEdited: wasEdit || res.isEdited });
+                setUserGenerations((prev) => {
+                  const nextList = [confirmed, ...prev.filter((g) => g.id !== confirmed.id && (wasEdit || g.url !== imgUrl))];
+                  cacheUserGenerations(nextList);
+                  return nextList;
+                });
                 void loadUserGenerations();
               }
             } catch {
               try {
                 const res = await api.saveUserGeneration(payload);
                 if (res) {
-                  setUserGenerations((prev) => [{ ...res, isEdited: wasEdit || res.isEdited }, ...prev.filter((g) => g.id !== res.id && g.url !== imgUrl)]);
+                  const confirmed = normalizeGen({ ...res, folder: res.folder || targetFolder, isEdited: wasEdit || res.isEdited });
+                  setUserGenerations((prev) => {
+                    const nextList = [confirmed, ...prev.filter((g) => g.id !== confirmed.id && (wasEdit || g.url !== imgUrl))];
+                    cacheUserGenerations(nextList);
+                    return nextList;
+                  });
                   void loadUserGenerations();
                 }
               } catch (saveErr) {
@@ -10164,6 +10182,7 @@ async function handleBatchAddLogo(targetGens: UserGeneration[]) {
           type: 'image' as const,
           isEdited: true,
           isNewSnapshot: true,
+          folder: 'edited' as const,
           url: stampedDataUrl,
           prompt: `${gen.prompt || 'Studio Sportswear'} [Option B HD Vector Brand]`,
           resolution: '1807x3000',
@@ -10970,29 +10989,6 @@ async function runActualGeneration() {
     await api.unlockUser().catch(() => { });
 
     let effectivePrompt = mode === 'swap' ? swapPrompt.trim() : prompt.trim();
-    if (garmentColor.trim() && mode !== 'swap') {
-      const colorNote = `Exact fabric color: ${garmentColor.trim()}. Preserve true athletic garment dye and athlete kit tones with accurate color matching.`;
-      effectivePrompt = effectivePrompt ? `${effectivePrompt} · ${colorNote}` : colorNote;
-    }
-    const payload: Record<string, unknown> = {
-      mode,
-      prompt: effectivePrompt,
-      resolution: quality,
-      color: garmentColor.trim(),
-      tryOnTarget,
-    };
-
-    if (isEditingRender) {
-      payload.mode = 'edit';
-      payload.source = result;
-      payload.prompt = editPrompt.trim() || 'Enhance style and athletic garment fit';
-      if (editRefImage?.url) payload.cloth = editRefImage.url;
-    } else if (mode === 'swap') {
-      payload.mode = 'swap';
-      payload.sourceModel = swapSource?.url;
-      payload.targetModel = swapTarget?.url;
-      payload.source = swapSource?.url;
-      payload.model = swapTarget?.url;
     } else {
       // Multi-view garment references
       if (hasClassifiedGarments) {
@@ -11887,13 +11883,22 @@ return (
           isLight={isLight}
           onSaveToMySets={async (dataUrl, folder, title) => {
             try {
-              await api.saveUserGeneration({
+              const saved = await api.saveUserGeneration({
                 url: dataUrl,
                 highResUrl: dataUrl,
                 folder,
                 isEdited: true,
+                isNewSnapshot: true,
                 title: title || `Color Variant (${folder})`,
               });
+              if (saved) {
+                const confirmed = normalizeGen({ ...saved, folder: saved.folder || folder, isEdited: true });
+                setUserGenerations((prev) => {
+                  const nextList = [confirmed, ...prev.filter((g) => g.id !== confirmed.id)];
+                  cacheUserGenerations(nextList);
+                  return nextList;
+                });
+              }
               loadUserGenerations();
             } catch (err: any) {
               setError('Failed to save color variant: ' + (err?.message || err));

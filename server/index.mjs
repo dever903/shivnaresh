@@ -5881,7 +5881,7 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
         g.isEdited ||
         g.isNewSnapshot ||
         g.type === 'edit' ||
-        (g.prompt && /\b(edit|edited|option b|hd vector)\b/i.test(g.prompt))
+        (g.prompt && /\b(edit|edited|option b|hd vector|cropped)\b/i.test(g.prompt))
       );
 
       return {
@@ -8555,7 +8555,7 @@ app.get('/api/admin/generations', requireAdmin, async (_req, res) => {
         g.isEdited ||
         g.isNewSnapshot ||
         g.type === 'edit' ||
-        (g.prompt && /\b(edit|edited|option b|hd vector)\b/i.test(g.prompt))
+        (g.prompt && /\b(edit|edited|option b|hd vector|cropped)\b/i.test(g.prompt))
       ),
     }));
     const totalCreditsDeducted = sorted.reduce((sum, g) => sum + (Number(g.creditsUsed) || 0), 0);
