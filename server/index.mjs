@@ -5849,11 +5849,11 @@ export function buildGenerationIdFilter(rawIdOrIds) {
 
 export function sortUserGenerations(items) {
   return [...items].sort((a, b) => {
-    const orderA = typeof a.sortOrder === 'number' ? a.sortOrder : Infinity;
-    const orderB = typeof b.sortOrder === 'number' ? b.sortOrder : Infinity;
-    if (orderA !== orderB) return orderA - orderB;
     const timeA = Math.max(a.folderMovedAt || 0, a.createdAt || 0);
     const timeB = Math.max(b.folderMovedAt || 0, b.createdAt || 0);
+    const orderA = typeof a.sortOrder === 'number' ? a.sortOrder : -timeA;
+    const orderB = typeof b.sortOrder === 'number' ? b.sortOrder : -timeB;
+    if (orderA !== orderB) return orderA - orderB;
     return timeB - timeA;
   });
 }

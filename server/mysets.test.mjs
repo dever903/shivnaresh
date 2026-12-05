@@ -53,7 +53,7 @@ test('buildGenerationIdFilter supports single and batch id/jobId/_id ObjectId', 
   assert.equal(batch.$or[2]._id.$in[0] instanceof ObjectId, true);
 });
 
-test('sortUserGenerations sorts by sortOrder first and ignores updatedAt on rename', () => {
+test('sortUserGenerations puts recent un-reordered items first, keeps sortOrder order, and ignores updatedAt on rename', () => {
   const items = [
     { id: 'older-renamed', createdAt: 1000, updatedAt: 999999 },
     { id: 'newer', createdAt: 2000, updatedAt: 2000 },
@@ -61,7 +61,7 @@ test('sortUserGenerations sorts by sortOrder first and ignores updatedAt on rena
     { id: 'pinned-first', sortOrder: 0, createdAt: 100 },
   ];
   const sorted = sortUserGenerations(items).map((i) => i.id);
-  assert.deepEqual(sorted, ['pinned-first', 'pinned-second', 'newer', 'older-renamed']);
+  assert.deepEqual(sorted, ['newer', 'older-renamed', 'pinned-first', 'pinned-second']);
 });
 
 test('deduplicateGenerations does not force isEdited on isManualUpload items', () => {

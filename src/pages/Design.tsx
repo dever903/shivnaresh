@@ -2815,8 +2815,8 @@ function MySetsPanel({
           ? generatedGenerations
           : imageGenerations
   ).slice().sort((a, b) => {
-    const aOrder = a.sortOrder ?? customOrderMap.get(a.id) ?? Infinity;
-    const bOrder = b.sortOrder ?? customOrderMap.get(b.id) ?? Infinity;
+    const aOrder = a.sortOrder ?? customOrderMap.get(a.id) ?? -getLatestItemTimestamp(a as any);
+    const bOrder = b.sortOrder ?? customOrderMap.get(b.id) ?? -getLatestItemTimestamp(b as any);
     if (aOrder !== bOrder) return aOrder - bOrder;
     return getLatestItemTimestamp(b as any) - getLatestItemTimestamp(a as any);
   });
@@ -9146,7 +9146,12 @@ const autoDetectContrastColor = useCallback((imgUrl?: string | null) => {
         }
         if (count > 0) {
           const lum = 0.2126 * (rTot / count) + 0.7152 * (gTot / count) + 0.0722 * (bTot / count);
-          setHdLogoColor(lum > 125 ? '#111111' : '#ffffff');
+          const detected = lum > 125 ? '#111111' : '#ffffff';
+          setHdLogoColor(detected);
+          if (activeLogoTarget === 'chest') setChestLogoColor(detected);
+          else if (activeLogoTarget === 'pant') setPantLogoColor(detected);
+          else if (activeLogoTarget === 'back') setBackLogoColor(detected);
+          else setExtraLogoColor(detected);
         }
       } catch {
         // Cross-origin fallback
@@ -10326,9 +10331,7 @@ async function stampHdLogoOntoImage(
       }
 
       if (svgMarkup) {
-        const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
-        blobUrl = URL.createObjectURL(blob);
-        logoImg.src = blobUrl;
+        logoImg.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
       }
     }
 
@@ -10339,7 +10342,9 @@ async function stampHdLogoOntoImage(
       });
     } catch {
       if (!customLogoUrl) {
-        logoImg.src = '/brand-logo-2k-white.png';
+        const lower = (colorStr || '').toLowerCase();
+        const isDark = lower === '#000000' || lower === '#000' || lower === '#111111' || lower === '#111';
+        logoImg.src = isDark ? '/brand-logo-2k-black.png' : '/brand-logo-2k-white.png';
         await new Promise<void>((resolve, reject) => {
           logoImg.onload = () => resolve();
           logoImg.onerror = () => reject(new Error('Failed to load raster logo'));
@@ -13546,9 +13551,9 @@ return (
                           <button
                             key={c}
                             type="button"
-                            onClick={() => setHdLogoColor(c)}
+                            onClick={() => setActiveTargetColor(c)}
                             style={{ backgroundColor: c }}
-                            className={`w-6 h-6 rounded-full border-2 transition cursor-pointer ${hdLogoColor.toLowerCase() === c.toLowerCase()
+                            className={`w-6 h-6 rounded-full border-2 transition cursor-pointer ${getActiveTargetColor().toLowerCase() === c.toLowerCase()
                                 ? 'border-emerald-400 scale-110 shadow-md'
                                 : 'border-white/20 hover:scale-105'
                               }`}
@@ -13557,8 +13562,8 @@ return (
                         ))}
                         <input
                           type="color"
-                          value={hdLogoColor}
-                          onChange={(e) => setHdLogoColor(e.target.value)}
+                          value={getActiveTargetColor()}
+                          onChange={(e) => setActiveTargetColor(e.target.value)}
                           className="w-6 h-6 rounded-full border-0 p-0 cursor-pointer bg-transparent"
                           title="Custom Color"
                         />
