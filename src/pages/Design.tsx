@@ -66,6 +66,7 @@ import {
   type User,
   type UserGeneration,
 } from '../lib/api';
+import { renderRealisticLogoSlot, type LogoCutStroke } from '../lib/logoFabricBlend';
 const ColorSwapStudio = lazy(() => import('../components/ColorSwapStudio'));
 const DescriptionStudio = lazy(() => import('../components/DescriptionStudio'));
 
@@ -8010,6 +8011,73 @@ const [pantLogoColor, setPantLogoColor] = useState<string>('');
 const [backLogoColor, setBackLogoColor] = useState<string>('');
 const [extraLogoColor, setExtraLogoColor] = useState<string>('');
 
+// Realistic fabric integration, curve bend, auto hand cut & manual Cut Logo Brush
+const [fabricBlendEnabled, setFabricBlendEnabled] = useState<boolean>(true);
+const [autoSkinMaskEnabled, setAutoSkinMaskEnabled] = useState<boolean>(false);
+const [hdLogoBend, setHdLogoBend] = useState<number>(0);
+const [isLogoCutMode, setIsLogoCutMode] = useState<boolean>(false);
+const [logoCutBrushSize, setLogoCutBrushSize] = useState<number>(1.8);
+const [logoCutStrokes, setLogoCutStrokes] = useState<LogoCutStroke[]>([]);
+const logoCutHistoryRef = useRef<LogoCutStroke[][]>([]);
+const [logoCutCursor, setLogoCutCursor] = useState<{ x: number; y: number } | null>(null);
+
+const handleUndoLogoCut = () => {
+  const prev = logoCutHistoryRef.current.pop();
+  if (prev) setLogoCutStrokes(prev);
+};
+
+const handleClearLogoCuts = () => {
+  if (logoCutStrokes.length > 0) {
+    logoCutHistoryRef.current.push(logoCutStrokes);
+    setLogoCutStrokes([]);
+  }
+};
+
+const handleStartLogoCut = (e: React.MouseEvent | React.TouchEvent) => {
+  if (!isLogoCutMode || isEraseMode) return;
+  const rect = getImageElementRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+
+  const getPt = (ev: MouseEvent | TouchEvent | React.MouseEvent | React.TouchEvent) => {
+    const cx = 'touches' in ev && ev.touches.length > 0 ? ev.touches[0].clientX : (ev as MouseEvent).clientX;
+    const cy = 'touches' in ev && ev.touches.length > 0 ? ev.touches[0].clientY : (ev as MouseEvent).clientY;
+    const xPct = Math.max(0, Math.min(100, ((cx - rect.left) / rect.width) * 100));
+    const yPct = Math.max(0, Math.min(100, ((cy - rect.top) / rect.height) * 100));
+    return { xPct, yPct, px: cx - rect.left, py: cy - rect.top };
+  };
+
+  logoCutHistoryRef.current.push(logoCutStrokes);
+  const first = getPt(e);
+  setLogoCutCursor({ x: first.px, y: first.py });
+  setLogoCutStrokes((prev) => [...prev, { x: first.xPct, y: first.yPct, r: logoCutBrushSize }]);
+  setIsOptionBDirty(true);
+
+  const onMove = (me: MouseEvent | TouchEvent) => {
+    const r = getImageElementRect();
+    if (!r || r.width <= 0 || r.height <= 0) return;
+    const cx = 'touches' in me && me.touches.length > 0 ? me.touches[0].clientX : (me as MouseEvent).clientX;
+    const cy = 'touches' in me && me.touches.length > 0 ? me.touches[0].clientY : (me as MouseEvent).clientY;
+    const xPct = Math.max(0, Math.min(100, ((cx - r.left) / r.width) * 100));
+    const yPct = Math.max(0, Math.min(100, ((cy - r.top) / r.height) * 100));
+    setLogoCutCursor({ x: cx - r.left, y: cy - r.top });
+    setLogoCutStrokes((prev) => [...prev, { x: xPct, y: yPct, r: logoCutBrushSize }]);
+  };
+
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    window.removeEventListener('touchmove', onMove);
+    window.removeEventListener('touchend', onUp);
+  };
+
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  window.addEventListener('touchmove', onMove, { passive: false });
+  window.addEventListener('touchend', onUp);
+};
+
 // Back logo (default 56px across shoulders, x=50%, y=26%)
 const [backLogoScale, setBackLogoScale] = useState<number>(() => {
   try { const v = localStorage.getItem('shivnaresh_back_logo_scale'); if (v) { const n = Number(v); if (n >= 6) return n; } } catch { }
@@ -10382,13 +10450,23 @@ async function stampHdLogoOntoImage(
     const centerY = (canvas.height * posY) / 100;
     const angleRad = (angleDeg * Math.PI) / 180;
 
-    ctx.save();
-    ctx.translate(centerX, centerY);
-    ctx.rotate(angleRad);
-    ctx.scale(persp, tiltY);
-    ctx.globalAlpha = 0.96;
-    ctx.drawImage(img, -logoW / 2, -logoH / 2, logoW, logoH);
-    ctx.restore();
+    renderRealisticLogoSlot({
+      ctx,
+      logoImg: img,
+      centerX,
+      centerY,
+      logoW,
+      logoH,
+      angleRad,
+      persp,
+      tiltY,
+      bend: hdLogoBend,
+      fabricBlend: fabricBlendEnabled,
+      autoSkinMask: autoSkinMaskEnabled,
+      cutStrokes: logoCutStrokes,
+      canvasW: canvas.width,
+      canvasH: canvas.height,
+    });
   };
 
   const cleanups: (() => void)[] = [];
@@ -13191,6 +13269,113 @@ return (
                         <button type="button" onClick={() => updateActiveTiltY(-1.0)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">🔄 Inverted Vertically (-100%)</button>
                       </div>
                     </div>
+
+                    {/* Realistic Fabric Integration, Curve Bend & Hand/Curve Cut Mask */}
+                    <div className="pt-2.5 border-t border-white/10 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+                          Fabric Integration &amp; Occlusion Cut
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => { setFabricBlendEnabled((v) => !v); setIsOptionBDirty(true); }}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${fabricBlendEnabled
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : isLight ? 'bg-white text-gray-700 border-gray-300' : 'bg-white/5 text-white/60 border-white/15'
+                            }`}
+                            title="Warp and shade logo into underlying garment folds on save"
+                          >
+                            Fabric Blend: {fabricBlendEnabled ? 'ON' : 'OFF'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setAutoSkinMaskEnabled((v) => !v); setIsOptionBDirty(true); }}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${autoSkinMaskEnabled
+                              ? 'bg-amber-600 text-white border-amber-500'
+                              : isLight ? 'bg-white text-gray-700 border-gray-300' : 'bg-white/5 text-white/60 border-white/15'
+                            }`}
+                            title="Automatically hide logo pixels over foreground skin/hand on save"
+                          >
+                            Auto Hand Cut: {autoSkinMaskEnabled ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-[10px] mb-1">
+                          <span className={`font-semibold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
+                            Logo Curve / Sleeve Bend
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-emerald-400 font-bold">{hdLogoBend > 0 ? `+${hdLogoBend}` : hdLogoBend}</span>
+                            {hdLogoBend !== 0 && (
+                              <button type="button" onClick={() => setHdLogoBend(0)} className="text-[9px] underline opacity-70 hover:opacity-100 cursor-pointer">
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <input
+                          type="range"
+                          min="-30"
+                          max="30"
+                          step="1"
+                          value={hdLogoBend}
+                          onChange={(e) => { setHdLogoBend(Number(e.target.value)); setIsOptionBDirty(true); }}
+                          className="w-full accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
+                        />
+                      </div>
+
+                      <div className={`p-2 rounded-xl border flex flex-col gap-2 ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-black/30'}`}>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setIsLogoCutMode((v) => !v)}
+                            className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${isLogoCutMode
+                              ? 'bg-[#e5373f] text-white shadow'
+                              : isLight ? 'bg-gray-100 text-gray-800 hover:bg-gray-200' : 'bg-white/10 text-white hover:bg-white/15'
+                            }`}
+                            title="Paint directly over the logo to cut/hide it behind hands, sleeves, or seams without touching fabric"
+                          >
+                            {isLogoCutMode ? 'Drawing Logo Cut (Click to Finish)' : 'Cut Logo Brush'}
+                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={handleUndoLogoCut}
+                              disabled={logoCutStrokes.length === 0}
+                              className="px-2 py-1 rounded border border-white/15 text-[10px] font-semibold disabled:opacity-35 hover:bg-white/10 cursor-pointer"
+                            >
+                              Undo Cut
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleClearLogoCuts}
+                              disabled={logoCutStrokes.length === 0}
+                              className="px-2 py-1 rounded border border-white/15 text-[10px] font-semibold disabled:opacity-35 hover:bg-white/10 cursor-pointer"
+                            >
+                              Clear Cuts ({logoCutStrokes.length})
+                            </button>
+                          </div>
+                        </div>
+                        {isLogoCutMode && (
+                          <div className="flex items-center gap-2 text-[10px]">
+                            <span className="opacity-70 shrink-0">Brush Size:</span>
+                            <input
+                              type="range"
+                              min="0.6"
+                              max="6.0"
+                              step="0.2"
+                              value={logoCutBrushSize}
+                              onChange={(e) => setLogoCutBrushSize(Number(e.target.value))}
+                              className="flex-1 accent-[#e5373f] h-1.5 cursor-pointer"
+                            />
+                            <span className="font-mono text-[10px] w-10 text-right">{logoCutBrushSize.toFixed(1)}%</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
                   <p className={`text-[9px] italic ${isLight ? 'text-gray-500' : 'text-white/40'}`}>
@@ -15583,15 +15768,20 @@ return (
               {result ? (
                 <div
                   ref={imageWrapperRef}
-                  onMouseDown={isEraseMode ? handleStartEraseSelect : undefined}
-                  onTouchStart={isEraseMode ? handleStartEraseSelect : undefined}
+                  onMouseDown={isEraseMode ? handleStartEraseSelect : (isLogoCutMode && activeRenderOption === 'b' ? handleStartLogoCut : undefined)}
+                  onTouchStart={isEraseMode ? handleStartEraseSelect : (isLogoCutMode && activeRenderOption === 'b' ? handleStartLogoCut : undefined)}
                   onMouseMove={(e) => {
-                    if (!isEraseMode) return;
                     const rect = getImageElementRect();
-                    if (rect) setCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                    if (!rect) return;
+                    if (isEraseMode) {
+                      setCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                    } else if (isLogoCutMode && activeRenderOption === 'b') {
+                      setLogoCutCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                    }
                   }}
                   onMouseLeave={() => {
                     if (!isRubbing) setCursorPos(null);
+                    setLogoCutCursor(null);
                   }}
                   style={{
                     ...(renderedImgAspect ? { aspectRatio: `${renderedImgAspect}` } : {}),
@@ -15603,7 +15793,7 @@ return (
                       }
                       : {}),
                   }}
-                  className={`relative max-h-full max-w-full flex items-center justify-center select-none ${isEraseMode ? (eraseTool === 'brush' ? 'cursor-none' : 'cursor-crosshair') : ''
+                  className={`relative max-h-full max-w-full flex items-center justify-center select-none ${isEraseMode ? (eraseTool === 'brush' ? 'cursor-none' : 'cursor-crosshair') : isLogoCutMode && activeRenderOption === 'b' ? 'cursor-crosshair' : ''
                     }`}
                 >
                   <img
@@ -15694,6 +15884,48 @@ return (
                     </>
                   )}
 
+                  {/* Cut Logo Brush Cursor Ring + SVG Cut Mask */}
+                  {isLogoCutMode && activeRenderOption === 'b' && logoCutCursor && !isEraseMode && (() => {
+                    const rect = getImageElementRect();
+                    const pxRadius = rect ? (logoCutBrushSize / 100) * rect.width : 12;
+                    return (
+                      <div
+                        style={{
+                          left: `${logoCutCursor.x}px`,
+                          top: `${logoCutCursor.y}px`,
+                          width: `${pxRadius * 2}px`,
+                          height: `${pxRadius * 2}px`,
+                          transform: 'translate(-50%, -50%)',
+                        }}
+                        className="pointer-events-none absolute z-30 rounded-full border-2 border-emerald-400 bg-emerald-400/15 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
+                      />
+                    );
+                  })()}
+
+                  {activeRenderOption === 'b' && !isEraseMode && logoCutStrokes.length > 0 && (
+                    <svg className="absolute inset-0 w-full h-full pointer-events-none" width="0" height="0" aria-hidden="true">
+                      <defs>
+                        <mask id="logo-cut-mask" maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox">
+                          <rect x="0" y="0" width="1" height="1" fill="white" />
+                          {logoCutStrokes.map((s, idx) => {
+                            const rx = s.r / 100;
+                            const ry = rx * (renderedImgAspect || 0.75);
+                            return <ellipse key={idx} cx={s.x / 100} cy={s.y / 100} rx={rx} ry={ry} fill="black" />;
+                          })}
+                        </mask>
+                      </defs>
+                    </svg>
+                  )}
+
+                  <div
+                    className={`absolute inset-0 ${isLogoCutMode ? 'pointer-events-none' : ''}`}
+                    style={{
+                      zIndex: 20,
+                      ...(activeRenderOption === 'b' && !isEraseMode && logoCutStrokes.length > 0
+                        ? { mask: 'url(#logo-cut-mask)', WebkitMask: 'url(#logo-cut-mask)' }
+                        : {}),
+                    }}
+                  >
                   {/* Live HD Logo Overlays (Chest, Pant, Back, Extra) for Option B Preview with Direct Mouse & Touch Drag */}
                   {activeRenderOption === 'b' && showHdLogoOverlay && !isEraseMode && (
                     <div
@@ -15826,6 +16058,7 @@ return (
                       </div>
                     </div>
                   )}
+                  </div>
                 </div>
               ) : busy ? (
                 <div className="flex flex-col items-center justify-center text-center p-6 text-white/40">
