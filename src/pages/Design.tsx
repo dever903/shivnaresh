@@ -608,6 +608,10 @@ export function safeOpenMediaInNewTab(
 ) {
   if (!mediaUrl) return;
   let resolved = resolveImageUrl(mediaUrl);
+  // Never expose upstream third-party AI hostnames in browser tabs
+  if (/fashn\.ai/i.test(resolved)) {
+    resolved = getProxiedImageUrl(resolved);
+  }
   // Make relative URLs absolute so they work in a new blank tab
   if (resolved && !resolved.startsWith('http') && !resolved.startsWith('data:') && !resolved.startsWith('blob:')) {
     resolved = window.location.origin + (resolved.startsWith('/') ? resolved : '/' + resolved);
@@ -2401,13 +2405,22 @@ function cacheUserGenerations(items: UserGeneration[]) {
   } catch { }
 }
 
+export function getGenUrlCandidates(g: UserGeneration): string[] {
+  const raw = [g.highResUrl, g.remoteUrl, g.outputUrl, g.url, (g as any).dataUrl]
+    .filter((u): u is string => typeof u === 'string' && u.trim().length > 0);
+  const deduped = Array.from(new Set(raw));
+  const score = (u: string) => {
+    if (u.includes('cloudinary.com')) return 0;
+    if (u.startsWith('data:') || u.startsWith('blob:')) return 1;
+    if (u.startsWith('/hosted/') || u.startsWith('/generated/') || u.startsWith('/uploads/') || u.includes('/hosted/') || u.includes('/generated/')) return 2;
+    if (!/fashn\.ai/i.test(u)) return 3;
+    return 4;
+  };
+  return deduped.sort((a, b) => score(a) - score(b));
+}
+
 export function getBestGenUrl(g: UserGeneration): string {
-  const candidates = [g.highResUrl, g.remoteUrl, g.outputUrl, g.url, (g as any).dataUrl]
-    .filter((u): u is string => typeof u === 'string' && u.length > 0);
-  const cloudinary = candidates.find((u) => u.includes('cloudinary.com'));
-  if (cloudinary) return cloudinary;
-  if (candidates[0]) return candidates[0];
-  return g.url || g.highResUrl || g.remoteUrl || '';
+  return getGenUrlCandidates(g)[0] || g.url || g.highResUrl || g.remoteUrl || '';
 }
 
 function parseTimestampMs(v: unknown): number {
@@ -2684,25 +2697,37 @@ function MySetsPanel({
       for (let i = 0; i < selectedGens.length; i++) {
         const g = selectedGens[i];
         try {
-          const rawUrl = getBestGenUrl(g);
-          if (!rawUrl) {
+          const candidates = getGenUrlCandidates(g);
+          if (candidates.length === 0) {
             failedFilesCount++;
             continue;
           }
-          const isVideo = rawUrl.endsWith('.mp4') || rawUrl.includes('.mp4');
+          const primary = candidates[0];
+          const isVideo = primary.endsWith('.mp4') || primary.includes('.mp4');
           if (isVideo) {
-            const res = await fetch(getProxiedImageUrl(rawUrl));
+            const res = await fetch(getProxiedImageUrl(primary));
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const blob = await res.blob();
             const fileName = `render-${i + 1}-${g.id.slice(0, 6)}.mp4`;
             folder?.file(fileName, blob);
             addedFilesCount++;
           } else {
-            // Standardize every catalog image to exact Width 1807px, Height 3000px
+            // Standardize every catalog image to exact Width 1807px, Height 3000px, trying all fallback URLs
             const fileName = `catalog-1807x3000-${i + 1}-${g.id.slice(0, 6)}.png`;
-            const blob = await scaleToEcommerceCatalog(rawUrl, 1807, 3000, fileName);
-            folder?.file(fileName, blob);
-            addedFilesCount++;
+            let packed = false;
+            let lastErr: unknown = null;
+            for (const candUrl of candidates) {
+              try {
+                const blob = await scaleToEcommerceCatalog(candUrl, 1807, 3000, fileName);
+                folder?.file(fileName, blob);
+                addedFilesCount++;
+                packed = true;
+                break;
+              } catch (e) {
+                lastErr = e;
+              }
+            }
+            if (!packed) throw lastErr || new Error('All image URLs failed');
           }
         } catch (itemErr) {
           failedFilesCount++;
@@ -3654,9 +3679,14 @@ function MySetsPanel({
                       <button
                         type="button"
                         onClick={() => {
-                          const primary = getBestGenUrl(gen);
-                          const targetUrl = resolveImageUrl(primary);
-                          if (targetUrl) void downloadDirectFile(targetUrl, `shivnaresh-studio-1807x3000-${gen.id.slice(0, 6)}.png`);
+                          const candidates = getGenUrlCandidates(gen).map(resolveImageUrl).filter(Boolean);
+                          if (candidates[0]) {
+                            void downloadDirectFile(
+                              candidates[0],
+                              `shivnaresh-studio-1807x3000-${gen.id.slice(0, 6)}.png`,
+                              { fallbackUrls: candidates.slice(1) }
+                            );
+                          }
                         }}
                         className="key-press w-full rounded-xl bg-[#263B32] text-[#F5F0E7] hover:bg-[#1e3028] text-center py-2 px-3 text-xs font-bold tracking-wide transition-colors shadow-md cursor-pointer flex items-center justify-center gap-2 border border-[#C9A468]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         title="Download high-resolution catalog standard image (1807 × 3000 px)"

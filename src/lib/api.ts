@@ -1468,105 +1468,109 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 export async function downloadDirectFile(
   url: string,
   filename: string,
-  _options?: { catalogSquare?: boolean; targetDim?: number }
+  options?: { catalogSquare?: boolean; targetDim?: number; fallbackUrls?: string[] }
 ): Promise<void> {
-  if (!url || typeof url !== 'string') {
+  const allUrls = Array.from(
+    new Set(
+      [url, ...(options?.fallbackUrls || [])]
+        .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+        .map((u) => u.trim())
+    )
+  );
+  if (allUrls.length === 0) {
     alert('Download failed: Invalid or missing file URL.');
     return;
   }
 
-  const isVideo = url.endsWith('.mp4') || url.includes('.mp4');
-
-  // Scale every non-video downloaded image to exact Width 1807 x Height 3000 pixels
-  if (!isVideo) {
+  // Try scaling every non-video candidate URL to exact Width 1807 x Height 3000 pixels
+  for (const candUrl of allUrls) {
+    const isVideo = candUrl.endsWith('.mp4') || candUrl.includes('.mp4');
+    if (isVideo) continue;
     try {
-      const catalogBlob = await scaleToEcommerceCatalog(url, 1807, 3000, filename);
+      const catalogBlob = await scaleToEcommerceCatalog(candUrl, 1807, 3000, filename);
       if (catalogBlob && catalogBlob.size >= 200) {
         triggerBlobDownload(catalogBlob, filename);
         return;
       }
     } catch (err) {
-      console.warn('[download] scaleToEcommerceCatalog failed, falling back to direct download:', err);
+      console.warn('[download] scaleToEcommerceCatalog failed, trying next candidate:', err);
     }
   }
 
-  // Handle data: and blob: URLs directly
-  if (url.startsWith('data:') || url.startsWith('blob:')) {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    return;
-  }
-
-  // Multi-tier candidate fetch for remote and server images
-  const candidates = [
-    url,
-    `/api/download-proxy?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(filename)}`,
-    isVideo ? url : getProxiedImageUrl(url)
-  ];
-
-  for (const testUrl of candidates) {
-    try {
-      const res = await fetch(testUrl);
-      if (!res.ok) continue;
-
-      const cType = (res.headers.get('content-type') || '').toLowerCase();
-      if (cType.includes('html') || cType.includes('json') || cType.includes('text')) {
-        continue;
-      }
-
-      const candidateBlob = await res.blob();
-      if (candidateBlob.size < 200) continue;
-      if (candidateBlob.type.includes('html') || candidateBlob.type.includes('json')) continue;
-
-      // Magic byte check (avoid saving 404 HTML / 500 JSON error as .png)
-      const header = new Uint8Array(await candidateBlob.slice(0, 4).arrayBuffer());
-      if (header[0] === 0x3c || header[0] === 0x7b) continue; // '<'or '{'
-
-      triggerBlobDownload(candidateBlob, filename);
+  for (const candUrl of allUrls) {
+    // Handle data: and blob: URLs directly
+    if (candUrl.startsWith('data:') || candUrl.startsWith('blob:')) {
+      const a = document.createElement('a');
+      a.href = candUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       return;
-    } catch (e) {
-      console.warn(`[download] Candidate fetch failed for ${testUrl}:`, e);
     }
-  }
 
-  // Relative /generated/ URL fallback: recover live upstream URL from job
-  if (url.startsWith('/generated/') || url.startsWith('generated/')) {
-    try {
-      const clean = url.replace(/^\/?generated\//, '');
-      const jId = clean.replace(/-\d+\.[^.]+$/, '');
-      if (jId && jId.length > 5) {
-        const jobRes = await fetch(`/api/job/${jId}`).then((r) => r.json()).catch(() => null);
-        const upstream = (Array.isArray(jobRes?.output) && jobRes.output[0]) || jobRes?.remoteUrl || jobRes?.highResUrl;
-        if (upstream && typeof upstream === 'string' && /^https?:/.test(upstream)) {
-          try {
-            const upRes = await fetch(upstream);
-            if (upRes.ok) {
-              const upBlob = await upRes.blob();
-              if (upBlob.size >= 200) {
-                triggerBlobDownload(upBlob, filename);
-                return;
-              }
-            }
-          } catch {}
-          window.open(upstream, '_blank');
-          return;
+    const isVideo = candUrl.endsWith('.mp4') || candUrl.includes('.mp4');
+    // Multi-tier candidate fetch for remote and server images
+    const candidates = [
+      candUrl,
+      `/api/download-proxy?url=${encodeURIComponent(candUrl)}&filename=${encodeURIComponent(filename)}`,
+      isVideo ? candUrl : getProxiedImageUrl(candUrl)
+    ];
+
+    for (const testUrl of candidates) {
+      try {
+        const res = await fetch(testUrl);
+        if (!res.ok) continue;
+
+        const cType = (res.headers.get('content-type') || '').toLowerCase();
+        if (cType.includes('html') || cType.includes('json') || cType.includes('text')) {
+          continue;
         }
+
+        const candidateBlob = await res.blob();
+        if (candidateBlob.size < 200) continue;
+        if (candidateBlob.type.includes('html') || candidateBlob.type.includes('json')) continue;
+
+        // Magic byte check (avoid saving 404 HTML / 500 JSON error as .png)
+        const header = new Uint8Array(await candidateBlob.slice(0, 4).arrayBuffer());
+        if (header[0] === 0x3c || header[0] === 0x7b) continue; // '<'or '{'
+
+        triggerBlobDownload(candidateBlob, filename);
+        return;
+      } catch (e) {
+        console.warn(`[download] Candidate fetch failed for ${testUrl}:`, e);
       }
-    } catch (recoverErr) {
-      console.warn('[download] Live upstream recovery failed:', recoverErr);
+    }
+
+    // Relative /generated/ URL fallback: recover live upstream URL from job via blob (never window.open)
+    if (candUrl.startsWith('/generated/') || candUrl.startsWith('generated/')) {
+      try {
+        const clean = candUrl.replace(/^\/?generated\//, '');
+        const jId = clean.replace(/-\d+\.[^.]+$/, '');
+        if (jId && jId.length > 5) {
+          const jobRes = await fetch(`/api/job/${jId}`).then((r) => r.json()).catch(() => null);
+          const upstream = (Array.isArray(jobRes?.output) && jobRes.output[0]) || jobRes?.remoteUrl || jobRes?.highResUrl;
+          if (upstream && typeof upstream === 'string' && /^https?:/.test(upstream)) {
+            for (const upTest of [upstream, `/api/download-proxy?url=${encodeURIComponent(upstream)}&filename=${encodeURIComponent(filename)}`]) {
+              try {
+                const upRes = await fetch(upTest);
+                if (upRes.ok) {
+                  const upBlob = await upRes.blob();
+                  if (upBlob.size >= 200 && !upBlob.type.includes('html') && !upBlob.type.includes('json')) {
+                    triggerBlobDownload(upBlob, filename);
+                    return;
+                  }
+                }
+              } catch {}
+            }
+          }
+        }
+      } catch (recoverErr) {
+        console.warn('[download] Live upstream recovery failed:', recoverErr);
+      }
     }
   }
 
-  // External URL fallback: open in new tab so user can save directly
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    window.open(url, '_blank');
-    return;
-  }
-
-  alert('Unable to download: The image file is currently unavailable on the server. Please try regenerating the render.');
+  alert('Unable to download: This image file is expired or unavailable on the server. Please try regenerating the render.');
 }
 
