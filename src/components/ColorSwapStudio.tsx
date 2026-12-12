@@ -300,7 +300,7 @@ export function extractDominantPalette(
   const offscreen = document.createElement('canvas');
   offscreen.width = sampleW;
   offscreen.height = sampleH;
-  const offCtx = offscreen.getContext('2d');
+  const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
   if (!offCtx) return [];
 
   offCtx.drawImage(ctx.canvas, 0, 0, sampleW, sampleH);
@@ -505,6 +505,10 @@ export default function ColorSwapStudio({
   const fabricCanvasRef = useRef<HTMLCanvasElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const fabricUploadInputRef = useRef<HTMLInputElement>(null);
+  const canvasMoveRafRef = useRef<number | null>(null);
+  const canvasMoveCoordsRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const fabricMoveRafRef = useRef<number | null>(null);
+  const fabricMoveCoordsRef = useRef<{ clientX: number; clientY: number } | null>(null);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -598,7 +602,7 @@ export default function ColorSwapStudio({
     setImageLoadError(null);
     setIsImageLoading(true);
     if (previewCanvasRef.current) {
-      const clearCtx = previewCanvasRef.current.getContext('2d');
+      const clearCtx = previewCanvasRef.current.getContext('2d', { willReadFrequently: true });
       clearCtx?.clearRect(0, 0, previewCanvasRef.current.width, previewCanvasRef.current.height);
     }
 
@@ -607,7 +611,7 @@ export default function ColorSwapStudio({
       const canvas = previewCanvasRef.current;
       canvas.width = img.naturalWidth || 1024;
       canvas.height = img.naturalHeight || 1024;
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -682,7 +686,7 @@ export default function ColorSwapStudio({
           const c = previewCanvasRef.current;
           c.width = img.naturalWidth || 1024;
           c.height = img.naturalHeight || 1024;
-          const ctx = c.getContext('2d');
+          const ctx = c.getContext('2d', { willReadFrequently: true });
           if (ctx) {
             ctx.clearRect(0, 0, c.width, c.height);
             ctx.drawImage(img, 0, 0, c.width, c.height);
@@ -715,7 +719,7 @@ export default function ColorSwapStudio({
         const canvas = fabricCanvasRef.current;
         canvas.width = img.naturalWidth || 800;
         canvas.height = img.naturalHeight || 800;
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -732,7 +736,7 @@ export default function ColorSwapStudio({
           const canvas = fabricCanvasRef.current;
           canvas.width = fallback.naturalWidth || 800;
           canvas.height = fallback.naturalHeight || 800;
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
           if (!ctx) return;
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(fallback, 0, 0, canvas.width, canvas.height);
@@ -751,7 +755,7 @@ export default function ColorSwapStudio({
               const canvas = fabricCanvasRef.current;
               canvas.width = pImg.naturalWidth || 800;
               canvas.height = pImg.naturalHeight || 800;
-              const ctx = canvas.getContext('2d');
+              const ctx = canvas.getContext('2d', { willReadFrequently: true });
               if (!ctx) return;
               ctx.clearRect(0, 0, canvas.width, canvas.height);
               ctx.drawImage(pImg, 0, 0, canvas.width, canvas.height);
@@ -779,7 +783,7 @@ export default function ColorSwapStudio({
     try {
       const origImg = await loadSafeCanvasImage(originalBaseDataUrlRef.current);
       const canvas = previewCanvasRef.current;
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(origImg, 0, 0, canvas.width, canvas.height);
@@ -795,7 +799,7 @@ export default function ColorSwapStudio({
   const handleAutoDetectGarmentColor = () => {
     if (!previewCanvasRef.current) return;
     const canvas = previewCanvasRef.current;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
     // Sample chest / upper torso region
@@ -946,34 +950,46 @@ export default function ColorSwapStudio({
 
   // Canvas Mouse Move for Eyedropper on Active Model Image
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!previewCanvasRef.current) return;
-    const canvas = previewCanvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    canvasMoveCoordsRef.current = { clientX: e.clientX, clientY: e.clientY };
+    if (canvasMoveRafRef.current !== null) return;
+    canvasMoveRafRef.current = requestAnimationFrame(() => {
+      canvasMoveRafRef.current = null;
+      const coords = canvasMoveCoordsRef.current;
+      if (!coords || !previewCanvasRef.current) return;
+      const canvas = previewCanvasRef.current;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = coords.clientX - rect.left;
+      const y = coords.clientY - rect.top;
 
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const imgX = Math.floor(x * scaleX);
-    const imgY = Math.floor(y * scaleY);
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const imgX = Math.floor(x * scaleX);
+      const imgY = Math.floor(y * scaleY);
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
 
-    try {
-      const p = ctx.getImageData(imgX, imgY, 1, 1).data;
-      const hex = rgbToHex(p[0], p[1], p[2]);
-      const { h, s, l } = rgbToHsl(p[0], p[1], p[2]);
-      setHoveredColor({
-        hex,
-        rgb: `rgb(${p[0]}, ${p[1]}, ${p[2]})`,
-        hsl: `hsl(${Math.round(h)}°, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`,
-      });
-      setLoupePos({ x, y, imgX, imgY });
-    } catch { }
+      try {
+        const p = ctx.getImageData(imgX, imgY, 1, 1).data;
+        const hex = rgbToHex(p[0], p[1], p[2]);
+        const { h, s, l } = rgbToHsl(p[0], p[1], p[2]);
+        setHoveredColor({
+          hex,
+          rgb: `rgb(${p[0]}, ${p[1]}, ${p[2]})`,
+          hsl: `hsl(${Math.round(h)}°, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`,
+        });
+        setLoupePos({ x, y, imgX, imgY });
+      } catch { }
+    });
   };
 
   const handleCanvasMouseLeave = () => {
+    if (canvasMoveRafRef.current !== null) {
+      cancelAnimationFrame(canvasMoveRafRef.current);
+      canvasMoveRafRef.current = null;
+    }
+    canvasMoveCoordsRef.current = null;
     setLoupePos(null);
     setHoveredColor(null);
   };
@@ -994,29 +1010,41 @@ export default function ColorSwapStudio({
 
   // Mouse Move on Reference Fabric Canvas
   const handleFabricCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!fabricCanvasRef.current) return;
-    const canvas = fabricCanvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    fabricMoveCoordsRef.current = { clientX: e.clientX, clientY: e.clientY };
+    if (fabricMoveRafRef.current !== null) return;
+    fabricMoveRafRef.current = requestAnimationFrame(() => {
+      fabricMoveRafRef.current = null;
+      const coords = fabricMoveCoordsRef.current;
+      if (!coords || !fabricCanvasRef.current) return;
+      const canvas = fabricCanvasRef.current;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = coords.clientX - rect.left;
+      const y = coords.clientY - rect.top;
 
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const imgX = Math.floor(x * scaleX);
-    const imgY = Math.floor(y * scaleY);
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const imgX = Math.floor(x * scaleX);
+      const imgY = Math.floor(y * scaleY);
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
 
-    try {
-      const p = ctx.getImageData(imgX, imgY, 1, 1).data;
-      const hex = rgbToHex(p[0], p[1], p[2]);
-      setFabricHoveredColor({ hex, rgb: `rgb(${p[0]}, ${p[1]}, ${p[2]})` });
-      setFabricLoupePos({ x, y });
-    } catch { }
+      try {
+        const p = ctx.getImageData(imgX, imgY, 1, 1).data;
+        const hex = rgbToHex(p[0], p[1], p[2]);
+        setFabricHoveredColor({ hex, rgb: `rgb(${p[0]}, ${p[1]}, ${p[2]})` });
+        setFabricLoupePos({ x, y });
+      } catch { }
+    });
   };
 
   const handleFabricCanvasMouseLeave = () => {
+    if (fabricMoveRafRef.current !== null) {
+      cancelAnimationFrame(fabricMoveRafRef.current);
+      fabricMoveRafRef.current = null;
+    }
+    fabricMoveCoordsRef.current = null;
     setFabricLoupePos(null);
     setFabricHoveredColor(null);
   };
@@ -1086,7 +1114,7 @@ export default function ColorSwapStudio({
       if (!browserPipelineRef.current) {
         const { pipeline, env } = await import('@xenova/transformers');
         env.allowLocalModels = false;
-        env.useBrowserCache = false; // Disabling browser cache prevents 'Browser cache is not available'error
+        env.useBrowserCache = typeof window !== 'undefined' && 'caches' in window;
         if (env.backends?.onnx?.wasm) {
           env.backends.onnx.wasm.numThreads = 1; // Single-thread prevents SharedArrayBuffer error in browser
           env.backends.onnx.wasm.simd = true;
@@ -1106,7 +1134,7 @@ export default function ColorSwapStudio({
         const scale = Math.min(1.0, maxD / Math.max(imgElement.naturalWidth, imgElement.naturalHeight));
         c.width = Math.round(imgElement.naturalWidth * scale);
         c.height = Math.round(imgElement.naturalHeight * scale);
-        const cx = c.getContext('2d');
+        const cx = c.getContext('2d', { willReadFrequently: true });
         if (cx) {
           cx.drawImage(imgElement, 0, 0, c.width, c.height);
           const imgData = cx.getImageData(0, 0, c.width, c.height);
@@ -1342,7 +1370,7 @@ export default function ColorSwapStudio({
     const canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return '';
 
     ctx.drawImage(sourceImg, 0, 0, W, H);
@@ -1356,7 +1384,7 @@ export default function ColorSwapStudio({
       const mCanvas = document.createElement('canvas');
       mCanvas.width = W;
       mCanvas.height = H;
-      const mCtx = mCanvas.getContext('2d');
+      const mCtx = mCanvas.getContext('2d', { willReadFrequently: true });
       if (mCtx) {
         mCtx.drawImage(masks.garmentMask, 0, 0, W, H);
         aiGarmentData = mCtx.getImageData(0, 0, W, H).data;
@@ -1367,7 +1395,7 @@ export default function ColorSwapStudio({
       const pCanvas = document.createElement('canvas');
       pCanvas.width = W;
       pCanvas.height = H;
-      const pCtx = pCanvas.getContext('2d');
+      const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
       if (pCtx) {
         pCtx.drawImage(masks.protectMask, 0, 0, W, H);
         aiProtectData = pCtx.getImageData(0, 0, W, H).data;
@@ -1689,7 +1717,7 @@ export default function ColorSwapStudio({
         if (previewCanvasRef.current) {
           previewCanvasRef.current.width = prevImg.naturalWidth || 1024;
           previewCanvasRef.current.height = prevImg.naturalHeight || 1024;
-          const ctx = previewCanvasRef.current.getContext('2d');
+          const ctx = previewCanvasRef.current.getContext('2d', { willReadFrequently: true });
           if (ctx) {
             ctx.clearRect(0, 0, previewCanvasRef.current.width, previewCanvasRef.current.height);
             ctx.drawImage(prevImg, 0, 0, previewCanvasRef.current.width, previewCanvasRef.current.height);

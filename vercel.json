@@ -17,6 +17,14 @@
       "destination": "/api/index.js"
     },
     {
+      "source": "/generated/(.*)",
+      "destination": "/api/index.js"
+    },
+    {
+      "source": "/hosted/(.*)",
+      "destination": "/api/index.js"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

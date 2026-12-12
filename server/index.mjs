@@ -281,7 +281,10 @@ const readJson = async (file, fallback) => {
     return fallback;
   }
 };
-const writeJson = (file, value) => fs.writeFile(file, JSON.stringify(value, null, 2));
+const writeJson = (file, value) => {
+  if (process.env.VERCEL && file === SYSTEM_LOGS_FILE) return Promise.resolve();
+  return fs.writeFile(file, JSON.stringify(value));
+};
 
 let cachedAppState = null;
 let cachedStateTime = 0;
@@ -506,7 +509,6 @@ const readSystemLogs = async () => {
         const cleanLogs = logs
           .filter(l => !/dist\/index\.html|ENOENT.*index\.html/i.test(l.message || '') && !/dist\/index\.html/i.test(l.title || '') && l.id !== '16729044-4de9-4e59-a244-0339c59b502b' && l.id !== '3f7fc7a2-4238-4ade-996c-5abf729555f5')
           .map(l => { const c = { ...l }; delete c._id; return c; });
-        void writeJson(SYSTEM_LOGS_FILE, cleanLogs).catch(() => { });
         return cleanLogs;
       }
     }
@@ -838,6 +840,15 @@ async function saveLocalAsset(dataUrl, subfolder = 'sets', prefix = 'asset') {
   return localUrl;
 }
 
+async function getCloudinaryConfig() {
+  const s = await readState().catch(() => ({}));
+  const cloudName = String(s.cloudinaryCloudName || process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const apiKey = String(s.cloudinaryApiKey || process.env.CLOUDINARY_API_KEY || '').trim();
+  const apiSecret = String(s.cloudinaryApiSecret || process.env.CLOUDINARY_API_SECRET || '').trim();
+  const configured = Boolean(cloudName && apiKey && apiSecret && /^\d+$/.test(apiKey));
+  return { configured, cloudName, apiKey, apiSecret };
+}
+
 /** Upload an image to Cloudinary; gracefully falls back to local high-speed storage if unconfigured or API error */
 async function uploadToCloudinary(dataUrl, userId, kind) {
   if (!dataUrl || typeof dataUrl !== 'string') {
@@ -847,13 +858,10 @@ async function uploadToCloudinary(dataUrl, userId, kind) {
     return { url: dataUrl, secure_url: dataUrl, publicId: dataUrl };
   }
 
-  const s = await readState().catch(() => ({}));
-  const cloudName = String(s.cloudinaryCloudName || process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-  const apiKey = String(s.cloudinaryApiKey || process.env.CLOUDINARY_API_KEY || '').trim();
-  const apiSecret = String(s.cloudinaryApiSecret || process.env.CLOUDINARY_API_SECRET || '').trim();
+  const { configured, cloudName, apiKey, apiSecret } = await getCloudinaryConfig();
 
   // If Cloudinary credentials look valid (numeric API Key is required by Cloudinary):
-  if (cloudName && apiKey && apiSecret && /^\d+$/.test(apiKey)) {
+  if (configured) {
     try {
       const timestamp = Math.floor(Date.now() / 1000);
       const publicId = `shivnaresh-sets/${userId}/${kind}-${Date.now().toString(36)}`;
@@ -2461,7 +2469,7 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
             if (fsSync.existsSync(cand) && fsSync.statSync(cand).isFile()) {
               const ext = path.extname(cand).toLowerCase().replace('.', '');
               mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-              base64Data = fsSync.readFileSync(cand).toString('base64');
+              base64Data = (await fs.readFile(cand)).toString('base64');
               break;
             }
           }
@@ -2484,7 +2492,7 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
             if (fsSync.existsSync(cand) && fsSync.statSync(cand).isFile()) {
               const ext = path.extname(cand).toLowerCase().replace('.', '');
               mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-              base64Data = fsSync.readFileSync(cand).toString('base64');
+              base64Data = (await fs.readFile(cand)).toString('base64');
               break;
             }
           }
@@ -4239,9 +4247,58 @@ app.post('/api/admin/host', requireAdmin, async (_req, res) => {
   res.json({ started: true, running: true });
 });
 
+app.get('/api/cloudinary-signature', async (_req, res) => {
+  try {
+    const { configured, cloudName, apiKey, apiSecret } = await getCloudinaryConfig();
+    if (!configured) {
+      return res.json({ configured: false });
+    }
+    const timestamp = Math.floor(Date.now() / 1000);
+    const folder = 'shivnaresh/uploads';
+    const signature = crypto.createHash('sha1').update(`folder=${folder}&timestamp=${timestamp}${apiSecret}`).digest('hex');
+    res.json({ configured: true, cloudName, apiKey, timestamp, signature, folder });
+  } catch (error) {
+    res.status(500).json({ configured: false, error: String(error?.message || error) });
+  }
+});
+
 app.post('/api/upload', async (req, res) => {
   try {
-    const { name = 'upload', dataUrl, kind = 'cloth' } = req.body || {};
+    const { name = 'upload', dataUrl, url: directUrl, kind = 'cloth' } = req.body || {};
+
+    // Direct HTTPS URL upload (e.g. client-side direct Cloudinary upload)
+    if (typeof directUrl === 'string' && /^https:\/\//i.test(directUrl.trim()) && !dataUrl) {
+      const cleanUrl = directUrl.trim();
+      const extMatch = /\.([a-z0-9]{3,4})(?:[?#]|$)/i.exec(cleanUrl);
+      const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.jpg';
+      const file = `${kind}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}${ext}`;
+      try {
+        const db = await getMongoDb();
+        if (db) {
+          await db.collection('user_uploads').insertOne({
+            id: file,
+            name: String(name || file),
+            url: cleanUrl,
+            remoteUrl: cleanUrl,
+            kind: String(kind || 'cloth'),
+            ...(req.user ? {
+              userId: String(req.user._id || req.user.id || ''),
+              userEmail: String(req.user.email || '').toLowerCase().trim(),
+            } : {}),
+            createdAt: Date.now(),
+          });
+        }
+      } catch { }
+      return res.json({
+        url: cleanUrl,
+        remoteUrl: cleanUrl,
+        preview: cleanUrl,
+        thumb: cleanUrl,
+        hosted: true,
+        name,
+      });
+    }
+
     const imgStr = String(dataUrl || '').trim();
     const match = /^data:(image\/(png|jpe?g|webp|svg\+xml));base64,(.*)$/is.exec(imgStr);
     if (!match) return res.status(400).json({ error: 'bad_image', message: 'Not a PNG/JPEG/WEBP data URL' });
@@ -4422,6 +4479,54 @@ function buildRequest(mode, state, src, is2k = false) {
 /* track active jobs and enforce strict single concurrency per user */
 const activeJobs = new Set();
 const activeUserGenerations = new Map();
+const EPHEMERAL_TTL_MS = 60 * 60 * 1000;
+let ephemeralIndexReady = false;
+
+async function ephemeralGet(ns, key, l1Map) {
+  const mem = l1Map.get(key);
+  if (mem) return mem;
+  try {
+    const db = await getMongoDb();
+    if (!db) return undefined;
+    const doc = await db.collection('ephemeral_state').findOne({ _id: `${ns}:${key}` });
+    if (doc && (!doc.expiresAt || Date.now() <= doc.expiresAt)) {
+      l1Map.set(key, doc.value);
+      return doc.value;
+    }
+  } catch { }
+  return undefined;
+}
+
+function ephemeralSet(ns, key, value, l1Map, ttlMs = EPHEMERAL_TTL_MS) {
+  l1Map.set(key, value);
+  const { abortController, clearTimer, ...serializable } = value || {};
+  const expiresAt = Date.now() + ttlMs;
+  void (async () => {
+    try {
+      const db = await getMongoDb();
+      if (!db) return;
+      if (!ephemeralIndexReady) {
+        ephemeralIndexReady = true;
+        await db.collection('ephemeral_state').createIndex({ expiresAtDate: 1 }, { expireAfterSeconds: 0 }).catch(() => { });
+      }
+      await db.collection('ephemeral_state').updateOne(
+        { _id: `${ns}:${key}` },
+        { $set: { ns, key, value: serializable, expiresAt, expiresAtDate: new Date(expiresAt) } },
+        { upsert: true }
+      );
+    } catch { }
+  })();
+}
+
+function ephemeralDelete(ns, key, l1Map) {
+  l1Map.delete(key);
+  void (async () => {
+    try {
+      const db = await getMongoDb();
+      if (db) await db.collection('ephemeral_state').deleteOne({ _id: `${ns}:${key}` });
+    } catch { }
+  })();
+}
 
 function getUserLockKey(req) {
   if (req.user && req.user._id) return `usr_${req.user._id}`;
@@ -4434,17 +4539,23 @@ function isUserGenerating(_req) {
 
 function lockUser(req, jobId, fingerprint = '') {
   const key = getUserLockKey(req);
-  activeUserGenerations.set(key, { jobId, fingerprint, startedAt: Date.now() });
+  const val = { jobId, fingerprint, startedAt: Date.now() };
+  ephemeralSet('activeGen', key, val, activeUserGenerations, 10 * 60 * 1000);
   if (req.user && req.user._id) {
-    activeUserGenerations.set(`usr_${req.user._id}`, { jobId, fingerprint, startedAt: Date.now() });
+    ephemeralSet('activeGen', `usr_${req.user._id}`, val, activeUserGenerations, 10 * 60 * 1000);
   }
 }
 
 function unlockUser(jobId) {
   for (const [key, val] of activeUserGenerations.entries()) {
     if (!jobId || val.jobId === jobId) {
-      activeUserGenerations.delete(key);
+      ephemeralDelete('activeGen', key, activeUserGenerations);
     }
+  }
+  if (jobId) {
+    void getMongoDb().then((db) => {
+      if (db) return db.collection('ephemeral_state').deleteMany({ ns: 'activeGen', 'value.jobId': jobId });
+    }).catch(() => { });
   }
 }
 
@@ -4474,7 +4585,7 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
   if (existing) {
     existing.abortController = abortController;
   } else {
-    localJobMap.set(jobId, {
+    ephemeralSet('localJob', jobId, {
       id: jobId,
       status: 'processing',
       output: null,
@@ -4483,7 +4594,7 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
       creditsUsed: creditsNeeded,
       startedAt: Date.now(),
       abortController,
-    });
+    }, localJobMap);
   }
 
   try {
@@ -4587,6 +4698,7 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
     if (job && job.status !== 'cancelled') {
       job.status = 'completed';
       job.output = localOutputs;
+      ephemeralSet('localJob', jobId, job, localJobMap);
     }
 
     // Update generations.json
@@ -4685,6 +4797,7 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
     if (job && job.status !== 'cancelled') {
       job.status = 'failed';
       job.error = { message: err.message };
+      ephemeralSet('localJob', jobId, job, localJobMap);
     }
 
     try {
@@ -4809,11 +4922,11 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
     /* Prevent duplicate rapid double-clicks (within 2 seconds) */
     const genFingerprint = `${req.user._id}_${req.body?.mode || ''}_${req.body?.cloth || ''}_${req.body?.model || ''}_${req.body?.prompt || ''}_${req.body?.tryOnTarget || ''}`;
     const userLockKey = getUserLockKey(req);
-    const existingActive = activeUserGenerations.get(userLockKey) || (req.user?._id ? activeUserGenerations.get(`usr_${req.user._id}`) : null);
+    const existingActive = (await ephemeralGet('activeGen', userLockKey, activeUserGenerations)) || (req.user?._id ? (await ephemeralGet('activeGen', `usr_${req.user._id}`, activeUserGenerations)) : null);
 
     // ZERO-CREDIT-WASTE RULE 1: If an identical generation is currently running, return that active job without deducting new credits
     if (existingActive?.jobId && existingActive.fingerprint === genFingerprint) {
-      const activeJob = localJobMap.get(existingActive.jobId);
+      const activeJob = await ephemeralGet('localJob', existingActive.jobId, localJobMap);
       if (activeJob && (activeJob.status === 'processing' || activeJob.status === 'starting')) {
         console.log(`[generate] Identical job ${existingActive.jobId} is already in-flight. Returning without duplicate credit deduction.`);
         return res.json({
@@ -4838,7 +4951,7 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
     /* Seamless concurrency handling: gracefully abort any previous active job for this user and AUTO-REFUND IT */
     if (existingActive) {
       if (existingActive.jobId) {
-        const prevLocal = localJobMap.get(existingActive.jobId);
+        const prevLocal = await ephemeralGet('localJob', existingActive.jobId, localJobMap);
         if (prevLocal && (prevLocal.status === 'processing' || prevLocal.status === 'starting')) {
           try {
             prevLocal.status = 'cancelled';
@@ -4857,14 +4970,15 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
                 console.log(`[billing] Auto-refunded ${prevLocal.creditsUsed} credits for cancelled in-flight job ${existingActive.jobId}. Balance: ${restored}`);
               }
             }
+            ephemeralSet('localJob', existingActive.jobId, prevLocal, localJobMap);
           } catch (cancelErr) {
             console.warn('[billing] Auto-refund warning on cancel:', cancelErr.message);
           }
         }
       }
-      activeUserGenerations.delete(userLockKey);
+      ephemeralDelete('activeGen', userLockKey, activeUserGenerations);
       if (req.user?._id) {
-        activeUserGenerations.delete(`usr_${req.user._id}`);
+        ephemeralDelete('activeGen', `usr_${req.user._id}`, activeUserGenerations);
       }
     }
 
@@ -5223,7 +5337,7 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
         agentPrompt += 'Render in 2K Ultra HD studio resolution with razor-sharp fabric weave and realistic texture. ';
       }
 
-      localJobMap.set(agentJobId, {
+      ephemeralSet('localJob', agentJobId, {
         id: agentJobId,
         status: 'processing',
         output: null,
@@ -5231,7 +5345,7 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
         userId: req.user._id,
         creditsUsed: creditsNeeded,
         startedAt: Date.now(),
-      });
+      }, localJobMap);
 
       // Record in generations.json immediately
       try {
@@ -5388,14 +5502,14 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
       /* store the job id → key mapping so we can clean up when it completes */
       if (data.id) {
         lockUser(req, data.id, genFingerprint);
-        jobKeyMap.set(data.id, {
+        ephemeralSet('jobKey', data.id, {
           requestKey,
           clearTimer,
           userId: req.user?._id,
           userLockKey: getUserLockKey(req),
           creditsUsed: creditsNeeded,
           createdAt: Date.now(),
-        });
+        }, jobKeyMap);
 
         /* Record active generation in generations.json so it is tracked immediately in Admin Panel */
         try {
@@ -5515,7 +5629,7 @@ if (!isServerless && process.env.NODE_ENV !== 'test') {
 
 app.get('/api/job/:id', async (req, res) => {
   try {
-    const local = localJobMap.get(req.params.id);
+    const local = await ephemeralGet('localJob', req.params.id, localJobMap);
     if (local) {
       if (local.status === 'completed') {
         unlockUser(req.params.id);
@@ -5532,7 +5646,7 @@ app.get('/api/job/:id', async (req, res) => {
       return res.json({ id: req.params.id, status: 'processing' });
     }
 
-    const mapping = jobKeyMap.get(req.params.id);
+    const mapping = await ephemeralGet('jobKey', req.params.id, jobKeyMap);
     const state = await readState();
     if (!state.apiKey) {
       return res.status(400).json({ error: 'not_ready', message: 'No API key configured.' });
@@ -5545,13 +5659,13 @@ app.get('/api/job/:id', async (req, res) => {
       /* clean up active job on error */
       unlockUser(req.params.id);
       if (mapping) {
-        if (mapping.userLockKey) activeUserGenerations.delete(mapping.userLockKey);
-        if (mapping.userId) activeUserGenerations.delete(`usr_${mapping.userId}`);
+        if (mapping.userLockKey) ephemeralDelete('activeGen', mapping.userLockKey, activeUserGenerations);
+        if (mapping.userId) ephemeralDelete('activeGen', `usr_${mapping.userId}`, activeUserGenerations);
         activeJobs.delete(mapping.requestKey);
         clearTimeout(mapping.clearTimer);
-        jobKeyMap.delete(req.params.id);
+        ephemeralDelete('jobKey', req.params.id, jobKeyMap);
       }
-      activeUserGenerations.delete(getUserLockKey(req));
+      ephemeralDelete('activeGen', getUserLockKey(req), activeUserGenerations);
       return res.status(response.status).json({ error: data.error || 'render_error', message: data.message || data.detail || 'The render could not be checked.' });
     }
 
@@ -5559,8 +5673,8 @@ app.get('/api/job/:id', async (req, res) => {
     if (data.status === 'completed' || data.status === 'failed') {
       unlockUser(req.params.id);
       if (mapping) {
-        if (mapping.userLockKey) activeUserGenerations.delete(mapping.userLockKey);
-        if (mapping.userId) activeUserGenerations.delete(`usr_${mapping.userId}`);
+        if (mapping.userLockKey) ephemeralDelete('activeGen', mapping.userLockKey, activeUserGenerations);
+        if (mapping.userId) ephemeralDelete('activeGen', `usr_${mapping.userId}`, activeUserGenerations);
         activeJobs.delete(mapping.requestKey);
         clearTimeout(mapping.clearTimer);
         if (data.status === 'failed' && mapping.userId && mapping.creditsUsed > 0) {
@@ -5575,7 +5689,7 @@ app.get('/api/job/:id', async (req, res) => {
             console.error('[billing] Failed to refund credits:', refundErr.message);
           }
         }
-        jobKeyMap.delete(req.params.id);
+        ephemeralDelete('jobKey', req.params.id, jobKeyMap);
       }
     }
 
@@ -5689,7 +5803,7 @@ app.get('/api/job/:id', async (req, res) => {
 /* Cancel a running job and refund the credit — strictly available during first 8 seconds */
 app.post('/api/job/:id/cancel', auth.requireUser, async (req, res) => {
   try {
-    const local = localJobMap.get(req.params.id);
+    const local = await ephemeralGet('localJob', req.params.id, localJobMap);
     if (local) {
       const elapsedSec = (Date.now() - (local.startedAt || Date.now())) / 1000;
       if (elapsedSec > 10) {
@@ -5720,10 +5834,11 @@ app.post('/api/job/:id/cancel', auth.requireUser, async (req, res) => {
           console.error('[billing] Failed to refund agent credits on cancel:', refundErr.message);
         }
       }
+      ephemeralSet('localJob', req.params.id, local, localJobMap);
       return res.json({ ok: true, cancelled: true, refunded, refundedCredits, message: 'Generation cancelled within 8s window. Credits refunded.' });
     }
 
-    const mapping = jobKeyMap.get(req.params.id);
+    const mapping = await ephemeralGet('jobKey', req.params.id, jobKeyMap);
     if (mapping?.startedAt) {
       const elapsedSec = (Date.now() - mapping.startedAt) / 1000;
       if (elapsedSec > 10) {
@@ -5760,15 +5875,15 @@ app.post('/api/job/:id/cancel', auth.requireUser, async (req, res) => {
         console.error('[billing] Cancel refund failed:', refundErr.message);
       }
       if (mapping) {
-        if (mapping.userLockKey) activeUserGenerations.delete(mapping.userLockKey);
-        if (mapping.userId) activeUserGenerations.delete(`usr_${mapping.userId}`);
+        if (mapping.userLockKey) ephemeralDelete('activeGen', mapping.userLockKey, activeUserGenerations);
+        if (mapping.userId) ephemeralDelete('activeGen', `usr_${mapping.userId}`, activeUserGenerations);
         activeJobs.delete(mapping.requestKey);
         clearTimeout(mapping.clearTimer);
-        jobKeyMap.delete(req.params.id);
+        ephemeralDelete('jobKey', req.params.id, jobKeyMap);
       }
     }
     unlockUser(req.params.id);
-    activeUserGenerations.delete(getUserLockKey(req));
+    ephemeralDelete('activeGen', getUserLockKey(req), activeUserGenerations);
 
     res.json({
       ok: true,
@@ -5784,9 +5899,9 @@ app.post('/api/job/:id/cancel', auth.requireUser, async (req, res) => {
 
 /* Self-healing unlock endpoint to clear any lingering generation locks */
 app.post('/api/user/unlock', auth.requireUser, (req, res) => {
-  activeUserGenerations.delete(getUserLockKey(req));
+  ephemeralDelete('activeGen', getUserLockKey(req), activeUserGenerations);
   if (req.user?._id) {
-    activeUserGenerations.delete(`usr_${req.user._id}`);
+    ephemeralDelete('activeGen', `usr_${req.user._id}`, activeUserGenerations);
     recentUserGenerations.delete(req.user._id);
   }
   res.json({ ok: true });
@@ -5958,7 +6073,7 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
           ],
         };
         const query = ownerFilter ? { $and: [baseQuery, ownerFilter] } : baseQuery;
-        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).toArray();
+        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(200).toArray();
         list = (docs || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
@@ -6033,7 +6148,7 @@ app.get('/api/user/generations/bin', auth.requireUser, async (req, res) => {
       try {
         const deletedFilter = { $or: [{ deleted: true }, { isDeleted: true }] };
         const query = ownerFilter ? { $and: [deletedFilter, ownerFilter] } : deletedFilter;
-        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1, createdAt: -1 }).toArray();
+        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1, createdAt: -1 }).limit(200).toArray();
         list = (docs || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
@@ -7756,7 +7871,7 @@ app.get('/api/admin/bin', requireAdmin, async (_req, res) => {
     let deletedUploads = [];
     if (db) {
       try {
-        const dbDeleted = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }).sort({ deletedAt: -1 }).toArray();
+        const dbDeleted = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1 }).limit(200).toArray();
         deletedGenerations = (dbDeleted || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
@@ -7960,7 +8075,7 @@ app.post('/api/admin/bin/empty', requireAdmin, async (_req, res) => {
     await Promise.allSettled(deletedGenerations.map((g) => cleanupGenerationMedia(g, db)));
     await writeJson(GENERATIONS_FILE, deduplicateGenerations(activeGenerations).slice(0, 1000)).catch(() => { });
     if (db) {
-      const dbDeletedGens = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }).toArray().catch(() => []);
+      const dbDeletedGens = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }, { projection: { dataUrl: 0 } }).limit(200).toArray().catch(() => []);
       await Promise.allSettled(dbDeletedGens.map((g) => cleanupGenerationMedia(g, db)));
       await db.collection('generations').deleteMany({ $or: [{ deleted: true }, { isDeleted: true }] });
     }
@@ -8403,7 +8518,7 @@ app.post('/api/admin/clean-broken-cache', requireAdmin, async (_req, res) => {
     try {
       const db = await getMongoDb();
       if (db) {
-        const dbUploads = await db.collection('user_uploads').find({}).toArray();
+        const dbUploads = await db.collection('user_uploads').find({ $or: [{ dataUrl: { $exists: false } }, { dataUrl: '' }, { dataUrl: null }] }, { projection: { dataUrl: 0 } }).limit(200).toArray();
         const idsToDelete = [];
         for (const u of dbUploads) {
           const urlStr = String(u.url || u.id || '');
@@ -8695,7 +8810,7 @@ app.get('/api/admin/generations', requireAdmin, async (_req, res) => {
         const docs = await db.collection('generations').find({
           deleted: { $ne: true },
           isDeleted: { $ne: true },
-        }).sort({ createdAt: -1 }).limit(500).toArray();
+        }, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(200).toArray();
         if (docs && docs.length > 0) {
           list = docs.map((it) => {
             const clean = { ...it };
@@ -8789,20 +8904,21 @@ app.post('/api/generate-video', auth.requireUser, async (req, res) => {
   try {
     /* Seamless concurrency handling: gracefully abort any previous active job for this user and proceed */
     const userLockKey = getUserLockKey(req);
-    const existingActive = activeUserGenerations.get(userLockKey) || (req.user?._id ? activeUserGenerations.get(`usr_${req.user._id}`) : null);
+    const existingActive = (await ephemeralGet('activeGen', userLockKey, activeUserGenerations)) || (req.user?._id ? (await ephemeralGet('activeGen', `usr_${req.user._id}`, activeUserGenerations)) : null);
     if (existingActive) {
       if (existingActive.jobId) {
-        const prevLocal = localJobMap.get(existingActive.jobId);
+        const prevLocal = await ephemeralGet('localJob', existingActive.jobId, localJobMap);
         if (prevLocal && prevLocal.status === 'processing') {
           try {
             prevLocal.status = 'cancelled';
             prevLocal.abortController?.abort();
+            ephemeralSet('localJob', existingActive.jobId, prevLocal, localJobMap);
           } catch { }
         }
       }
-      activeUserGenerations.delete(userLockKey);
+      ephemeralDelete('activeGen', userLockKey, activeUserGenerations);
       if (req.user?._id) {
-        activeUserGenerations.delete(`usr_${req.user._id}`);
+        ephemeralDelete('activeGen', `usr_${req.user._id}`, activeUserGenerations);
       }
     }
 
@@ -8965,7 +9081,7 @@ app.post('/api/generate-video', auth.requireUser, async (req, res) => {
 
     if (data.id) {
       lockUser(req, data.id);
-      jobKeyMap.set(data.id, { requestKey: `video-${data.id}`, userKey: getUserLockKey(req), userId: req.user?._id, creditsUsed: creditsNeeded, createdAt: Date.now() });
+      ephemeralSet('jobKey', data.id, { requestKey: `video-${data.id}`, userKey: getUserLockKey(req), userId: req.user?._id, creditsUsed: creditsNeeded, createdAt: Date.now() }, jobKeyMap);
       try {
         const genList = await readGenerations();
         genList.unshift({
@@ -9218,7 +9334,7 @@ async function recoverStaleGenerations() {
     const staleGens = await db.collection('generations').find({
       status: 'processing',
       createdAt: { $lt: staleThreshold },
-    }).toArray();
+    }, { projection: { dataUrl: 0 } }).limit(200).toArray();
 
     for (const g of staleGens) {
       console.log(`[watchdog] Auto-recovering stalled generation ${g.id}`);
@@ -9265,9 +9381,9 @@ if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && process.env.
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[shivnaresh] api listening on 0.0.0.0:${PORT}`);
 
-    // Run watchdog immediately on startup, then every 60 seconds
+    // Run watchdog immediately on startup, then every 5 minutes
     void recoverStaleGenerations();
-    setInterval(recoverStaleGenerations, 60_000);
+    setInterval(recoverStaleGenerations, 5 * 60_000);
 
     // Automated Self Keep-Alive: Pings server public URL every 10 minutes to prevent Render idle spin-down
     const KEEP_ALIVE_URL = process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL || process.env.VITE_API_URL || 'https://shivnaresh-9o5q.onrender.com';

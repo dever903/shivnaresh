@@ -2396,10 +2396,14 @@ function normalizeGen(g: UserGeneration): UserGeneration {
 
 function cacheUserGenerations(items: UserGeneration[]) {
   try {
-    const light = items.slice(0, 300).map((g) => ({
+    const cleanUrl = (u?: string) => (u && !u.startsWith('data:') && u.length <= 150000 ? u : '');
+    const light = items.slice(0, 40).map((g) => ({
       ...g,
-      url: g.url && g.url.length > 150000 ? '' : g.url,
-      highResUrl: g.highResUrl && g.highResUrl.length > 150000 ? '' : g.highResUrl,
+      url: cleanUrl(g.url),
+      highResUrl: cleanUrl(g.highResUrl),
+      remoteUrl: cleanUrl(g.remoteUrl),
+      outputUrl: cleanUrl(g.outputUrl),
+      dataUrl: undefined,
     }));
     localStorage.setItem('cached_user_generations', JSON.stringify(light));
   } catch { }
@@ -8247,88 +8251,95 @@ const [pantLogoPerspective, setPantLogoPerspective] = useState<number>(1.0);
 const [pantLogoTiltY, setPantLogoTiltY] = useState<number>(1.0);
 
 const autoSaveTriggerRef = useRef<((img?: string, label?: string) => void) | null>(null);
+const logoStorageTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+const persistLogoSetting = (key: string, val: number) => {
+  clearTimeout(logoStorageTimersRef.current[key]);
+  logoStorageTimersRef.current[key] = setTimeout(() => {
+    try { localStorage.setItem(key, String(val)); } catch { }
+  }, 300);
+};
 
 const updateChestScale = (val: number) => {
   setHdLogoScale(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_chest_logo_scale', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_chest_logo_scale', val);
 };
 const updateChestX = (val: number) => {
   setHdLogoX(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_chest_logo_x', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_chest_logo_x', val);
 };
 const updateChestY = (val: number) => {
   setHdLogoY(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_chest_logo_y', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_chest_logo_y', val);
 };
 const updateChestAngle = (val: number) => {
   setHdLogoAngle(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_chest_logo_angle', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_chest_logo_angle', val);
 };
 const updatePantScale = (val: number) => {
   setPantLogoScale(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_pant_logo_scale', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_pant_logo_scale', val);
 };
 const updatePantX = (val: number) => {
   setPantLogoX(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_pant_logo_x', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_pant_logo_x', val);
 };
 const updatePantY = (val: number) => {
   setPantLogoY(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_pant_logo_y', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_pant_logo_y', val);
 };
 const updatePantAngle = (val: number) => {
   setPantLogoAngle(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_pant_logo_angle', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_pant_logo_angle', val);
 };
 
 const updateBackScale = (val: number) => {
   setBackLogoScale(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_back_logo_scale', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_back_logo_scale', val);
 };
 const updateBackX = (val: number) => {
   setBackLogoX(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_back_logo_x', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_back_logo_x', val);
 };
 const updateBackY = (val: number) => {
   setBackLogoY(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_back_logo_y', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_back_logo_y', val);
 };
 const updateBackAngle = (val: number) => {
   setBackLogoAngle(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_back_logo_angle', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_back_logo_angle', val);
 };
 
 const updateExtraScale = (val: number) => {
   setExtraLogoScale(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_extra_logo_scale', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_extra_logo_scale', val);
 };
 const updateExtraX = (val: number) => {
   setExtraLogoX(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_extra_logo_x', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_extra_logo_x', val);
 };
 const updateExtraY = (val: number) => {
   setExtraLogoY(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_extra_logo_y', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_extra_logo_y', val);
 };
 const updateExtraAngle = (val: number) => {
   setExtraLogoAngle(val);
   setIsOptionBDirty(true);
-  try { localStorage.setItem('shivnaresh_extra_logo_angle', String(val)); } catch { }
+  persistLogoSetting('shivnaresh_extra_logo_angle', val);
 };
 
 // Active target polymorphic accessors for unified inspector controls
@@ -9671,7 +9682,7 @@ useEffect(() => {
   if (!user) return;
   let active = true;
   const fetchNotifs = () => {
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible')) return;
     api.getNotifications().then((res) => {
       if (!active || !Array.isArray(res?.notifications)) return;
       const fresh = res.notifications.filter((n) => n?.id && !playedNotifSoundsRef.current.has(n.id));
@@ -9690,7 +9701,7 @@ useEffect(() => {
     if (document.visibilityState === 'visible') fetchNotifs();
   };
   fetchNotifs();
-  const timer = setInterval(fetchNotifs, 12000);
+  const timer = setInterval(fetchNotifs, 45000);
   window.addEventListener('focus', fetchNotifs);
   document.addEventListener('visibilitychange', onVisibilityChange);
   return () => {

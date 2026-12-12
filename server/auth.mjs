@@ -7,6 +7,7 @@
  * - sessions are stateless: an HMAC-signed token, no server-side session table
  */
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import https from 'node:https';
@@ -33,6 +34,7 @@ function buildUserFilter(id) {
   return clauses.length === 1 ? clauses[0] : { $or: clauses };
 }
 
+const scryptAsync = promisify(crypto.scrypt);
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MIN_PASSWORD = 8;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -52,6 +54,49 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
   const resetTokens = new Map();
   const dbName = env.MONGODB_DB || 'shivnaresh';
   let cached = { uri: '', db: null, failedAt: 0 };
+  let ephemeralIndexReady = false;
+
+  async function ephemeralGet(ns, key, l1Map) {
+    const mem = l1Map.get(key);
+    if (mem) return mem;
+    const db = await getDb().catch(() => null);
+    if (!db) return undefined;
+    try {
+      const doc = await db.collection('ephemeral_state').findOne({ _id: `${ns}:${key}` });
+      if (doc && ((!doc.expiresAt || Date.now() <= doc.expiresAt) || (doc.value?.blockedUntil && Date.now() < doc.value.blockedUntil))) {
+        l1Map.set(key, doc.value);
+        return doc.value;
+      }
+    } catch {}
+    return undefined;
+  }
+
+  async function ephemeralSet(ns, key, value, l1Map) {
+    l1Map.set(key, value);
+    const db = await getDb().catch(() => null);
+    if (!db) return;
+    try {
+      if (!ephemeralIndexReady) {
+        ephemeralIndexReady = true;
+        await db.collection('ephemeral_state').createIndex({ expiresAtDate: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
+      }
+      const exp = Math.max(Number(value?.expiresAt) || 0, Number(value?.blockedUntil) || 0) || (Date.now() + 60 * 60 * 1000);
+      await db.collection('ephemeral_state').updateOne(
+        { _id: `${ns}:${key}` },
+        { $set: { ns, key, value, expiresAt: exp, expiresAtDate: new Date(exp) } },
+        { upsert: true }
+      );
+    } catch {}
+  }
+
+  async function ephemeralDelete(ns, key, l1Map) {
+    l1Map.delete(key);
+    const db = await getDb().catch(() => null);
+    if (!db) return;
+    try {
+      await db.collection('ephemeral_state').deleteOne({ _id: `${ns}:${key}` });
+    } catch {}
+  }
 
   /* ---------------------------------------------------------- storage */
   async function getDb() {
@@ -145,6 +190,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     }
   ];
 
+  let defaultsSeeded = false;
   const readLocal = async () => {
     let localData = [];
     try {
@@ -152,38 +198,33 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       if (!Array.isArray(localData)) localData = [];
     } catch {}
 
-    const map = new Map(localData.map(u => [normalise(u.email), u]));
-    for (const def of DEFAULT_USERS) {
-      const key = normalise(def.email);
-      if (key && !map.has(key)) map.set(key, def);
-    }
-
-    // Two-way sync with MongoDB if reachable
-    const db = await getDb().catch(() => null);
-    if (db) {
-      try {
-        const remoteUsers = await db.collection('users').find({}).toArray().catch(() => []);
-        if (Array.isArray(remoteUsers) && remoteUsers.length > 0) {
-          for (const ru of remoteUsers) {
-            const key = normalise(ru.email);
-            if (key) map.set(key, { ...map.get(key), ...ru });
-          }
-          for (const user of map.values()) {
-            await db.collection('users').updateOne(
-              { email: normalise(user.email) },
-              { $set: user },
-              { upsert: true }
-            ).catch(() => {});
-          }
+    if (!defaultsSeeded) {
+      defaultsSeeded = true;
+      const map = new Map(localData.map(u => [normalise(u.email), u]));
+      let changed = false;
+      for (const def of DEFAULT_USERS) {
+        const key = normalise(def.email);
+        if (key && !map.has(key)) {
+          map.set(key, def);
+          changed = true;
         }
-      } catch (syncErr) {
-        console.warn('[auth] MongoDB sync warning:', syncErr.message);
+      }
+      if (changed) {
+        localData = Array.from(map.values());
+        await writeLocal(localData).catch(() => {});
+      }
+      const db = await getDb().catch(() => null);
+      if (db) {
+        try {
+          const count = await db.collection('users').estimatedDocumentCount();
+          if (count === 0) {
+            await db.collection('users').insertMany(DEFAULT_USERS, { ordered: false }).catch(() => {});
+          }
+        } catch {}
       }
     }
 
-    const finalUsers = Array.from(map.values());
-    await writeLocal(finalUsers).catch(() => {});
-    return finalUsers;
+    return localData;
   };
   const writeLocal = (list) => fs.writeFile(usersFile, JSON.stringify(list, null, 2));
 
@@ -358,7 +399,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     const db = await getDb().catch(() => null);
     if (db) {
       try {
-        const remote = await db.collection('users').find({}).toArray();
+        const remote = await db.collection('users').find({}, { projection: { hash: 0, salt: 0 } }).toArray();
         if (Array.isArray(remote) && remote.length > 0) {
           const map = new Map();
           for (const u of remote) {
@@ -385,14 +426,14 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
   }
 
   /* -------------------------------------------------------- passwords */
-  const hashPassword = (password) => {
+  const hashPassword = async (password) => {
     const salt = crypto.randomBytes(16).toString('hex');
-    return { salt, hash: crypto.scryptSync(password, salt, 64).toString('hex') };
+    return { salt, hash: (await scryptAsync(password, salt, 64)).toString('hex') };
   };
 
-  const verifyPassword = (password, salt, hash) => {
+  const verifyPassword = async (password, salt, hash) => {
     if (typeof salt !== 'string' || typeof hash !== 'string' || !salt || !hash) return false;
-    const candidate = crypto.scryptSync(password, salt, 64);
+    const candidate = await scryptAsync(password, salt, 64);
     const expected = Buffer.from(hash, 'hex');
     return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
   };
@@ -585,7 +626,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       if (await findUserByEmail(email)) {
         return res.status(409).json({ error: 'exists', message: 'That email already has an account. Sign in instead.' });
       }
-      const { salt, hash } = hashPassword(password);
+      const { salt, hash } = await hashPassword(password);
       const user = {
         _id: crypto.randomUUID(),
         email,
@@ -618,7 +659,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
         noteAttempt(key);
         return res.status(401).json({ error: 'bad_credentials', message: 'Email or password is incorrect.' });
       }
-      const isValidPass = verifyPassword(password, user.salt, user.hash) || (password.trim() !== password && verifyPassword(password.trim(), user.salt, user.hash));
+      const isValidPass = (await verifyPassword(password, user.salt, user.hash)) || (password.trim() !== password && (await verifyPassword(password.trim(), user.salt, user.hash)));
       if (!isValidPass) {
         noteAttempt(key);
         return res.status(401).json({ error: 'bad_credentials', message: 'Email or password is incorrect.' });
@@ -643,7 +684,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     }
 
     try {
-      const { salt, hash } = hashPassword(password);
+      const { salt, hash } = await hashPassword(password);
       await patchUser(req.user._id, { salt, hash, passwordSetAt: new Date().toISOString() });
       const fresh = await findUserById(req.user._id);
       res.json({ ok: true, user: publicUser(fresh) });
@@ -737,7 +778,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     });
   };
 
-  const hashOtp = (otp, salt) => crypto.scryptSync(String(otp), salt, 32).toString('hex');
+  const hashOtp = async (otp, salt) => (await scryptAsync(String(otp), salt, 32)).toString('hex');
 
   async function sendOtpEmail({ email, otp, title, purpose }) {
     const cleanEmail = String(email || '').trim().toLowerCase();
@@ -822,7 +863,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     }
 
     // Check 24h brute-force block
-    const existing = otpStore.get(email);
+    const existing = await ephemeralGet('otp', email, otpStore);
     if (existing?.blockedUntil && Date.now() < existing.blockedUntil) {
       const hoursLeft = Math.ceil((existing.blockedUntil - Date.now()) / (60 * 60 * 1000));
       return res.status(429).json({
@@ -840,15 +881,15 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       // Generate cryptographically random 6-digit OTP
       const otp = String(crypto.randomInt(100000, 1000000));
       const salt = crypto.randomBytes(16).toString('hex');
-      const hash = hashOtp(otp, salt);
+      const hash = await hashOtp(otp, salt);
 
-      otpStore.set(email, {
+      await ephemeralSet('otp', email, {
         hash,
         salt,
         expiresAt: Date.now() + OTP_TTL_MS,
         attempts: 0,
         blockedUntil: 0,
-      });
+      }, otpStore);
 
       const sendRes = await sendOtpEmail({
         email,
@@ -881,7 +922,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       return res.status(400).json({ error: 'bad_otp', message: 'Please enter a valid 6-digit code.' });
     }
 
-    const record = otpStore.get(email);
+    const record = await ephemeralGet('otp', email, otpStore);
     if (!record) {
       return res.status(400).json({ error: 'no_otp', message: 'No reset request found for this email. Please request a new code.' });
     }
@@ -895,7 +936,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     }
 
     if (Date.now() > record.expiresAt) {
-      otpStore.delete(email);
+      await ephemeralDelete('otp', email, otpStore);
       return res.status(400).json({ error: 'expired_otp', message: 'Verification code has expired (3-minute time limit). Please request a new code.' });
     }
 
@@ -903,7 +944,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     record.attempts += 1;
 
     // Verify hash timing-safe (strict match against generated OTP)
-    const candidate = hashOtp(otp, record.salt);
+    const candidate = await hashOtp(otp, record.salt);
     const isMatch =
       candidate.length === record.hash.length &&
       crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(record.hash, 'hex'));
@@ -911,11 +952,13 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     if (!isMatch) {
       if (record.attempts >= MAX_OTP_ATTEMPTS) {
         record.blockedUntil = Date.now() + BLOCK_TTL_MS;
+        await ephemeralSet('otp', email, record, otpStore);
         return res.status(429).json({
           error: 'too_many_attempts',
           message: 'Too many incorrect attempts (5/5). Account reset is locked for 24 hours.',
         });
       }
+      await ephemeralSet('otp', email, record, otpStore);
       return res.status(400).json({
         error: 'invalid_otp',
         message: `Incorrect verification code. ${MAX_OTP_ATTEMPTS - record.attempts} attempts remaining.`,
@@ -923,11 +966,11 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     }
 
     // Success: delete OTP so it can never be reused
-    otpStore.delete(email);
+    await ephemeralDelete('otp', email, otpStore);
 
     // Generate single-use reset token valid for 10 minutes
     const resetToken = crypto.randomBytes(32).toString('hex');
-    resetTokens.set(resetToken, { email, expiresAt: Date.now() + 10 * 60 * 1000 });
+    await ephemeralSet('reset', resetToken, { email, expiresAt: Date.now() + 10 * 60 * 1000 }, resetTokens);
 
     res.json({ ok: true, resetToken });
   });
@@ -940,9 +983,9 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       return res.status(401).json({ error: 'missing_token', message: 'Unauthorized. You must verify OTP first.' });
     }
 
-    const tokenRecord = resetTokens.get(resetToken);
+    const tokenRecord = await ephemeralGet('reset', resetToken, resetTokens);
     if (!tokenRecord || Date.now() > tokenRecord.expiresAt) {
-      resetTokens.delete(resetToken);
+      await ephemeralDelete('reset', resetToken, resetTokens);
       return res.status(401).json({ error: 'invalid_token', message: 'Password reset session has expired. Please verify OTP again.' });
     }
 
@@ -957,9 +1000,9 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       }
 
       // Invalidate token immediately (strictly single use)
-      resetTokens.delete(resetToken);
+      await ephemeralDelete('reset', resetToken, resetTokens);
 
-      const { salt, hash } = hashPassword(newPassword);
+      const { salt, hash } = await hashPassword(newPassword);
       await patchUser(user._id, { salt, hash, passwordResetAt: new Date().toISOString() });
 
       res.json({ ok: true, message: 'Password reset successful. You can now sign in with your new password.' });
@@ -985,7 +1028,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
 
     const otp = String(crypto.randomInt(100000, 1000000));
     const salt = crypto.randomBytes(16).toString('hex');
-    const hashVal = hashOtp(otp, salt);
+    const hashVal = await hashOtp(otp, salt);
 
     admin2FaStore.set(email, {
       hash: hashVal,
@@ -1040,7 +1083,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
 
     // If password provided, verify it
     if (password) {
-      const valid = user.hash && user.salt ? verifyPassword(password, user.salt, user.hash) : false;
+      const valid = user.hash && user.salt ? (await verifyPassword(password, user.salt, user.hash)) : false;
       if (!valid) {
         return res.status(401).json({
           error: 'invalid_credentials',
@@ -1074,7 +1117,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     // Generate 6-digit OTP
     const otp = String(crypto.randomInt(100000, 1000000));
     const salt = crypto.randomBytes(16).toString('hex');
-    const hashVal = hashOtp(otp, salt);
+    const hashVal = await hashOtp(otp, salt);
 
     admin2FaStore.set(email, {
       hash: hashVal,
@@ -1128,7 +1171,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     }
 
     record.attempts += 1;
-    const candidate = hashOtp(otp, record.salt);
+    const candidate = await hashOtp(otp, record.salt);
     const isMatch =
       candidate.length === record.hash.length &&
       crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(record.hash, 'hex'));

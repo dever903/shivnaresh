@@ -565,6 +565,45 @@ async function deleteRequest<T>(path: string): Promise<T> {
   }
 }
 
+export async function uploadDirectToCloudinary(
+  fileOrDataUrl: File | Blob | string,
+  folder?: string
+): Promise<string | null> {
+  try {
+    const query = folder ? `?folder=${encodeURIComponent(folder)}` : '';
+    const sig = await request<{
+      configured?: boolean;
+      cloudName?: string;
+      apiKey?: string;
+      timestamp?: number | string;
+      signature?: string;
+      folder?: string;
+    }>(`/api/cloudinary-signature${query}`);
+
+    if (!sig?.configured || !sig.cloudName || !sig.apiKey || !sig.timestamp || !sig.signature) {
+      return null;
+    }
+
+    const form = new FormData();
+    form.append('file', fileOrDataUrl);
+    form.append('api_key', String(sig.apiKey));
+    form.append('timestamp', String(sig.timestamp));
+    form.append('signature', sig.signature);
+    const targetFolder = sig.folder || folder;
+    if (targetFolder) form.append('folder', targetFolder);
+
+    const res = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName)}/image/upload`,
+      { method: 'POST', body: form }
+    );
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return typeof data?.secure_url === 'string' && data.secure_url ? data.secure_url : null;
+  } catch {
+    return null;
+  }
+}
+
 export const api = {
   /* accounts */
   authConfig: () => request<{ google: boolean; storage: 'mongodb' | 'local' }>('/api/auth/config'),
@@ -587,15 +626,20 @@ export const api = {
   studio: () => request<Studio>('/api/studio'),
   models: (fresh = false) => request<{ categories: ModelCategory[]; seasons?: string[] }>(`/api/models?t=${Date.now()}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' }),
   uploads: () => request<{ items: { id: string; name: string; url: string; kind?: string; at?: number }[] }>('/api/uploads'),
-  upload: (dataUrl: string, kind: 'cloth' | 'model', name: string) =>
-    request<{
+  upload: async (dataUrl: string, kind: 'cloth' | 'model', name: string) => {
+    const secureUrl = dataUrl.startsWith('data:')
+      ? await uploadDirectToCloudinary(dataUrl, `uploads/${kind}`)
+      : null;
+    const payload = secureUrl ? { url: secureUrl, kind, name } : { dataUrl, kind, name };
+    return request<{
       url: string;
       preview: string;
       thumb: string;
       hosted: boolean;
       hostError?: string;
       name: string;
-    }>('/api/upload', json({ dataUrl, kind, name })),
+    }>('/api/upload', json(payload));
+  },
   generate: async (body: Record<string, unknown>) => {
     try {
       return await request<{ id: string; mode: string; credits?: number; creditsUsed?: number }>('/api/generate', json(body));
