@@ -52,6 +52,7 @@ import {
   downloadDirectFile,
   fileToDataUrl,
   getProxiedImageUrl,
+  getThumbnailUrl,
   prepareAndStandardizeImage,
   scaleToEcommerceCatalog,
   resolveImageUrl,
@@ -3537,9 +3538,10 @@ function MySetsPanel({
                           }
                           return (
                             <img
-                              src={resolveImageUrl(primary)}
+                              src={getThumbnailUrl(primary, 480)}
                               alt=""
                               loading="lazy"
+                              decoding="async"
                               className="h-full w-full object-contain bg-black/25"
                               onClick={() => safeOpenMediaInNewTab(primary, gen.prompt || 'Shiv-Naresh Render')}
                               onError={(e) => {
@@ -3925,7 +3927,7 @@ function MySetsPanel({
                           <div className="overflow-hidden rounded-xl bg-black/40">
                             {normalizeStudioAssetUrl(set.clothUrl) ? (
                               <img
-                                src={normalizeStudioAssetUrl(set.clothUrl)}
+                                src={getThumbnailUrl(normalizeStudioAssetUrl(set.clothUrl), 360)}
                                 alt="Garment"
                                 loading="lazy"
                                 decoding="async"
@@ -3943,7 +3945,7 @@ function MySetsPanel({
                           <div className="overflow-hidden rounded-xl bg-black/40">
                             {normalizeStudioAssetUrl(set.modelUrl) ? (
                               <img
-                                src={normalizeStudioAssetUrl(set.modelUrl)}
+                                src={getThumbnailUrl(normalizeStudioAssetUrl(set.modelUrl), 360)}
                                 alt="Model"
                                 loading="lazy"
                                 decoding="async"
@@ -4055,9 +4057,10 @@ function MySetsPanel({
                           <div className="relative rounded-xl overflow-hidden bg-black/60 aspect-[4/5]">
                             {primary && !brokenImgIds[gen.id] ? (
                               <img
-                                src={resolveImageUrl(primary)}
+                                src={getThumbnailUrl(primary, 480)}
                                 alt=""
                                 loading="lazy"
+                                decoding="async"
                                 className="h-full w-full object-contain bg-black/25 opacity-80"
                                 onError={() => setBrokenImgIds((prev) => ({ ...prev, [gen.id]: true }))}
                               />
