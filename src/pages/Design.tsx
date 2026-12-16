@@ -2418,7 +2418,7 @@ export function getGenUrlCandidates(g: UserGeneration): string[] {
     if (u.includes('cloudinary.com')) return 0;
     if (u.startsWith('data:') || u.startsWith('blob:')) return 1;
     if (u.startsWith('/hosted/') || u.startsWith('/generated/') || u.startsWith('/uploads/') || u.includes('/hosted/') || u.includes('/generated/')) return 2;
-    if (!/fashn\.ai/i.test(u)) return 3;
+    if (!/fashn\.ai|ibb\.co|imgbb\.com/i.test(u)) return 3;
     return 4;
   };
   return deduped.sort((a, b) => score(a) - score(b));

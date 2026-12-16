@@ -813,29 +813,30 @@ const saveHosted = async (value) => {
 
 /** Save a data URI locally as static file in public/hosted/<subfolder>/ */
 async function saveLocalAsset(dataUrl, subfolder = 'sets', prefix = 'asset') {
-  const dir = path.join(PUBLIC_DIR, 'hosted', subfolder);
-  await fs.mkdir(dir, { recursive: true });
   const matches = String(dataUrl || '').match(/^data:([A-Za-z-+/]+);base64,(.+)$/);
   const ext = matches && matches[1].includes('jpeg') ? '.jpg' : matches && matches[1].includes('webp') ? '.webp' : '.png';
   const base64Data = matches ? matches[2] : String(dataUrl).replace(/^data:[^;]+;base64,/, '');
   const fname = `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}${ext}`;
-  const filePath = path.join(dir, fname);
-  await fs.writeFile(filePath, Buffer.from(base64Data, 'base64'));
   const localUrl = `/hosted/${subfolder}/${fname}`;
 
-  // Persist to MongoDB hosted_assets collection for permanent cloud survival (non-blocking)
-  void (async () => {
-    try {
-      const db = await getMongoDb();
-      if (db) {
-        await db.collection('hosted_assets').updateOne(
-          { id: fname },
-          { $set: { id: fname, url: localUrl, subfolder, dataUrl, createdAt: Date.now() } },
-          { upsert: true }
-        ).catch(() => { });
-      }
-    } catch { }
-  })();
+  try {
+    const dir = path.join(PUBLIC_DIR, 'hosted', subfolder);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, fname), Buffer.from(base64Data, 'base64'));
+  } catch {
+    // Vercel/serverless PUBLIC_DIR is read-only; MongoDB hosted_assets serves it
+  }
+
+  try {
+    const db = await getMongoDb();
+    if (db) {
+      await db.collection('hosted_assets').updateOne(
+        { id: fname },
+        { $set: { id: fname, url: localUrl, subfolder, dataUrl, createdAt: Date.now() } },
+        { upsert: true }
+      ).catch(() => { });
+    }
+  } catch { }
 
   return localUrl;
 }
@@ -854,8 +855,13 @@ async function uploadToCloudinary(dataUrl, userId, kind) {
   if (!dataUrl || typeof dataUrl !== 'string') {
     return { url: '', secure_url: '', publicId: '' };
   }
-  if (!dataUrl.startsWith('data:')) {
-    return { url: dataUrl, secure_url: dataUrl, publicId: dataUrl };
+  const trimmed = dataUrl.trim();
+  if (trimmed.includes('res.cloudinary.com')) {
+    return { url: trimmed, secure_url: trimmed, publicId: trimmed };
+  }
+  const isRemoteHttp = /^https?:\/\//i.test(trimmed);
+  if (!trimmed.startsWith('data:') && !isRemoteHttp) {
+    return { url: trimmed, secure_url: trimmed, publicId: trimmed };
   }
 
   const { configured, cloudName, apiKey, apiSecret } = await getCloudinaryConfig();
@@ -874,7 +880,7 @@ async function uploadToCloudinary(dataUrl, userId, kind) {
       const signature = crypto.createHash('sha1').update(signStr).digest('hex');
 
       const form = new FormData();
-      form.append('file', dataUrl);
+      form.append('file', trimmed);
       form.append('public_id', publicId);
       form.append('timestamp', String(timestamp));
       form.append('api_key', apiKey);
@@ -894,8 +900,12 @@ async function uploadToCloudinary(dataUrl, userId, kind) {
     }
   }
 
+  if (isRemoteHttp) {
+    return { url: trimmed, secure_url: trimmed, publicId: '' };
+  }
+
   // Seamless fallback to high-speed static local asset storage
-  const localUrl = await saveLocalAsset(dataUrl, 'sets', `${userId}-${kind}`);
+  const localUrl = await saveLocalAsset(trimmed, 'sets', `${userId}-${kind}`);
   return { url: localUrl, secure_url: localUrl, publicId: `local-${kind}-${Date.now()}` };
 }
 
@@ -4195,10 +4205,12 @@ async function syncImagesToHost() {
   for (const item of pending) {
     try {
       const buffer = await fs.readFile(item.file);
-      const uploaded = await hostImage(buffer, item.key);
-      if (!uploaded) throw new Error('No image host key configured');
+      const ext = path.extname(item.file).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+      const cdn = await uploadToCloudinary(`data:${ext};base64,${buffer.toString('base64')}`, 'sync', item.kind).catch(() => null);
+      const permanentUrl = (cdn?.secure_url && cdn.secure_url.includes('res.cloudinary.com')) ? cdn.secure_url : '';
+      if (!permanentUrl) throw new Error('Cloudinary upload failed or not configured');
       if (!hosted[item.kind]) hosted[item.kind] = {};
-      hosted[item.kind][item.key] = uploaded.url;
+      hosted[item.kind][item.key] = permanentUrl;
       await saveHosted(hosted);
       syncJob.done += 1;
     } catch (error) {
@@ -4338,17 +4350,10 @@ app.post('/api/upload', async (req, res) => {
       name,
     });
 
-    // Run remote host sync in background so network latency never blocks the UI;
-    // strip redundant base64 dataUrl from MongoDB once Cloudinary/remote URL succeeds.
+    // Run Cloudinary sync so remoteUrl persists cleanly without imgbb
     (async () => {
       const cdn = await uploadToCloudinary(imgStr, String(req.user?._id || 'anon'), String(kind || 'cloth')).catch(() => null);
-      let remoteUrl = cdn?.url && /^https?:\/\//i.test(cdn.url) ? cdn.url : null;
-      if (!remoteUrl) {
-        const hosted = await hostImage(buffer, name).catch(() => null);
-        if (hosted?.url && /^https?:\/\//i.test(hosted.url)) {
-          remoteUrl = hosted.url;
-        }
-      }
+      const remoteUrl = cdn?.url && /^https?:\/\//i.test(cdn.url) && !cdn.url.includes('ibb.co') ? cdn.url : null;
       if (remoteUrl) {
         const map = await readHosted();
         map.uploads = map.uploads || {};
@@ -5720,17 +5725,22 @@ app.get('/api/job/:id', async (req, res) => {
           } catch { }
         }
 
-        /* keep a permanent copy on the image host for images — the provider expires its
-           own links after a few days, this one does not */
+        /* Persist generated image permanently to Cloudinary (never imgbb) */
         let permanent = '';
         if (!isVideo) {
           try {
             const map = await readHosted();
-            permanent = map.generated?.[file] || '';
-            if (!permanent && savedLocally) {
-              const uploaded = await hostImage(await fs.readFile(target), file);
-              if (uploaded) {
-                permanent = uploaded.url;
+            const cachedHosted = map.generated?.[file] || '';
+            if (cachedHosted && cachedHosted.includes('res.cloudinary.com')) {
+              permanent = cachedHosted;
+            } else {
+              let cdn = await uploadToCloudinary(remote, String(req.user?._id || 'gen'), `gen-${req.params.id}`).catch(() => null);
+              if ((!cdn?.secure_url || !cdn.secure_url.includes('res.cloudinary.com')) && savedLocally) {
+                const buf = await fs.readFile(target);
+                cdn = await uploadToCloudinary(`data:image/png;base64,${buf.toString('base64')}`, String(req.user?._id || 'gen'), `gen-${req.params.id}`).catch(() => null);
+              }
+              if (cdn?.secure_url && cdn.secure_url.includes('res.cloudinary.com')) {
+                permanent = cdn.secure_url;
                 map.generated = map.generated || {};
                 map.generated[file] = permanent;
                 await saveHosted(map);
@@ -6103,7 +6113,8 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
         return null;
       }
 
-      const cleanCandidate = candidates.find((u) => !u.includes('ibb.co') && !u.includes('imgbb.com')) || null;
+      const cloudinaryCandidate = candidates.find((u) => u.includes('res.cloudinary.com')) || null;
+      const cleanCandidate = cloudinaryCandidate || candidates.find((u) => !u.includes('ibb.co') && !u.includes('imgbb.com')) || null;
       let fallbackUrl = '';
       if (!cleanCandidate && g.id && g.id.length > 5 && !g.id.startsWith('agent_')) {
         const localPath = path.join(GENERATED, `${g.id}-0.png`);
@@ -6198,32 +6209,23 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
     let finalHighRes = highResUrl || url;
     const targetId = req.body.id || req.body.jobId || crypto.randomUUID();
 
-    // Convert raw data URLs (from canvas inpaint/stamp edits) to permanent static local asset (<10ms)
-    // with background async Cloudinary persistence (non-blocking)
+    // Convert raw data URLs (from canvas inpaint/stamp edits) directly to Cloudinary synchronously
+    // (never fire-and-forget on Vercel, and fall back to hosted_assets only if Cloudinary is unconfigured)
     if (typeof finalUrl === 'string' && finalUrl.startsWith('data:')) {
       try {
-        const localUrl = await saveLocalAsset(finalUrl, 'sets', `${req.user._id}-gen`);
-        if (localUrl) {
-          finalUrl = localUrl;
-          finalHighRes = localUrl;
-          resolvedRemoteUrl = localUrl;
+        const cdn = await uploadToCloudinary(finalUrl, req.user._id, `gen-${Date.now()}`).catch(() => null);
+        if (cdn?.secure_url && cdn.secure_url.startsWith('https://')) {
+          finalUrl = cdn.secure_url;
+          finalHighRes = cdn.secure_url;
+          resolvedRemoteUrl = cdn.secure_url;
+        } else {
+          const localUrl = await saveLocalAsset(finalUrl, 'sets', `${req.user._id}-gen`);
+          if (localUrl) {
+            finalUrl = localUrl;
+            finalHighRes = localUrl;
+            resolvedRemoteUrl = localUrl;
+          }
         }
-        // Background async Cloudinary upload if configured (does not block HTTP response)
-        const rawDataUrl = url;
-        void (async () => {
-          try {
-            const cdn = await uploadToCloudinary(rawDataUrl, req.user._id, `gen-${Date.now()}`);
-            if (cdn?.secure_url && cdn.secure_url.startsWith('https://')) {
-              const db = await getMongoDb();
-              if (db) {
-                await db.collection('generations').updateOne(
-                  { $or: [{ id: targetId }, { url: localUrl }] },
-                  { $set: { remoteUrl: cdn.secure_url, highResUrl: cdn.secure_url } }
-                ).catch(() => { });
-              }
-            }
-          } catch { }
-        })();
       } catch (uploadErr) {
         console.warn('[generations] saveLocalAsset error:', uploadErr.message);
         return res.status(500).json({ error: 'asset_save_failed', message: 'Failed to process edited image asset.' });
