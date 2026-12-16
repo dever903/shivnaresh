@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   api,
   compressImageForUpload,
+  getProxiedImageUrl,
   resolveImageUrl,
   fileToDataUrl,
   prepareAndStandardizeImage,
@@ -2151,7 +2152,19 @@ ${log.stack || 'None'}
           onClick={() => setLightboxImg(null)}
         >
           <div className="relative max-h-[90vh] max-w-[90vw]">
-            <img src={lightboxImg} alt="Preview"className="max-h-[85vh] w-auto rounded-2xl shadow-2xl object-contain" />
+            <img
+              src={resolveImageUrl(lightboxImg)}
+              alt="Preview"
+              className="max-h-[85vh] w-auto rounded-2xl shadow-2xl object-contain"
+              onError={(e) => {
+                const el = e.currentTarget;
+                const resolved = resolveImageUrl(lightboxImg);
+                if (!el.dataset.proxied && resolved.startsWith('http')) {
+                  el.dataset.proxied = '1';
+                  el.src = getProxiedImageUrl(resolved);
+                }
+              }}
+            />
             <p className="mt-3 text-center text-xs text-white/50">Click anywhere to close</p>
           </div>
         </div>
@@ -5722,19 +5735,25 @@ ${log.stack || 'None'}
                           title="Drag to another category or use dropdowns to change Category or Season"
                         >
                           <img
-                            src={item.url}
+                            src={resolveImageUrl(item.url)}
                             alt={item.name}
                             onError={(e) => {
                               const el = e.currentTarget;
-                              if (item.id && !el.src.includes(`/models/${encodeURIComponent(item.id)}`)) {
-                                el.src = `/models/${encodeURIComponent(item.id)}`;
+                              const assetFallback = `/api/models/asset?id=${encodeURIComponent(item.id)}`;
+                              const pathFallback = `/models/${item.id.split('/').map(encodeURIComponent).join('/')}`;
+                              if (item.id && !el.dataset.triedPath) {
+                                el.dataset.triedPath = '1';
+                                el.src = pathFallback;
+                              } else if (item.id && !el.dataset.triedAsset) {
+                                el.dataset.triedAsset = '1';
+                                el.src = assetFallback;
                               } else {
                                 const parent = el.closest('div');
                                 if (parent) (parent as HTMLElement).style.display = 'none';
                               }
                             }}
                             className="aspect-[3/4] w-full object-cover cursor-pointer"
-                            onClick={() => setLightboxImg(item.url)}
+                            onClick={(e) => setLightboxImg(e.currentTarget.currentSrc || e.currentTarget.src || resolveImageUrl(item.url))}
                           />
 
                           {/* Top Overlay: Category Move & Season Badge */}
