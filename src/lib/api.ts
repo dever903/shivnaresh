@@ -787,6 +787,8 @@ export const api = {
     request<{ ok: boolean; item?: UserGeneration }>(`/api/user/generations/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   permanentDeleteUserGeneration: (id: string) =>
     request<{ ok: boolean }>(`/api/user/generations/${encodeURIComponent(id)}/permanent-delete`, { method: 'POST' }),
+  batchPermanentDeleteBinGenerations: (ids: string[]) =>
+    request<{ ok: boolean; deletedCount: number }>('/api/user/generations/bin/batch-delete', json({ ids })),
   saveUserGeneration: (body: Partial<UserGeneration>) =>
     request<UserGeneration>('/api/user/generations', json(body)),
   updateUserGeneration: (id: string, body: Partial<UserGeneration>) =>

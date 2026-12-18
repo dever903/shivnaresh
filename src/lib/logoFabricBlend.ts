@@ -16,6 +16,7 @@ export interface RenderLogoSlotParams {
   tiltY?: number;
   bend?: number; // -30..30
   fabricBlend?: boolean; // default true
+  surfaceWarp?: boolean; // default true when fabricBlend is true
   autoSkinMask?: boolean; // default false
   cutStrokes?: LogoCutStroke[];
   canvasW: number;
@@ -23,6 +24,64 @@ export interface RenderLogoSlotParams {
 }
 
 const clampByte = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+
+/** Build 2D prefix-sum table (stride w+1) over normalized luminance for O(1) box means */
+export function buildLuminanceIntegral(lum: Float32Array, w: number, h: number): Float64Array {
+  const sw = w + 1;
+  const sat = new Float64Array(sw * (h + 1));
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    const sRow = y * sw;
+    const nRow = (y + 1) * sw;
+    for (let x = 0; x < w; x++) {
+      sat[nRow + x + 1] = lum[row + x] + sat[sRow + x + 1] + sat[nRow + x] - sat[sRow + x];
+    }
+  }
+  return sat;
+}
+
+function sampleBoxMean(sat: Float64Array, w: number, h: number, x: number, y: number, r: number): number {
+  const cx = x < 0 ? 0 : x >= w ? w - 1 : x;
+  const cy = y < 0 ? 0 : y >= h ? h - 1 : y;
+  const x0 = Math.max(0, cx - r);
+  const y0 = Math.max(0, cy - r);
+  const x1 = Math.min(w - 1, cx + r);
+  const y1 = Math.min(h - 1, cy + r);
+  const sw = w + 1;
+  const sum =
+    sat[(y1 + 1) * sw + (x1 + 1)] -
+    sat[y0 * sw + (x1 + 1)] -
+    sat[(y1 + 1) * sw + x0] +
+    sat[y0 * sw + x0];
+  return sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
+}
+
+/** Compute 2-scale smoothed drape/wrinkle displacement (px) and local crease relief */
+export function computeSurfaceWarpAt(
+  sat: Float64Array,
+  w: number,
+  h: number,
+  x: number,
+  y: number,
+  rFine: number,
+  rCoarse: number,
+  warpGain: number,
+  maxDisp: number
+): { dx: number; dy: number; crease: number } {
+  const s1 = 2;
+  const s2 = Math.max(3, Math.round(rCoarse * 0.5));
+  const gx1 = sampleBoxMean(sat, w, h, x + s1, y, rFine) - sampleBoxMean(sat, w, h, x - s1, y, rFine);
+  const gy1 = sampleBoxMean(sat, w, h, x, y + s1, rFine) - sampleBoxMean(sat, w, h, x, y - s1, rFine);
+  const gx2 = sampleBoxMean(sat, w, h, x + s2, y, rCoarse) - sampleBoxMean(sat, w, h, x - s2, y, rCoarse);
+  const gy2 = sampleBoxMean(sat, w, h, x, y + s2, rCoarse) - sampleBoxMean(sat, w, h, x, y - s2, rCoarse);
+
+  const gx = gx1 * 0.6 + gx2 * 0.4;
+  const gy = gy1 * 0.6 + gy2 * 0.4;
+  const dx = Math.max(-maxDisp, Math.min(maxDisp, gx * warpGain));
+  const dy = Math.max(-maxDisp, Math.min(maxDisp, gy * warpGain));
+  const crease = sampleBoxMean(sat, w, h, x, y, rFine) - sampleBoxMean(sat, w, h, x, y, rCoarse);
+  return { dx, dy, crease };
+}
 
 /** Sample border pixels around the logo box to estimate surrounding garment RGB */
 export function estimateBorderFabricColor(data: Uint8ClampedArray, w: number, h: number): [number, number, number] {
@@ -97,6 +156,7 @@ export function renderRealisticLogoSlot({
   tiltY = 1.0,
   bend = 0,
   fabricBlend = true,
+  surfaceWarp = fabricBlend,
   autoSkinMask = false,
   cutStrokes = [],
   canvasW,
@@ -246,34 +306,75 @@ export function renderRealisticLogoSlot({
     }
   }
 
-  // 4. Composite pixel-by-pixel with subtle fold displacement + luminance shading + grain
+  // 4. Composite pixel-by-pixel with 2-scale drape/crease warp + luminance shading + grain
+  const useSurfaceWarp = fabricBlend && surfaceWarp;
   const dispScale = fabricBlend ? Math.min(2.4, Math.max(0.8, logoW / 160)) : 0;
+  const sat = useSurfaceWarp ? buildLuminanceIntegral(lum, boxW, boxH) : null;
+  const rFine = 2;
+  const rCoarse = Math.max(5, Math.min(12, Math.round(Math.min(boxW, boxH) * 0.08)));
+  const warpGain = dispScale * 18;
+  const maxDisp = Math.min(6, Math.max(4, dispScale * 2.5));
+
   for (let y = 0; y < boxH; y++) {
     for (let x = 0; x < boxW; x++) {
       const idx = y * boxW + x;
-      let sx = x;
-      let sy = y;
+      let lr: number;
+      let lg: number;
+      let lb: number;
+      let alpha: number;
+      let crease = 0;
 
-      if (fabricBlend && x > 0 && x < boxW - 1 && y > 0 && y < boxH - 1) {
-        const gx = lum[idx + 1] - lum[idx - 1];
-        const gy = lum[idx + boxW] - lum[idx - boxW];
-        sx = Math.max(0, Math.min(boxW - 1, Math.round(x + gx * dispScale * 4)));
-        sy = Math.max(0, Math.min(boxH - 1, Math.round(y + gy * dispScale * 4)));
+      if (sat) {
+        const warp = computeSurfaceWarpAt(sat, boxW, boxH, x, y, rFine, rCoarse, warpGain, maxDisp);
+        crease = warp.crease;
+        const fx = Math.max(0, Math.min(boxW - 1, x + warp.dx));
+        const fy = Math.max(0, Math.min(boxH - 1, y + warp.dy));
+        const x0 = Math.floor(fx);
+        const y0 = Math.floor(fy);
+        const x1 = Math.min(boxW - 1, x0 + 1);
+        const y1 = Math.min(boxH - 1, y0 + 1);
+        const tx = fx - x0;
+        const ty = fy - y0;
+        const w00 = (1 - tx) * (1 - ty);
+        const w10 = tx * (1 - ty);
+        const w01 = (1 - tx) * ty;
+        const w11 = tx * ty;
+        const i00 = (y0 * boxW + x0) * 4;
+        const i10 = (y0 * boxW + x1) * 4;
+        const i01 = (y1 * boxW + x0) * 4;
+        const i11 = (y1 * boxW + x1) * 4;
+
+        const rawA = lData[i00 + 3] * w00 + lData[i10 + 3] * w10 + lData[i01 + 3] * w01 + lData[i11 + 3] * w11;
+        alpha = (rawA / 255) * 0.96;
+        if (skinAlpha) alpha *= skinAlpha[idx];
+        if (alpha <= 0.01) continue;
+
+        lr = lData[i00] * w00 + lData[i10] * w10 + lData[i01] * w01 + lData[i11] * w11;
+        lg = lData[i00 + 1] * w00 + lData[i10 + 1] * w10 + lData[i01 + 1] * w01 + lData[i11 + 1] * w11;
+        lb = lData[i00 + 2] * w00 + lData[i10 + 2] * w10 + lData[i01 + 2] * w01 + lData[i11 + 2] * w11;
+      } else {
+        let sx = x;
+        let sy = y;
+        if (fabricBlend && x > 0 && x < boxW - 1 && y > 0 && y < boxH - 1) {
+          const gx = lum[idx + 1] - lum[idx - 1];
+          const gy = lum[idx + boxW] - lum[idx - boxW];
+          sx = Math.max(0, Math.min(boxW - 1, Math.round(x + gx * dispScale * 4)));
+          sy = Math.max(0, Math.min(boxH - 1, Math.round(y + gy * dispScale * 4)));
+        }
+        const sIdx = (sy * boxW + sx) * 4;
+        alpha = (lData[sIdx + 3] / 255) * 0.96;
+        if (skinAlpha) alpha *= skinAlpha[idx];
+        if (alpha <= 0.01) continue;
+
+        lr = lData[sIdx];
+        lg = lData[sIdx + 1];
+        lb = lData[sIdx + 2];
       }
 
-      const sIdx = (sy * boxW + sx) * 4;
-      let alpha = (lData[sIdx + 3] / 255) * 0.96;
-      if (skinAlpha) alpha *= skinAlpha[idx];
-      if (alpha <= 0.01) continue;
-
-      let lr = lData[sIdx];
-      let lg = lData[sIdx + 1];
-      let lb = lData[sIdx + 2];
       const p = idx * 4;
-
       if (fabricBlend) {
         const localLum = lum[idx];
-        const delta = localLum - meanLum;
+        const delta = localLum - meanLum + crease * 0.35;
         const logoLum = (0.2126 * lr + 0.7152 * lg + 0.0722 * lb) / 255;
         if (logoLum < 0.25) {
           // Dark/black logo: lift bright fabric folds subtly so creases stay visible

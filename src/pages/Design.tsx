@@ -2513,6 +2513,9 @@ function MySetsPanel({
   const [restoringBinId, setRestoringBinId] = useState('');
   const [confirmPermDeleteId, setConfirmPermDeleteId] = useState('');
   const [permDeletingId, setPermDeletingId] = useState('');
+  const [selectedBinIds, setSelectedBinIds] = useState<string[]>([]);
+  const [batchBinAction, setBatchBinAction] = useState<'restore' | 'delete' | ''>('');
+  const [confirmBatchBinDelete, setConfirmBatchBinDelete] = useState(false);
   const [draggedGenId, setDraggedGenId] = useState<string | null>(null);
   const [customGenOrder, setCustomGenOrder] = useState<string[]>(() => {
     try {
@@ -2810,6 +2813,7 @@ function MySetsPanel({
     try {
       await api.permanentDeleteUserGeneration(id);
       setBinGenerations((prev) => prev.filter((g) => g.id !== id));
+      setSelectedBinIds((prev) => prev.filter((x) => x !== id));
       setConfirmPermDeleteId('');
       setFolderActionNotice('✓ Permanently deleted');
       setTimeout(() => setFolderActionNotice(''), 3000);
@@ -2817,6 +2821,80 @@ function MySetsPanel({
       setError(err?.message || 'Could not permanently delete item');
     } finally {
       setPermDeletingId('');
+    }
+  }
+
+  async function handleBatchRestoreBin() {
+    if (selectedBinIds.length === 0 || batchBinAction) return;
+    setBatchBinAction('restore');
+    const idsToRestore = [...selectedBinIds];
+    const restoredItems: UserGeneration[] = [];
+    const failedIds: string[] = [];
+    try {
+      for (const id of idsToRestore) {
+        try {
+          const res = await api.restoreUserGeneration(id);
+          if (res?.item) restoredItems.push(normalizeGen(res.item));
+        } catch {
+          failedIds.push(id);
+        }
+      }
+      const succeededIds = new Set(idsToRestore.filter((id) => !failedIds.includes(id)));
+      setBinGenerations((prev) => prev.filter((g) => !succeededIds.has(g.id)));
+      setSelectedBinIds(failedIds);
+      if (restoredItems.length > 0) {
+        onAddGenerations?.(restoredItems);
+      }
+      if (succeededIds.size > 0) {
+        refreshGenerations();
+        setFolderActionNotice(`✓ Restored ${succeededIds.size} item${succeededIds.size === 1 ? '' : 's'} to My Sets`);
+        setTimeout(() => setFolderActionNotice(''), 3000);
+      }
+      if (failedIds.length > 0) {
+        setError(`Could not restore ${failedIds.length} item(s).`);
+      }
+    } finally {
+      setBatchBinAction('');
+    }
+  }
+
+  async function handleBatchPermanentDeleteBin() {
+    if (selectedBinIds.length === 0 || batchBinAction) return;
+    setBatchBinAction('delete');
+    const idsToDelete = [...selectedBinIds];
+    const CHUNK_SIZE = 50;
+    const deletedSet = new Set<string>();
+    const failedIds: string[] = [];
+    try {
+      for (let i = 0; i < idsToDelete.length; i += CHUNK_SIZE) {
+        const chunk = idsToDelete.slice(i, i + CHUNK_SIZE);
+        try {
+          await api.batchPermanentDeleteBinGenerations(chunk);
+          chunk.forEach((id) => deletedSet.add(id));
+        } catch {
+          // Fallback to per-item delete if batch endpoint is unavailable
+          for (const id of chunk) {
+            try {
+              await api.permanentDeleteUserGeneration(id);
+              deletedSet.add(id);
+            } catch {
+              failedIds.push(id);
+            }
+          }
+        }
+      }
+      setBinGenerations((prev) => prev.filter((g) => !deletedSet.has(g.id)));
+      setSelectedBinIds(failedIds);
+      setConfirmBatchBinDelete(false);
+      if (deletedSet.size > 0) {
+        setFolderActionNotice(`✓ Permanently deleted ${deletedSet.size} item${deletedSet.size === 1 ? '' : 's'}`);
+        setTimeout(() => setFolderActionNotice(''), 3000);
+      }
+      if (failedIds.length > 0) {
+        setError(`Could not permanently delete ${failedIds.length} item(s).`);
+      }
+    } finally {
+      setBatchBinAction('');
     }
   }
 
@@ -4023,13 +4101,77 @@ function MySetsPanel({
           {/* Section D: User Recycle Bin */}
           {filter === 'bin' && (
             <div>
-              <div className="flex items-center justify-between gap-2 mb-4">
+              <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
                 <div className="flex items-center gap-2">
                   <Trash2 className="h-4 w-4 text-red-400" />
                   <h3 className="text-xs font-semibold uppercase tracking-wider">
                     Recycle Bin ({binGenerations.length})
                   </h3>
                 </div>
+                {binGenerations.length > 0 && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={Boolean(batchBinAction)}
+                      onClick={() => {
+                        setConfirmBatchBinDelete(false);
+                        if (selectedBinIds.length === binGenerations.length) {
+                          setSelectedBinIds([]);
+                        } else {
+                          setSelectedBinIds(binGenerations.map((g) => g.id));
+                        }
+                      }}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${
+                        isLight ? 'border-gray-300 bg-white text-gray-800 hover:bg-gray-50' : 'border-white/15 bg-white/5 text-white/85 hover:bg-white/10'
+                      }`}
+                    >
+                      {selectedBinIds.length === binGenerations.length ? 'Deselect All' : 'Select All'}
+                    </button>
+                    {selectedBinIds.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={Boolean(batchBinAction)}
+                          onClick={() => void handleBatchRestoreBin()}
+                          className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                        >
+                          {batchBinAction === 'restore' ? 'Restoring…' : `Restore Selected (${selectedBinIds.length})`}
+                        </button>
+                        {confirmBatchBinDelete ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={Boolean(batchBinAction)}
+                              onClick={() => void handleBatchPermanentDeleteBin()}
+                              className="rounded-lg bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                            >
+                              {batchBinAction === 'delete' ? 'Deleting…' : `Confirm Delete (${selectedBinIds.length})`}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(batchBinAction)}
+                              onClick={() => setConfirmBatchBinDelete(false)}
+                              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                                isLight ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50' : 'border-white/15 text-white/80 hover:bg-white/10'
+                              }`}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(batchBinAction)}
+                            onClick={() => setConfirmBatchBinDelete(true)}
+                            className="rounded-lg border border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20 px-3 py-1.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                          >
+                            Delete Forever ({selectedBinIds.length})
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
               {loadingBin && binGenerations.length === 0 ? (
                 <div className="py-16 text-center text-sm opacity-50 flex flex-col items-center justify-center gap-3">
@@ -4055,6 +4197,23 @@ function MySetsPanel({
                       >
                         <div>
                           <div className="relative rounded-xl overflow-hidden bg-black/60 aspect-[4/5]">
+                            <label
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute top-2 left-2 z-10 flex items-center justify-center h-5 w-5 rounded bg-black/70 border border-white/40 cursor-pointer transition hover:bg-black"
+                              title="Select for batch restore or permanent delete"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selectedBinIds.includes(gen.id)}
+                                onChange={(e) => {
+                                  setConfirmBatchBinDelete(false);
+                                  setSelectedBinIds((prev) =>
+                                    e.target.checked ? [...prev, gen.id] : prev.filter((id) => id !== gen.id)
+                                  );
+                                }}
+                                className="h-3 w-3 accent-[#e5373f] cursor-pointer"
+                              />
+                            </label>
                             {primary && !brokenImgIds[gen.id] ? (
                               <img
                                 src={getThumbnailUrl(primary, 480)}
@@ -8051,6 +8210,7 @@ const [extraLogoColor, setExtraLogoColor] = useState<string>('');
 // Realistic fabric integration, curve bend, auto hand cut & manual Cut Logo Brush
 const [fabricBlendEnabled, setFabricBlendEnabled] = useState<boolean>(true);
 const [autoSkinMaskEnabled, setAutoSkinMaskEnabled] = useState<boolean>(false);
+const [surfaceWarpEnabled, setSurfaceWarpEnabled] = useState<boolean>(true);
 const [hdLogoBend, setHdLogoBend] = useState<number>(0);
 const [isLogoCutMode, setIsLogoCutMode] = useState<boolean>(false);
 const [logoCutBrushSize, setLogoCutBrushSize] = useState<number>(1.8);
@@ -8252,6 +8412,244 @@ const [pantLogoAngle, setPantLogoAngle] = useState<number>(() => {
 });
 const [pantLogoPerspective, setPantLogoPerspective] = useState<number>(1.0);
 const [pantLogoTiltY, setPantLogoTiltY] = useState<number>(1.0);
+
+type LogoSlotSnapshot = {
+  scale: number;
+  x: number;
+  y: number;
+  angle: number;
+  persp: number;
+  tiltY: number;
+  style: LogoStyle;
+  color: string;
+};
+
+type LogoAnglePreset = {
+  id: string;
+  name: string;
+  builtIn?: boolean;
+  chest: LogoSlotSnapshot;
+  pant: LogoSlotSnapshot;
+  back: LogoSlotSnapshot;
+  extra: LogoSlotSnapshot;
+  hdLogoBend: number;
+  fabricBlendEnabled: boolean;
+  autoSkinMaskEnabled: boolean;
+  surfaceWarpEnabled: boolean;
+  hdLogoColor: string;
+};
+
+const LOGO_ANGLE_PRESETS_KEY = 'shivnaresh_logo_angle_presets_v1';
+
+const DEFAULT_LOGO_ANGLE_PRESETS: LogoAnglePreset[] = [
+  {
+    id: 'front',
+    name: 'Front',
+    builtIn: true,
+    chest: { scale: 48, x: 43.5, y: 20.5, angle: -2.5, persp: 1.0, tiltY: 1.0, style: 'classic', color: '' },
+    pant: { scale: 36, x: 63, y: 61, angle: -1.0, persp: 1.0, tiltY: 1.0, style: 'modern', color: '' },
+    back: { scale: 56, x: 50, y: 26, angle: 0, persp: 1.0, tiltY: 1.0, style: 'embroidered', color: '' },
+    extra: { scale: 34, x: 20, y: 26, angle: 0, persp: 1.0, tiltY: 1.0, style: 'modern', color: '' },
+    hdLogoBend: 0,
+    fabricBlendEnabled: true,
+    autoSkinMaskEnabled: false,
+    surfaceWarpEnabled: true,
+    hdLogoColor: '#ffffff',
+  },
+  {
+    id: 'left',
+    name: 'Left Angle',
+    builtIn: true,
+    chest: { scale: 44, x: 41.0, y: 21.0, angle: -4.0, persp: 0.78, tiltY: 1.0, style: 'classic', color: '' },
+    pant: { scale: 34, x: 60, y: 61, angle: -3.0, persp: 0.82, tiltY: 1.0, style: 'modern', color: '' },
+    back: { scale: 52, x: 46, y: 26, angle: -2.0, persp: 0.8, tiltY: 1.0, style: 'embroidered', color: '' },
+    extra: { scale: 32, x: 24, y: 27, angle: -3.0, persp: 0.8, tiltY: 1.0, style: 'modern', color: '' },
+    hdLogoBend: 2,
+    fabricBlendEnabled: true,
+    autoSkinMaskEnabled: false,
+    surfaceWarpEnabled: true,
+    hdLogoColor: '#ffffff',
+  },
+  {
+    id: 'right',
+    name: 'Right Angle',
+    builtIn: true,
+    chest: { scale: 44, x: 56.5, y: 21.0, angle: 4.0, persp: 0.78, tiltY: 1.0, style: 'classic', color: '' },
+    pant: { scale: 34, x: 40, y: 61, angle: 3.0, persp: 0.82, tiltY: 1.0, style: 'modern', color: '' },
+    back: { scale: 52, x: 54, y: 26, angle: 2.0, persp: 0.8, tiltY: 1.0, style: 'embroidered', color: '' },
+    extra: { scale: 32, x: 76, y: 27, angle: 3.0, persp: 0.8, tiltY: 1.0, style: 'modern', color: '' },
+    hdLogoBend: -2,
+    fabricBlendEnabled: true,
+    autoSkinMaskEnabled: false,
+    surfaceWarpEnabled: true,
+    hdLogoColor: '#ffffff',
+  },
+  {
+    id: 'sports',
+    name: 'Sports / Action',
+    builtIn: true,
+    chest: { scale: 46, x: 44.5, y: 21.5, angle: -5.0, persp: 0.88, tiltY: 0.94, style: 'classic', color: '' },
+    pant: { scale: 36, x: 62, y: 59, angle: -4.0, persp: 0.9, tiltY: 0.95, style: 'modern', color: '' },
+    back: { scale: 54, x: 50, y: 25, angle: -2.0, persp: 0.9, tiltY: 0.95, style: 'embroidered', color: '' },
+    extra: { scale: 34, x: 22, y: 27, angle: -4.0, persp: 0.88, tiltY: 0.95, style: 'modern', color: '' },
+    hdLogoBend: 4,
+    fabricBlendEnabled: true,
+    autoSkinMaskEnabled: true,
+    surfaceWarpEnabled: true,
+    hdLogoColor: '#ffffff',
+  },
+];
+
+const [logoAnglePresets, setLogoAnglePresets] = useState<LogoAnglePreset[]>(() => {
+  try {
+    const raw = localStorage.getItem(LOGO_ANGLE_PRESETS_KEY);
+    if (!raw) return DEFAULT_LOGO_ANGLE_PRESETS;
+    const parsed = JSON.parse(raw) as LogoAnglePreset[];
+    if (!Array.isArray(parsed)) return DEFAULT_LOGO_ANGLE_PRESETS;
+    const byId = new Map(parsed.map((p) => [p.id, p]));
+    const mergedBuiltIns = DEFAULT_LOGO_ANGLE_PRESETS.map((def) => {
+      const saved = byId.get(def.id);
+      return saved ? { ...def, ...saved, id: def.id, name: def.name, builtIn: true } : def;
+    });
+    const customOnly = parsed.filter((p) => p && !p.builtIn && !DEFAULT_LOGO_ANGLE_PRESETS.some((d) => d.id === p.id));
+    return [...mergedBuiltIns, ...customOnly];
+  } catch {
+    return DEFAULT_LOGO_ANGLE_PRESETS;
+  }
+});
+const [activeAnglePresetId, setActiveAnglePresetId] = useState<string>('');
+const [isSavingCustomAngle, setIsSavingCustomAngle] = useState(false);
+const [customAngleName, setCustomAngleName] = useState('');
+const [savedAngleFlashId, setSavedAngleFlashId] = useState('');
+
+const persistLogoAnglePresets = (next: LogoAnglePreset[]) => {
+  setLogoAnglePresets(next);
+  try {
+    localStorage.setItem(LOGO_ANGLE_PRESETS_KEY, JSON.stringify(next));
+  } catch { }
+};
+
+const captureCurrentLogoSnapshot = () => ({
+  chest: {
+    scale: hdLogoScale,
+    x: hdLogoX,
+    y: hdLogoY,
+    angle: hdLogoAngle,
+    persp: hdLogoPerspective,
+    tiltY: hdLogoTiltY,
+    style: chestLogoStyle,
+    color: chestLogoColor,
+  },
+  pant: {
+    scale: pantLogoScale,
+    x: pantLogoX,
+    y: pantLogoY,
+    angle: pantLogoAngle,
+    persp: pantLogoPerspective,
+    tiltY: pantLogoTiltY,
+    style: pantLogoStyle,
+    color: pantLogoColor,
+  },
+  back: {
+    scale: backLogoScale,
+    x: backLogoX,
+    y: backLogoY,
+    angle: backLogoAngle,
+    persp: backLogoPerspective,
+    tiltY: backLogoTiltY,
+    style: backLogoStyle,
+    color: backLogoColor,
+  },
+  extra: {
+    scale: extraLogoScale,
+    x: extraLogoX,
+    y: extraLogoY,
+    angle: extraLogoAngle,
+    persp: extraLogoPerspective,
+    tiltY: extraLogoTiltY,
+    style: extraLogoStyle,
+    color: extraLogoColor,
+  },
+  hdLogoBend,
+  fabricBlendEnabled,
+  autoSkinMaskEnabled,
+  surfaceWarpEnabled,
+  hdLogoColor,
+});
+
+const applyLogoAnglePreset = (preset: LogoAnglePreset) => {
+  updateChestScale(preset.chest.scale);
+  updateChestX(preset.chest.x);
+  updateChestY(preset.chest.y);
+  updateChestAngle(preset.chest.angle);
+  setHdLogoPerspective(preset.chest.persp);
+  setHdLogoTiltY(preset.chest.tiltY);
+  setChestLogoStyle(preset.chest.style);
+  setChestLogoColor(preset.chest.color);
+
+  updatePantScale(preset.pant.scale);
+  updatePantX(preset.pant.x);
+  updatePantY(preset.pant.y);
+  updatePantAngle(preset.pant.angle);
+  setPantLogoPerspective(preset.pant.persp);
+  setPantLogoTiltY(preset.pant.tiltY);
+  setPantLogoStyle(preset.pant.style);
+  setPantLogoColor(preset.pant.color);
+
+  updateBackScale(preset.back.scale);
+  updateBackX(preset.back.x);
+  updateBackY(preset.back.y);
+  updateBackAngle(preset.back.angle);
+  setBackLogoPerspective(preset.back.persp);
+  setBackLogoTiltY(preset.back.tiltY);
+  setBackLogoStyle(preset.back.style);
+  setBackLogoColor(preset.back.color);
+
+  updateExtraScale(preset.extra.scale);
+  updateExtraX(preset.extra.x);
+  updateExtraY(preset.extra.y);
+  updateExtraAngle(preset.extra.angle);
+  setExtraLogoPerspective(preset.extra.persp);
+  setExtraLogoTiltY(preset.extra.tiltY);
+  setExtraLogoStyle(preset.extra.style);
+  setExtraLogoColor(preset.extra.color);
+
+  setHdLogoBend(preset.hdLogoBend);
+  setFabricBlendEnabled(preset.fabricBlendEnabled);
+  setAutoSkinMaskEnabled(preset.autoSkinMaskEnabled);
+  setSurfaceWarpEnabled(preset.surfaceWarpEnabled);
+  if (preset.hdLogoColor) setHdLogoColor(preset.hdLogoColor);
+
+  setActiveAnglePresetId(preset.id);
+  setIsOptionBDirty(true);
+};
+
+const saveLogoAnglePreset = (targetId: string, newCustomName?: string) => {
+  const snap = captureCurrentLogoSnapshot();
+  const existing = logoAnglePresets.find((p) => p.id === targetId);
+  let next: LogoAnglePreset[];
+  let savedId = targetId;
+  if (existing) {
+    next = logoAnglePresets.map((p) => (p.id === targetId ? { ...p, ...snap } : p));
+  } else {
+    const cleanName = (newCustomName || '').trim();
+    if (!cleanName) return;
+    savedId = `custom_${Date.now()}`;
+    next = [...logoAnglePresets, { id: savedId, name: cleanName, builtIn: false, ...snap }];
+  }
+  persistLogoAnglePresets(next);
+  setActiveAnglePresetId(savedId);
+  setIsSavingCustomAngle(false);
+  setCustomAngleName('');
+  setSavedAngleFlashId(savedId);
+  setTimeout(() => setSavedAngleFlashId((cur) => (cur === savedId ? '' : cur)), 1600);
+};
+
+const deleteCustomAnglePreset = (id: string) => {
+  const next = logoAnglePresets.filter((p) => p.id !== id || p.builtIn);
+  persistLogoAnglePresets(next);
+  if (activeAnglePresetId === id) setActiveAnglePresetId('');
+};
 
 const autoSaveTriggerRef = useRef<((img?: string, label?: string) => void) | null>(null);
 const logoStorageTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -10507,6 +10905,7 @@ async function stampHdLogoOntoImage(
       bend: hdLogoBend,
       fabricBlend: fabricBlendEnabled,
       autoSkinMask: autoSkinMaskEnabled,
+      surfaceWarp: surfaceWarpEnabled,
       cutStrokes: logoCutStrokes,
       canvasW: canvas.width,
       canvasH: canvas.height,
@@ -13081,6 +13480,134 @@ return (
 
                 {/* 3. Positioning & Calibration for Active Slot */}
                 <div className="space-y-2">
+                  {/* Angle Memory Presets (localStorage-persisted across images) */}
+                  <div className={`p-2 rounded-xl border space-y-1.5 ${isLight ? 'border-gray-200 bg-gray-50/80' : 'border-white/10 bg-black/30'}`}>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
+                        Angle Memory
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {activeAnglePresetId && (
+                          <button
+                            type="button"
+                            onClick={() => saveLogoAnglePreset(activeAnglePresetId)}
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
+                              savedAngleFlashId === activeAnglePresetId
+                                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400'
+                                : isLight
+                                  ? 'border-gray-300 bg-white text-gray-800 hover:bg-gray-100'
+                                  : 'border-white/20 bg-white/5 text-white/85 hover:bg-white/10'
+                            }`}
+                            title="Overwrite the active angle preset with the current logo placement & style"
+                          >
+                            {savedAngleFlashId === activeAnglePresetId ? 'Saved' : 'Save Position'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setIsSavingCustomAngle((v) => !v)}
+                          className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
+                            isSavingCustomAngle
+                              ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                              : isLight
+                                ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                                : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/10'
+                          }`}
+                        >
+                          {isSavingCustomAngle ? 'Close' : '+ Custom'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {logoAnglePresets.map((preset) => {
+                        const isActive = activeAnglePresetId === preset.id;
+                        return (
+                          <div
+                            key={preset.id}
+                            className={`inline-flex items-center rounded-lg border text-[10px] font-semibold transition ${
+                              isActive
+                                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                                : isLight
+                                  ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                                  : 'border-white/15 bg-white/5 text-white/80 hover:bg-white/10'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => applyLogoAnglePreset(preset)}
+                              className="px-2 py-1 cursor-pointer"
+                              title={`Apply "${preset.name}" position & style`}
+                            >
+                              {preset.name}
+                            </button>
+                            {!preset.builtIn && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  deleteCustomAnglePreset(preset.id);
+                                }}
+                                className="pr-1.5 pl-0.5 py-1 text-[10px] opacity-55 hover:opacity-100 hover:text-red-400 cursor-pointer"
+                                title={`Delete "${preset.name}"`}
+                                aria-label={`Delete ${preset.name}`}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {isSavingCustomAngle && (
+                      <div className="pt-1.5 border-t border-white/10 space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={customAngleName}
+                            onChange={(e) => setCustomAngleName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && customAngleName.trim()) {
+                                saveLogoAnglePreset('', customAngleName);
+                              }
+                            }}
+                            placeholder="New angle name (e.g. 3/4 Walk)"
+                            className={`flex-1 rounded-md border px-2 py-1 text-[10px] outline-none ${
+                              isLight
+                                ? 'border-gray-300 bg-white text-gray-800'
+                                : 'border-white/15 bg-black/40 text-white placeholder:text-white/35'
+                            }`}
+                            maxLength={32}
+                          />
+                          <button
+                            type="button"
+                            disabled={!customAngleName.trim()}
+                            onClick={() => saveLogoAnglePreset('', customAngleName)}
+                            className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer disabled:opacity-40"
+                          >
+                            Save Custom Angle
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1 flex-wrap text-[9px]">
+                          <span className="opacity-50 mr-0.5">Or update slot:</span>
+                          {logoAnglePresets.filter((p) => p.builtIn).map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => saveLogoAnglePreset(p.id)}
+                              className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                                isLight ? 'border-gray-300 hover:bg-gray-100 text-gray-700' : 'border-white/15 hover:bg-white/10 text-white/75'
+                              }`}
+                            >
+                              {p.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/60'}`}>
                       {activeLogoTarget.toUpperCase()} Position Presets:
@@ -13320,7 +13847,7 @@ return (
                         <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
                           Fabric Integration &amp; Occlusion Cut
                         </span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
                             onClick={() => { setFabricBlendEnabled((v) => !v); setIsOptionBDirty(true); }}
@@ -13331,6 +13858,17 @@ return (
                             title="Warp and shade logo into underlying garment folds on save"
                           >
                             Fabric Blend: {fabricBlendEnabled ? 'ON' : 'OFF'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setSurfaceWarpEnabled((v) => !v); setIsOptionBDirty(true); }}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${surfaceWarpEnabled
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : isLight ? 'bg-white text-gray-700 border-gray-300' : 'bg-white/5 text-white/60 border-white/15'
+                            }`}
+                            title="Conform logo to subtle fabric wrinkles and folds"
+                          >
+                            Surface Warp: {surfaceWarpEnabled ? 'ON' : 'OFF'}
                           </button>
                           <button
                             type="button"

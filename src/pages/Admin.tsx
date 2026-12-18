@@ -4060,10 +4060,12 @@ ${log.stack || 'None'}
           <button
             type="button"
             onClick={() => void loadUsers()}
-            className={`rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors ${isLight ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100' : 'border-white/15 bg-white/5 text-white/70 hover:text-white'
+            disabled={usersLoading}
+            className={`flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${isLight ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100' : 'border-white/15 bg-white/5 text-white/70 hover:text-white'
               }`}
           >
-            Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+            <span>Refresh Users</span>
           </button>
         </div>
       </div>

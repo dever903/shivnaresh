@@ -6674,6 +6674,91 @@ const handlePermanentDeleteUserGeneration = async (req, res) => {
 app.delete('/api/user/generations/:id/permanent', auth.requireUser, handlePermanentDeleteUserGeneration);
 app.post('/api/user/generations/:id/permanent-delete', auth.requireUser, handlePermanentDeleteUserGeneration);
 
+app.post('/api/user/generations/bin/batch-delete', auth.requireUser, async (req, res) => {
+  try {
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 50) {
+      return res.status(400).json({
+        error: 'invalid_ids',
+        message: 'ids must be a non-empty array of at most 50 string IDs.',
+      });
+    }
+    const cleanIds = [];
+    for (const v of rawIds) {
+      if (typeof v !== 'string' || !v.trim()) {
+        return res.status(400).json({
+          error: 'invalid_ids',
+          message: 'Every id must be a non-empty string.',
+        });
+      }
+      cleanIds.push(v.trim());
+    }
+    const uniqueIds = [...new Set(cleanIds)];
+    const idSet = new Set(uniqueIds);
+    const isAdmin = Boolean(req.user?.isAdmin || req.user?.role === 'admin');
+    const canDeleteDoc = (doc) => isAdmin || isGenerationOwner(doc, req.user);
+    const isInBin = (doc) => Boolean(doc && (doc.deleted === true || doc.isDeleted === true));
+
+    const db = await getMongoDb();
+    const idFilter = buildGenerationIdFilter(uniqueIds);
+    const binFilter = { $or: [{ deleted: true }, { isDeleted: true }] };
+
+    let dbDocs = [];
+    if (db) {
+      dbDocs = await db
+        .collection('generations')
+        .find({ $and: [idFilter, binFilter] })
+        .toArray()
+        .catch(() => []);
+    }
+
+    const list = await readGenerations();
+    const matchesId = (g) =>
+      idSet.has(String(g?.id || '')) ||
+      (g?.jobId && idSet.has(String(g.jobId))) ||
+      (g?._id && idSet.has(String(g._id)));
+    const localDocs = list.filter((g) => isInBin(g) && matchesId(g));
+
+    for (const doc of [...dbDocs, ...localDocs]) {
+      if (!canDeleteDoc(doc)) {
+        return res.status(403).json({
+          error: 'forbidden',
+          message: 'You do not have permission to permanently delete one or more items.',
+        });
+      }
+    }
+
+    await Promise.allSettled([...dbDocs, ...localDocs].map((g) => cleanupGenerationMedia(g, db)));
+
+    let dbDeletedCount = 0;
+    if (db && dbDocs.length > 0) {
+      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const dbFilter = ownerFilter ? { $and: [idFilter, binFilter, ownerFilter] } : { $and: [idFilter, binFilter] };
+      const delRes = await db.collection('generations').deleteMany(dbFilter).catch((err) => {
+        console.warn('[generations/bin/batch-delete] MongoDB delete error:', err.message);
+        return null;
+      });
+      if (delRes) {
+        dbDeletedCount = delRes.deletedCount || 0;
+      }
+    }
+
+    const filtered = list.filter((g) => !(isInBin(g) && matchesId(g) && canDeleteDoc(g)));
+    const localDeletedCount = list.length - filtered.length;
+    if (localDeletedCount > 0) {
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => {});
+    }
+    cachedGenerations = { items: null, time: 0 };
+
+    res.json({
+      ok: true,
+      deletedCount: Math.max(dbDeletedCount, localDeletedCount),
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'batch_permanent_delete_failed', message: error.message });
+  }
+});
+
 app.post('/api/user/generations/batch-delete', auth.requireUser, async (req, res) => {
   try {
     const { ids } = req.body || {};
