@@ -9131,9 +9131,22 @@ ${log.stack || 'None'}
           </div>
           {storageStats?.cloudinary?.configured && !storageStats.cloudinary.error && (
             <>
+              {storageStats.cloudinary.cutoffActive && (
+                <div className="mb-3 rounded-xl border border-red-500/40 bg-red-500/15 px-3.5 py-2.5 text-xs font-medium text-red-200">
+                  <span className="font-bold text-red-300">Auto-Cutoff Guard Active:</span> Cloudinary usage reached{' '}
+                  {(storageStats.cloudinary.creditsUsed ?? 0).toFixed(2)} / {storageStats.cloudinary.creditsLimit ?? 25} credits
+                  (limit: {storageStats.cloudinary.cutoffThreshold ?? 23}). New uploads are temporarily routed to ImgBB at full quality
+                  and will automatically sync back to Cloudinary once credits renew.
+                </div>
+              )}
+              {(storageStats.cloudinary.pendingCutoffSyncCount ?? 0) > 0 && (
+                <div className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-[11px] text-amber-200">
+                  {storageStats.cloudinary.pendingCutoffSyncCount} cutoff-period ImgBB image(s) queued — they automatically move back to Cloudinary as soon as credits drop below {storageStats.cloudinary.cutoffThreshold ?? 23}.
+                </div>
+              )}
               <div className={`h-3 w-full overflow-hidden rounded-full ${isLight ? 'bg-gray-200' : 'bg-white/10'}`}>
                 <div
-                  className={`h-full rounded-full transition-all duration-300 ${(storageStats.cloudinary.creditsPercent ?? 0) >= 90 ? 'bg-red-500' : (storageStats.cloudinary.creditsPercent ?? 0) >= 75 ? 'bg-amber-500' : 'bg-sky-500'}`}
+                  className={`h-full rounded-full transition-all duration-300 ${(storageStats.cloudinary.cutoffActive || (storageStats.cloudinary.creditsPercent ?? 0) >= 90) ? 'bg-red-500' : (storageStats.cloudinary.creditsPercent ?? 0) >= 75 ? 'bg-amber-500' : 'bg-sky-500'}`}
                   style={{ width: `${Math.min(100, Math.max(0, storageStats.cloudinary.creditsPercent ?? 0))}%` }}
                 />
               </div>

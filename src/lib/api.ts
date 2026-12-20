@@ -56,6 +56,9 @@ export type AdminStorageStats = {
     storageMB?: number;
     bandwidthMB?: number;
     transformations?: number;
+    cutoffActive?: boolean;
+    cutoffThreshold?: number;
+    pendingCutoffSyncCount?: number;
     reason?: string;
     error?: string;
   };
@@ -562,7 +565,7 @@ export function resolveImageUrl(url: string | null | undefined): string {
  * Returns a lightweight Cloudinary thumbnail URL for card grids (`f_auto,q_auto,w_<width>`),
  * leaving non-Cloudinary URLs and full-res download/studio paths untouched.
  */
-export function getThumbnailUrl(url: string | null | undefined, width = 480): string {
+export function getThumbnailUrl(url: string | null | undefined, width = 900): string {
   const resolved = resolveImageUrl(url);
   if (!resolved || !resolved.includes('res.cloudinary.com') || !resolved.includes('/image/upload/')) {
     return resolved;
@@ -570,7 +573,8 @@ export function getThumbnailUrl(url: string | null | undefined, width = 480): st
   if (/\/image\/upload\/[^/]*(w_|f_auto|q_auto|c_)/.test(resolved)) {
     return resolved;
   }
-  return resolved.replace('/image/upload/', `/image/upload/f_auto,q_auto,w_${width},c_limit/`);
+  const safeWidth = Math.max(width, 900);
+  return resolved.replace('/image/upload/', `/image/upload/f_auto,q_auto:best,w_${safeWidth},c_limit/`);
 }
 
 async function request<T>(url: string, init?: RequestInit, retries = 4): Promise<T> {

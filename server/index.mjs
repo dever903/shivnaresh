@@ -892,8 +892,161 @@ async function getCloudinaryConfig() {
   return { configured, cloudName, apiKey, apiSecret, reason };
 }
 
-/** Upload an image to Cloudinary; falls back to local disk only when not on Vercel (zero hosted_assets bloat) */
-async function uploadToCloudinary(dataUrl, userId, kind) {
+const CLOUDINARY_CUTOFF_CREDITS = 23;
+const CLOUDINARY_USAGE_CACHE_MS = 60 * 1000;
+let cloudinaryUsageCache = { fetchedAt: 0, data: null };
+let cutoffSyncRunning = false;
+
+async function getCloudinaryUsageStatus(forceRefresh = false) {
+  const cdnCfg = await getCloudinaryConfig();
+  if (!cdnCfg.configured) {
+    return {
+      configured: false,
+      cloudName: cdnCfg.cloudName || '',
+      reason: cdnCfg.reason || 'Missing Cloudinary configuration',
+      cutoffActive: false,
+      cutoffThreshold: CLOUDINARY_CUTOFF_CREDITS,
+    };
+  }
+  const now = Date.now();
+  if (!forceRefresh && cloudinaryUsageCache.data && now - cloudinaryUsageCache.fetchedAt < CLOUDINARY_USAGE_CACHE_MS) {
+    return cloudinaryUsageCache.data;
+  }
+  try {
+    const authHeader = 'Basic ' + Buffer.from(`${cdnCfg.apiKey}:${cdnCfg.apiSecret}`).toString('base64');
+    const uRes = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cdnCfg.cloudName)}/usage`, {
+      headers: { Authorization: authHeader },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (uRes.ok) {
+      const u = await uRes.json().catch(() => ({}));
+      const creditsUsed = Number(u.credits?.usage ?? 0);
+      const creditsLimit = Number(u.credits?.limit ?? 25);
+      const storageMB = Number(((u.storage?.usage ?? 0) / (1024 * 1024)).toFixed(2));
+      const bandwidthMB = Number(((u.bandwidth?.usage ?? 0) / (1024 * 1024)).toFixed(2));
+      const transformations = Number(u.transformations?.usage ?? 0);
+      const cutoffActive = creditsUsed >= CLOUDINARY_CUTOFF_CREDITS;
+      const result = {
+        configured: true,
+        cloudName: cdnCfg.cloudName,
+        plan: u.plan || 'Free',
+        creditsUsed: Number(creditsUsed.toFixed(2)),
+        creditsLimit,
+        creditsPercent: creditsLimit > 0 ? Number(Math.min(100, (creditsUsed / creditsLimit) * 100).toFixed(1)) : 0,
+        storageMB,
+        bandwidthMB,
+        transformations,
+        cutoffActive,
+        cutoffThreshold: CLOUDINARY_CUTOFF_CREDITS,
+      };
+      cloudinaryUsageCache = { fetchedAt: now, data: result };
+      if (!cutoffActive) {
+        void syncCutoffImgbbToCloudinary();
+      }
+      return result;
+    }
+    const errRes = {
+      configured: true,
+      cloudName: cdnCfg.cloudName,
+      error: `HTTP ${uRes.status}`,
+      reason: `Cloudinary usage check failed (HTTP ${uRes.status})`,
+      cutoffActive: false,
+      cutoffThreshold: CLOUDINARY_CUTOFF_CREDITS,
+    };
+    cloudinaryUsageCache = { fetchedAt: now, data: errRes };
+    return errRes;
+  } catch (cErr) {
+    return {
+      configured: true,
+      cloudName: cdnCfg.cloudName,
+      error: String(cErr?.message || 'Usage fetch failed'),
+      reason: String(cErr?.message || 'Usage fetch failed'),
+      cutoffActive: false,
+      cutoffThreshold: CLOUDINARY_CUTOFF_CREDITS,
+    };
+  }
+}
+
+async function uploadBufferToImgbbFallback(trimmed, kind) {
+  try {
+    let buffer = null;
+    if (trimmed.startsWith('data:')) {
+      const m = /^data:image\/[^;]+;base64,(.*)$/is.exec(trimmed);
+      if (m) buffer = Buffer.from(m[1].replace(/\s+/g, ''), 'base64');
+    } else if (/^https?:\/\//i.test(trimmed)) {
+      const r = await fetch(trimmed, { signal: AbortSignal.timeout(15000) });
+      if (r.ok) buffer = Buffer.from(await r.arrayBuffer());
+    }
+    if (!buffer || buffer.length === 0) return null;
+    const hosted = await hostImage(buffer, `${kind}-${Date.now()}`);
+    if (hosted?.url) {
+      return { url: hosted.url, secure_url: hosted.url, publicId: '', viaImgbbCutoff: true, cutoffActive: true };
+    }
+  } catch (e) {
+    console.warn('[cloudinary-cutoff] ImgBB fallback failed:', e?.message || e);
+  }
+  return null;
+}
+
+async function syncCutoffImgbbToCloudinary() {
+  if (cutoffSyncRunning) return;
+  cutoffSyncRunning = true;
+  try {
+    const db = await getMongoDb();
+    if (!db) return;
+    const genDocs = await db.collection('generations').find({ cloudinaryCutoffPending: true }).sort({ cloudinaryCutoffAt: 1, createdAt: 1 }).limit(10).toArray();
+    const uploadDocs = await db.collection('user_uploads').find({ cloudinaryCutoffPending: true }).sort({ cloudinaryCutoffAt: 1, createdAt: 1 }).limit(10).toArray();
+    if (genDocs.length === 0 && uploadDocs.length === 0) return;
+
+    for (const doc of genDocs) {
+      const srcUrl = doc.remoteUrl || doc.url || doc.highResUrl || '';
+      if (!srcUrl || srcUrl.includes('res.cloudinary.com')) {
+        await db.collection('generations').updateOne({ _id: doc._id }, { $unset: { cloudinaryCutoffPending: '', cloudinaryCutoffAt: '' } });
+        continue;
+      }
+      const cdn = await uploadToCloudinary(srcUrl, doc.userId || 'sync', `restore-${doc.id || Date.now()}`, { bypassCutoffCheck: true }).catch(() => null);
+      if (cdn?.secure_url && cdn.secure_url.includes('res.cloudinary.com')) {
+        await db.collection('generations').updateOne(
+          { _id: doc._id },
+          {
+            $set: {
+              url: cdn.secure_url,
+              highResUrl: cdn.secure_url,
+              remoteUrl: cdn.secure_url,
+              ...(doc.outputUrl ? { outputUrl: cdn.secure_url } : {}),
+            },
+            $unset: { cloudinaryCutoffPending: '', cloudinaryCutoffAt: '' },
+          }
+        );
+      }
+    }
+
+    for (const doc of uploadDocs) {
+      const srcUrl = doc.remoteUrl || doc.url || '';
+      if (!srcUrl || srcUrl.includes('res.cloudinary.com')) {
+        await db.collection('user_uploads').updateOne({ _id: doc._id }, { $unset: { cloudinaryCutoffPending: '', cloudinaryCutoffAt: '' } });
+        continue;
+      }
+      const cdn = await uploadToCloudinary(srcUrl, doc.userId || 'sync', `restore-up-${doc.id || Date.now()}`, { bypassCutoffCheck: true }).catch(() => null);
+      if (cdn?.secure_url && cdn.secure_url.includes('res.cloudinary.com')) {
+        await db.collection('user_uploads').updateOne(
+          { _id: doc._id },
+          {
+            $set: { url: cdn.secure_url, remoteUrl: cdn.secure_url },
+            $unset: { cloudinaryCutoffPending: '', cloudinaryCutoffAt: '' },
+          }
+        );
+      }
+    }
+  } catch (err) {
+    console.warn('[cloudinary-cutoff] Auto-sync failed:', err?.message || err);
+  } finally {
+    cutoffSyncRunning = false;
+  }
+}
+
+/** Upload an image to Cloudinary; routes to ImgBB at full quality when credits >= 23 until renewal */
+async function uploadToCloudinary(dataUrl, userId, kind, opts = {}) {
   if (!dataUrl || typeof dataUrl !== 'string') {
     return { url: '', secure_url: '', publicId: '' };
   }
@@ -907,6 +1060,14 @@ async function uploadToCloudinary(dataUrl, userId, kind) {
   }
 
   const { configured, cloudName, apiKey, apiSecret, reason } = await getCloudinaryConfig();
+
+  if (configured && !opts.bypassCutoffCheck) {
+    const usage = await getCloudinaryUsageStatus().catch(() => ({ cutoffActive: false }));
+    if (usage?.cutoffActive) {
+      const imgbbFallback = await uploadBufferToImgbbFallback(trimmed, kind);
+      if (imgbbFallback) return imgbbFallback;
+    }
+  }
 
   // If Cloudinary credentials look valid (numeric API Key is required by Cloudinary):
   if (configured) {
@@ -4615,6 +4776,14 @@ app.get('/api/cloudinary-signature', async (_req, res) => {
     if (!configured) {
       return res.json({ configured: false });
     }
+    const usage = await getCloudinaryUsageStatus().catch(() => ({ cutoffActive: false }));
+    if (usage?.cutoffActive) {
+      return res.json({
+        configured: false,
+        cutoffActive: true,
+        reason: `Cloudinary auto-cutoff guard active (${usage.creditsUsed}/${usage.creditsLimit || 25} credits, limit ${CLOUDINARY_CUTOFF_CREDITS})`,
+      });
+    }
     const timestamp = Math.floor(Date.now() / 1000);
     const folder = 'shivnaresh/uploads';
     const signature = crypto.createHash('sha1').update(`folder=${folder}&timestamp=${timestamp}${apiSecret}`).digest('hex');
@@ -4700,10 +4869,10 @@ app.post('/api/upload', async (req, res) => {
       name,
     });
 
-    // Run Cloudinary sync so remoteUrl persists cleanly without imgbb
+    // Run Cloudinary sync (or ImgBB cutoff fallback when credits >= 23)
     (async () => {
       const cdn = await uploadToCloudinary(imgStr, String(req.user?._id || 'anon'), String(kind || 'cloth')).catch(() => null);
-      const remoteUrl = cdn?.url && /^https?:\/\//i.test(cdn.url) && !cdn.url.includes('ibb.co') ? cdn.url : null;
+      const remoteUrl = cdn?.url && /^https?:\/\//i.test(cdn.url) ? cdn.url : null;
       if (remoteUrl) {
         const map = await readHosted();
         map.uploads = map.uploads || {};
@@ -4714,7 +4883,13 @@ app.post('/api/upload', async (req, res) => {
         if (db) {
           await db.collection('user_uploads').updateOne(
             { id: file },
-            { $set: { remoteUrl }, $unset: { dataUrl: '' } }
+            {
+              $set: {
+                remoteUrl,
+                ...(cdn?.viaImgbbCutoff ? { cloudinaryCutoffPending: true, cloudinaryCutoffAt: Date.now() } : {}),
+              },
+              $unset: { dataUrl: '' },
+            }
           );
         }
       }
@@ -6129,12 +6304,15 @@ app.get('/api/job/:id', async (req, res) => {
               permanent = cachedHosted;
             } else {
               let cdn = await uploadToCloudinary(remote, String(req.user?._id || 'gen'), `gen-${req.params.id}`).catch(() => null);
-              if ((!cdn?.secure_url || !cdn.secure_url.includes('res.cloudinary.com')) && savedLocally) {
+              if ((!cdn?.secure_url || (!cdn.secure_url.includes('res.cloudinary.com') && !cdn.viaImgbbCutoff)) && savedLocally) {
                 const buf = await fs.readFile(target);
                 cdn = await uploadToCloudinary(`data:image/png;base64,${buf.toString('base64')}`, String(req.user?._id || 'gen'), `gen-${req.params.id}`).catch(() => null);
               }
-              if (cdn?.secure_url && cdn.secure_url.includes('res.cloudinary.com')) {
+              if (cdn?.secure_url && (cdn.secure_url.includes('res.cloudinary.com') || cdn.viaImgbbCutoff)) {
                 permanent = cdn.secure_url;
+                if (cdn.viaImgbbCutoff) {
+                  data.cloudinaryCutoffPending = true;
+                }
                 map.generated = map.generated || {};
                 map.generated[file] = permanent;
                 await saveHosted(map);
@@ -6146,7 +6324,7 @@ app.get('/api/job/:id', async (req, res) => {
         }
 
         // Safe fallback: prioritize non-expiring cloud URL or verified local copy over fragile hosts
-        const safePermanent = (permanent && !permanent.includes('ibb.co')) ? permanent : '';
+        const safePermanent = (permanent && (!permanent.includes('ibb.co') || data.cloudinaryCutoffPending)) ? permanent : '';
         const finalUrl = safePermanent || (savedLocally ? `/generated/${file}` : remote) || remote;
         local.push(finalUrl);
       }
@@ -6169,6 +6347,10 @@ app.get('/api/job/:id', async (req, res) => {
               found.url = finalUrl;
               found.remoteUrl = directUpstream || finalUrl;
               found.highResUrl = finalUrl || directUpstream;
+              if (data.cloudinaryCutoffPending) {
+                found.cloudinaryCutoffPending = true;
+                found.cloudinaryCutoffAt = Date.now();
+              }
             } else {
               found.error = data.error || data.message || data.detail || 'Render rejected or failed on cluster.';
             }
@@ -6188,6 +6370,7 @@ app.get('/api/job/:id', async (req, res) => {
               highResUrl: finalUrl || directUpstream,
               createdAt: Date.now(),
               completedAt: Date.now(),
+              ...(data.cloudinaryCutoffPending ? { cloudinaryCutoffPending: true, cloudinaryCutoffAt: Date.now() } : {}),
             };
             genList.unshift(found);
           }
@@ -6600,7 +6783,8 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
     const targetId = req.body.id || req.body.jobId || crypto.randomUUID();
 
     // Convert raw data URLs (from canvas inpaint/stamp edits) directly to Cloudinary synchronously
-    // (never fire-and-forget on Vercel, and fall back to hosted_assets only if Cloudinary is unconfigured)
+    // (or ImgBB at full quality when Cloudinary cutoff guard >= 23 credits is active)
+    let cutoffDiverted = false;
     if (typeof finalUrl === 'string' && finalUrl.startsWith('data:')) {
       try {
         const cdn = await uploadToCloudinary(finalUrl, req.user._id, `gen-${Date.now()}`).catch(() => null);
@@ -6608,6 +6792,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
           finalUrl = cdn.secure_url;
           finalHighRes = cdn.secure_url;
           resolvedRemoteUrl = cdn.secure_url;
+          if (cdn.viaImgbbCutoff) cutoffDiverted = true;
         } else {
           const localUrl = await saveLocalAsset(finalUrl, 'sets', `${req.user._id}-gen`);
           if (localUrl) {
@@ -6698,6 +6883,10 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       }
       if (!existing.userId && req.user?._id) existing.userId = req.user._id;
       if (!existing.userEmail && req.user?.email) existing.userEmail = req.user.email;
+      if (cutoffDiverted) {
+        existing.cloudinaryCutoffPending = true;
+        existing.cloudinaryCutoffAt = now;
+      }
       try {
         const db = await getMongoDb();
         if (db) {
@@ -6737,6 +6926,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       status: 'completed',
       isManualUpload: Boolean(req.body.isManualUpload),
       createdAt: Date.now(),
+      ...(cutoffDiverted ? { cloudinaryCutoffPending: true, cloudinaryCutoffAt: Date.now() } : {}),
     };
 
     // Immediately commit single-item upsert to MongoDB so GET /api/user/generations sees it instantly
@@ -8654,42 +8844,16 @@ app.get('/api/admin/storage-stats', requireAdmin, async (_req, res) => {
     const remainingMB = Number(Math.max(0, LIMIT_MB - totalMB).toFixed(2));
     const usedPercent = Number(Math.min(100, (totalMB / LIMIT_MB) * 100).toFixed(1));
 
-    let cloudinary = { configured: false, reason: 'Missing Cloudinary configuration' };
+    const cloudinary = await getCloudinaryUsageStatus(true);
+    let pendingCutoffSyncCount = 0;
     try {
-      const cdnCfg = await getCloudinaryConfig();
-      if (cdnCfg.configured) {
-        const authHeader = 'Basic ' + Buffer.from(`${cdnCfg.apiKey}:${cdnCfg.apiSecret}`).toString('base64');
-        const uRes = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cdnCfg.cloudName)}/usage`, {
-          headers: { Authorization: authHeader },
-          signal: AbortSignal.timeout(5000),
-        });
-        if (uRes.ok) {
-          const u = await uRes.json().catch(() => ({}));
-          const creditsUsed = Number(u.credits?.usage ?? 0);
-          const creditsLimit = Number(u.credits?.limit ?? 25);
-          const storageMB = Number(((u.storage?.usage ?? 0) / (1024 * 1024)).toFixed(2));
-          const bandwidthMB = Number(((u.bandwidth?.usage ?? 0) / (1024 * 1024)).toFixed(2));
-          const transformations = Number(u.transformations?.usage ?? 0);
-          cloudinary = {
-            configured: true,
-            cloudName: cdnCfg.cloudName,
-            plan: u.plan || 'Free',
-            creditsUsed: Number(creditsUsed.toFixed(2)),
-            creditsLimit,
-            creditsPercent: creditsLimit > 0 ? Number(Math.min(100, (creditsUsed / creditsLimit) * 100).toFixed(1)) : 0,
-            storageMB,
-            bandwidthMB,
-            transformations,
-          };
-        } else {
-          cloudinary = { configured: true, cloudName: cdnCfg.cloudName, error: `HTTP ${uRes.status}`, reason: `Cloudinary usage check failed (HTTP ${uRes.status})` };
-        }
-      } else {
-        cloudinary = { configured: false, cloudName: cdnCfg.cloudName || '', reason: cdnCfg.reason || 'Missing Cloudinary configuration' };
-      }
-    } catch (cErr) {
-      cloudinary = { configured: true, error: String(cErr?.message || 'Usage fetch failed'), reason: String(cErr?.message || 'Usage fetch failed') };
-    }
+      const [gCount, uCount] = await Promise.all([
+        db.collection('generations').countDocuments({ cloudinaryCutoffPending: true }),
+        db.collection('user_uploads').countDocuments({ cloudinaryCutoffPending: true }),
+      ]);
+      pendingCutoffSyncCount = Number(gCount || 0) + Number(uCount || 0);
+    } catch { }
+    cloudinary.pendingCutoffSyncCount = pendingCutoffSyncCount;
 
     res.json({
       ok: true,
@@ -8925,6 +9089,7 @@ app.post('/api/admin/import-ready-batch', requireAdmin, async (req, res) => {
           status: 'completed',
           createdAt: now + idx,
           folderMovedAt: now + idx,
+          ...(cdn?.viaImgbbCutoff ? { cloudinaryCutoffPending: true, cloudinaryCutoffAt: now } : {}),
         };
         await db.collection('generations').insertOne(doc);
         const { _id, ...cleanDoc } = doc;
