@@ -9,8 +9,8 @@
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (isTouchOnly || prefersReduced) return;
 
-  var IDLE_SRC = '/assets/idle.webp';
-  var CLICK_SRC = '/assets/click.webp';
+  var IDLE_SRC = '/assets/idle.webp?v=2';
+  var CLICK_SRC = '/assets/click.webp?v=2';
   var FALLBACK_SRC = '/assets/idle-fallback.png';
   var CLICK_DURATION_MS = 3000;
   var REFRESH_INTERVAL_MS = 30000;
