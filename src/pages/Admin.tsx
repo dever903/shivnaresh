@@ -328,6 +328,35 @@ export default function Admin() {
   const [problemFilter, setProblemFilter] = useState<'all' | 'unresolved' | 'resolved'>('unresolved');
   const [showProblemAlertBanner, setShowProblemAlertBanner] = useState(true);
   const [copiedProblemId, setCopiedProblemId] = useState<string | null>(null);
+  const [migratingCdn, setMigratingCdn] = useState(false);
+  const [migrateStatus, setMigrateStatus] = useState('');
+
+  async function handleMigrateHostedToCloudinary() {
+    if (migratingCdn) return;
+    if (!window.confirm('Migrate all MongoDB hosted_assets to Cloudinary?\n\nEach image is only removed from MongoDB AFTER Cloudinary confirms upload.')) return;
+    setMigratingCdn(true);
+    let totalMigrated = 0;
+    let totalFailed = 0;
+    try {
+      while (true) {
+        const res = await api.adminMigrateToCloudinary(8);
+        if (!res.ok) {
+          setMigrateStatus(res.message || 'Migration stopped.');
+          break;
+        }
+        totalMigrated += res.migrated || 0;
+        totalFailed += res.failed || 0;
+        setMigrateStatus(`Migrated ${totalMigrated} · Failed ${totalFailed} · Remaining ${res.remaining}`);
+        if (res.done || (res.migrated === 0 && res.failed === 0)) break;
+        if (res.migrated === 0 && res.failed > 0) break;
+      }
+      void loadStorageStats();
+    } catch (err: any) {
+      setMigrateStatus(err?.message || 'Migration failed');
+    } finally {
+      setMigratingCdn(false);
+    }
+  }
 
   /* Data Collections & Custom Orders 3-Tab State (Receive, Send, Bin) */
   const [adminRequestsTab, setAdminRequestsTab] = useState<'receive' | 'send' | 'bin'>('receive');
@@ -8880,6 +8909,19 @@ ${log.stack || 'None'}
                   <p className="text-[10px] font-mono uppercase opacity-55">Transformations</p>
                   <p className="mt-0.5 text-sm font-bold tabular-nums">{(storageStats.cloudinary.transformations ?? 0).toLocaleString()}</p>
                 </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                <span className="text-[11px] opacity-70">
+                  {migrateStatus || 'Safely move MongoDB hosted_assets (base64) to Cloudinary to free M0 space.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleMigrateHostedToCloudinary()}
+                  disabled={migratingCdn}
+                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-1.5 text-[11px] font-semibold text-white transition cursor-pointer"
+                >
+                  {migratingCdn ? 'Migrating…' : 'Migrate hosted_assets → Cloudinary'}
+                </button>
               </div>
             </>
           )}

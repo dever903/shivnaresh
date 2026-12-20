@@ -4118,7 +4118,7 @@ app.get('/api/uploads', async (req, res) => {
           .collection('user_uploads')
           .find(uploadQuery, { projection: { dataUrl: 0 } })
           .sort({ createdAt: -1 })
-          .limit(100)
+          .limit(2000)
           .toArray();
         for (const u of dbUploads) {
           if (u.deleted) continue;
@@ -4291,8 +4291,8 @@ app.delete('/api/uploads/:id', auth.requireUser, async (req, res) => {
 app.post('/api/uploads/batch-delete', auth.requireUser, async (req, res) => {
   try {
     const { ids, permanent = false } = req.body || {};
-    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50) {
-      return res.status(400).json({ error: 'invalid_ids', message: 'ids must be an array of 1 to 50 items.' });
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 200) {
+      return res.status(400).json({ error: 'invalid_ids', message: 'ids must be an array of 1 to 200 items.' });
     }
     const admin = (await isAdmin(req)) || req.user?.isAdmin || req.user?.role === 'admin';
     const db = await getMongoDb().catch(() => null);
@@ -6421,7 +6421,7 @@ app.get('/api/user/generations/bin', auth.requireUser, async (req, res) => {
       try {
         const deletedFilter = { $or: [{ deleted: true }, { isDeleted: true }] };
         const query = ownerFilter ? { $and: [deletedFilter, ownerFilter] } : deletedFilter;
-        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1, createdAt: -1 }).limit(200).toArray();
+        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1, createdAt: -1 }).limit(2000).toArray();
         list = (docs || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
@@ -6939,10 +6939,10 @@ app.post('/api/user/generations/:id/permanent-delete', auth.requireUser, handleP
 app.post('/api/user/generations/bin/batch-delete', auth.requireUser, async (req, res) => {
   try {
     const rawIds = req.body?.ids;
-    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 50) {
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 200) {
       return res.status(400).json({
         error: 'invalid_ids',
-        message: 'ids must be a non-empty array of at most 50 string IDs.',
+        message: 'ids must be a non-empty array of at most 200 string IDs.',
       });
     }
     const cleanIds = [];
@@ -6994,7 +6994,7 @@ app.post('/api/user/generations/bin/batch-delete', auth.requireUser, async (req,
 
     let dbDeletedCount = 0;
     if (db && dbDocs.length > 0) {
-      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const ownerFilter = buildGenerationOwnerFilter(req.user, { allowViewAll: true });
       const dbFilter = ownerFilter ? { $and: [idFilter, binFilter, ownerFilter] } : { $and: [idFilter, binFilter] };
       const delRes = await db.collection('generations').deleteMany(dbFilter).catch((err) => {
         console.warn('[generations/bin/batch-delete] MongoDB delete error:', err.message);
@@ -7051,7 +7051,7 @@ app.post('/api/user/generations/batch-delete', auth.requireUser, async (req, res
     let dbDeletedCount = 0;
     if (db) {
       const idFilter = buildGenerationIdFilter(ids);
-      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const ownerFilter = buildGenerationOwnerFilter(req.user, { allowViewAll: true });
       const filter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
       const delRes = await db.collection('generations').updateMany(filter, {
         $set: { deleted: true, isDeleted: true, deletedAt: now, deletedBy },
@@ -8220,7 +8220,7 @@ app.get('/api/admin/bin', requireAdmin, async (_req, res) => {
     let deletedUploads = [];
     if (db) {
       try {
-        const dbDeleted = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1 }).limit(200).toArray();
+        const dbDeleted = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1 }).limit(2000).toArray();
         deletedGenerations = (dbDeleted || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
@@ -8553,6 +8553,60 @@ app.get('/api/admin/storage/uploads', requireAdmin, async (_req, res) => {
     res.json({ ok: true, items, total: items.length });
   } catch (err) {
     res.status(500).json({ error: 'storage_uploads_failed', message: err.message });
+  }
+});
+
+app.post('/api/admin/migrate-to-cloudinary', requireAdmin, async (req, res) => {
+  try {
+    const cdnCfg = await getCloudinaryConfig();
+    if (!cdnCfg.configured) {
+      return res.status(400).json({
+        ok: false,
+        error: 'cloudinary_not_configured',
+        message: 'Cloudinary credentials (CLOUD_NAME, numeric API_KEY, API_SECRET) are not configured on this server.',
+      });
+    }
+    const db = await getMongoDb();
+    if (!db) return res.status(503).json({ ok: false, error: 'db_unavailable' });
+
+    const batchSize = Math.min(15, Math.max(1, Number(req.body?.batchSize) || 8));
+    const docs = await db.collection('hosted_assets')
+      .find({ dataUrl: { $regex: '^data:image/' } })
+      .limit(batchSize)
+      .toArray();
+
+    let migrated = 0;
+    let failed = 0;
+    for (const doc of docs) {
+      try {
+        const publicKey = String(doc.id || doc._id).replace(/\.[^.]+$/, '');
+        const cdn = await uploadToCloudinary(doc.dataUrl, 'migrated', publicKey);
+        if (!cdn?.secure_url || !cdn.secure_url.includes('res.cloudinary.com')) {
+          failed++;
+          continue;
+        }
+        const localUrl = doc.url || `/hosted/${doc.subfolder || 'sets'}/${doc.id}`;
+        const genMatch = {
+          $or: [{ url: localUrl }, { highResUrl: localUrl }, { remoteUrl: localUrl }, { outputUrl: localUrl }],
+        };
+        await db.collection('generations').updateMany(genMatch, {
+          $set: { url: cdn.secure_url, highResUrl: cdn.secure_url, remoteUrl: cdn.secure_url, outputUrl: cdn.secure_url },
+        });
+        await db.collection('user_uploads').updateMany(
+          { $or: [{ url: localUrl }, { remoteUrl: localUrl }] },
+          { $set: { url: cdn.secure_url, remoteUrl: cdn.secure_url }, $unset: { dataUrl: '' } }
+        );
+        // Only remove from hosted_assets AFTER Cloudinary upload and reference updates succeeded
+        await db.collection('hosted_assets').deleteOne({ _id: doc._id });
+        migrated++;
+      } catch {
+        failed++;
+      }
+    }
+    const remaining = await db.collection('hosted_assets').countDocuments({ dataUrl: { $regex: '^data:image/' } });
+    res.json({ ok: true, migrated, failed, remaining, done: remaining === 0 });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: 'migration_failed', message: err.message });
   }
 });
 
@@ -9361,7 +9415,7 @@ app.get('/api/admin/generations', requireAdmin, async (_req, res) => {
         const docs = await db.collection('generations').find({
           deleted: { $ne: true },
           isDeleted: { $ne: true },
-        }, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(200).toArray();
+        }, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(2000).toArray();
         if (docs && docs.length > 0) {
           list = docs.map((it) => {
             const clean = { ...it };
