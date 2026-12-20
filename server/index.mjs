@@ -872,9 +872,10 @@ async function saveLocalAsset(dataUrl, subfolder = 'sets', prefix = 'asset', opt
 
 async function getCloudinaryConfig() {
   const s = await readState().catch(() => ({}));
-  const cloudName = String(s.cloudinaryCloudName || process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-  const apiKey = String(s.cloudinaryApiKey || process.env.CLOUDINARY_API_KEY || '').trim();
-  const apiSecret = String(s.cloudinaryApiSecret || process.env.CLOUDINARY_API_SECRET || '').trim();
+  const cleanVal = (v) => String(v || '').trim().replace(/^["']|["']$/g, '').trim();
+  const cloudName = cleanVal(s.cloudinaryCloudName || process.env.CLOUDINARY_CLOUD_NAME);
+  const apiKey = cleanVal(s.cloudinaryApiKey || process.env.CLOUDINARY_API_KEY);
+  const apiSecret = cleanVal(s.cloudinaryApiSecret || process.env.CLOUDINARY_API_SECRET);
   const missing = [];
   if (!cloudName) missing.push('CLOUDINARY_CLOUD_NAME');
   if (!apiKey) missing.push('CLOUDINARY_API_KEY');
@@ -883,7 +884,7 @@ async function getCloudinaryConfig() {
   if (missing.length > 0) {
     reason = `Missing ${missing.join(' / ')}`;
   } else if (!/^\d+$/.test(apiKey)) {
-    reason = 'CLOUDINARY_API_KEY must be numeric';
+    reason = `CLOUDINARY_API_KEY must be the 15-digit numeric API Key (got ${apiKey.length} non-numeric chars — check .env / Render / Vercel)`;
   }
   const configured = missing.length === 0 && /^\d+$/.test(apiKey);
   return { configured, cloudName, apiKey, apiSecret, reason };
@@ -8724,6 +8725,45 @@ app.get('/api/admin/storage/uploads', requireAdmin, async (_req, res) => {
     res.json({ ok: true, items, total: items.length });
   } catch (err) {
     res.status(500).json({ error: 'storage_uploads_failed', message: err.message });
+  }
+});
+
+app.delete('/api/admin/storage/hosted-assets', requireAdmin, async (_req, res) => {
+  try {
+    const db = await getMongoDb();
+    if (!db) return res.status(503).json({ ok: false, error: 'db_unavailable' });
+    const r = await db.collection('hosted_assets').deleteMany({});
+    res.json({ ok: true, deletedCount: r.deletedCount || 0 });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: 'purge_hosted_failed', message: err.message });
+  }
+});
+
+app.post('/api/admin/storage/purge-all-media', requireAdmin, async (_req, res) => {
+  try {
+    const db = await getMongoDb();
+    if (!db) return res.status(503).json({ ok: false, error: 'db_unavailable' });
+    const [rHosted, rGens, rUploads, rSets] = await Promise.all([
+      db.collection('hosted_assets').deleteMany({}),
+      db.collection('generations').deleteMany({}),
+      db.collection('user_uploads').deleteMany({}),
+      db.collection('upload_sets').deleteMany({}).catch(() => ({ deletedCount: 0 })),
+    ]);
+    await db.collection('app_data').deleteOne({ _id: 'upload_sets' }).catch(() => {});
+    cachedGenerations = { items: null, time: 0 };
+    await writeJson(GENERATIONS_FILE, []).catch(() => {});
+    await writeJson(UPLOAD_SETS_FILE, []).catch(() => {});
+    res.json({
+      ok: true,
+      deleted: {
+        hosted_assets: rHosted.deletedCount || 0,
+        generations: rGens.deletedCount || 0,
+        user_uploads: rUploads.deletedCount || 0,
+        upload_sets: rSets.deletedCount || 0,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: 'purge_all_failed', message: err.message });
   }
 });
 

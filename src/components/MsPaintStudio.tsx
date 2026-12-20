@@ -2129,8 +2129,8 @@ export const MsPaintStudio: React.FC<MsPaintStudioProps> = ({
         <div
           ref={canvasContainerRef}
           onWheel={(e) => {
-            if (e.ctrlKey || e.metaKey || activeTool === 'eyedropper') {
-              e.preventDefault();
+            // Allow normal mouse-wheel scrolling everywhere; hold Ctrl/Meta to zoom smoothly
+            if (e.ctrlKey || e.metaKey) {
               const delta = e.deltaY < 0 ? 0.08 : -0.08;
               setZoomLevel((z) => Math.min(4, Math.max(0.15, Number((z + delta).toFixed(2)))));
             }

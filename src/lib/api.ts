@@ -854,6 +854,10 @@ export const api = {
     request<{ ok: boolean; deletedCount?: number; deleted?: number }>('/api/admin/bin/batch-delete', json({ items })),
   adminStorageStats: () =>
     request<AdminStorageStats>('/api/admin/storage-stats'),
+  adminPurgeHostedAssets: () =>
+    request<{ ok: boolean; deletedCount: number }>('/api/admin/storage/hosted-assets', { method: 'DELETE' }),
+  adminPurgeAllMedia: () =>
+    request<{ ok: boolean; deleted: Record<string, number> }>('/api/admin/storage/purge-all-media', { method: 'POST' }),
   adminMigrateToCloudinary: (batchSize = 8) =>
     request<{ ok: boolean; migrated: number; failed: number; remaining: number; done: boolean; message?: string }>(
       '/api/admin/migrate-to-cloudinary',
