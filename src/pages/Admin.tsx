@@ -60,6 +60,7 @@ import {
   Send,
   Settings,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Tag,
   Trash2,
@@ -110,6 +111,8 @@ const DEFAULT_FEATURE_CONTROLS: FeatureControls = {
     bin: true,
   },
   features: {
+    video: true,
+    customRequests: true,
     hdLogo: true,
     eraser: true,
     aiDesc: true,
@@ -146,7 +149,7 @@ export default function Admin() {
 
   /* Tab Navigation */
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'requests' | 'user-sets' | 'photoshoots' | 'users' | 'generations' | 'gateway' | 'storage' | 'settings' | 'models' | 'problems'
+    'overview' | 'requests' | 'user-sets' | 'photoshoots' | 'users' | 'generations' | 'gateway' | 'storage' | 'features' | 'settings' | 'models' | 'problems'
   >('overview');
 
   /* Photoshoot Quota Offer & Query State */
@@ -179,6 +182,10 @@ export default function Admin() {
   const [storageBinSelected, setStorageBinSelected] = useState<string[]>([]);
   const [storageUploadsSelected, setStorageUploadsSelected] = useState<string[]>([]);
   const [storageBusy, setStorageBusy] = useState(false);
+  const [readyImportEmail, setReadyImportEmail] = useState('order@shivnaresh.com');
+  const [readyImportBusy, setReadyImportBusy] = useState(false);
+  const [readyImportStatus, setReadyImportStatus] = useState('');
+  const readyImportInputRef = useRef<HTMLInputElement>(null);
 
   /* UPI Gateway Admin State */
   const [gatewayOrders, setGatewayOrders] = useState<GatewayOrder[]>([]);
@@ -294,6 +301,7 @@ export default function Admin() {
   const [uploadModelBusy, setUploadModelBusy] = useState(false);
   const [uploadModelProgress, setUploadModelProgress] = useState<{ current: number; total: number } | null>(null);
   const [deletingModelId, setDeletingModelId] = useState<string | null>(null);
+  const [deletingCategoryName, setDeletingCategoryName] = useState<string | null>(null);
   const [movingModelId, setMovingModelId] = useState<string | null>(null);
   const [draggedModel, setDraggedModel] = useState<{ id: string; name: string; currentCategory: string } | null>(null);
   const [dragOverCat, setDragOverCat] = useState<string | null>(null);
@@ -450,6 +458,7 @@ export default function Admin() {
   const [genSearch, setGenSearch] = useState('');
   const [genStatusFilter, setGenStatusFilter] = useState<'all' | 'completed' | 'failed' | 'processing' | 'refunded'>('all');
   const [genTypeFilter, setGenTypeFilter] = useState<'all' | 'tryon' | 'model-swap' | 'video' | 'edited'>('all');
+  const [genFolderTab, setGenFolderTab] = useState<'fashn' | 'uploaded' | 'ready'>('fashn');
   const [refundingGenId, setRefundingGenId] = useState<string | null>(null);
   const [previewGenItem, setPreviewGenItem] = useState<AdminGeneration | null>(null);
 
@@ -1542,6 +1551,28 @@ export default function Admin() {
     }
   }
 
+  async function handleDeleteModelCategory(category: string) {
+    if (!window.confirm(`Delete the entire "${category}" model library category and all its poses? This cannot be undone.`)) {
+      return;
+    }
+    setDeletingCategoryName(category);
+    try {
+      const res = await api.adminDeleteModelCategory(category);
+      setCategories((prev) => {
+        const next = prev.filter((c) => c.category !== category);
+        try {
+          localStorage.setItem('cached_studio_models', JSON.stringify(next));
+        } catch { }
+        return next;
+      });
+      setModelMessage(`Deleted library "${category}" (${res?.deletedCount ?? 0} models removed).`);
+    } catch (err: any) {
+      alert(err?.message || `Failed to delete category "${category}".`);
+    } finally {
+      setDeletingCategoryName(null);
+    }
+  }
+
   async function handleMoveModel(modelId: string, targetCategory: string) {
     if (!targetCategory || movingModelId) return;
     setMovingModelId(modelId);
@@ -1912,8 +1943,8 @@ ${log.stack || 'None'}
     });
     setStorageBusy(true);
     try {
-      for (let i = 0; i < items.length; i += 50) {
-        await api.adminBinBatchRestore(items.slice(i, i + 50));
+      for (let i = 0; i < items.length; i += 15) {
+        await api.adminBinBatchRestore(items.slice(i, i + 15));
       }
       setStorageBinSelected([]);
       await Promise.allSettled([loadBin(), loadStorageStats(), loadGenerations(true)]);
@@ -1936,8 +1967,8 @@ ${log.stack || 'None'}
     });
     setStorageBusy(true);
     try {
-      for (let i = 0; i < items.length; i += 50) {
-        await api.adminBinBatchDelete(items.slice(i, i + 50));
+      for (let i = 0; i < items.length; i += 15) {
+        await api.adminBinBatchDelete(items.slice(i, i + 15));
       }
       setStorageBinSelected([]);
       await Promise.allSettled([loadBin(), loadStorageStats()]);
@@ -1956,8 +1987,8 @@ ${log.stack || 'None'}
     if (!window.confirm(msg)) return;
     setStorageBusy(true);
     try {
-      for (let i = 0; i < ids.length; i += 50) {
-        await api.adminUploadsBatchDelete(ids.slice(i, i + 50), permanent);
+      for (let i = 0; i < ids.length; i += 15) {
+        await api.adminUploadsBatchDelete(ids.slice(i, i + 15), permanent);
       }
       setStorageUploadsSelected([]);
       await Promise.allSettled([loadStorageUploads(), loadBin(), loadStorageStats()]);
@@ -1965,6 +1996,77 @@ ${log.stack || 'None'}
       alert(e?.message || 'Batch delete failed');
     } finally {
       setStorageBusy(false);
+    }
+  }
+
+  async function handleBulkImportReady(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    const targetEmail = readyImportEmail.trim();
+    if (!targetEmail) {
+      alert('Please enter a target user email (e.g. order@shivnaresh.com).');
+      return;
+    }
+    setReadyImportBusy(true);
+    setReadyImportStatus('Preparing files…');
+    try {
+      const files = Array.from(fileList);
+      const imageEntries: Array<{ name: string; file: File }> = [];
+      for (const f of files) {
+        if (/\.zip$/i.test(f.name) || f.type === 'application/zip' || f.type === 'application/x-zip-compressed') {
+          setReadyImportStatus(`Extracting ${f.name}…`);
+          const { default: JSZip } = await import('jszip');
+          const zip = await JSZip.loadAsync(f);
+          const zipEntries = Object.values(zip.files).filter(
+            (entry) => !entry.dir && !entry.name.startsWith('__MACOSX/') && /\.(png|jpe?g|webp|gif|bmp)$/i.test(entry.name)
+          );
+          zipEntries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+          for (const entry of zipEntries) {
+            const blob = await entry.async('blob');
+            const cleanName = entry.name.split('/').pop() || entry.name;
+            const ext = cleanName.split('.').pop()?.toLowerCase() || 'jpg';
+            const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg';
+            imageEntries.push({ name: cleanName, file: new File([blob], cleanName, { type: mime }) });
+          }
+        } else if (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)) {
+          imageEntries.push({ name: f.name, file: f });
+        }
+      }
+
+      if (imageEntries.length === 0) {
+        setReadyImportStatus('No valid images found in selection.');
+        return;
+      }
+
+      imageEntries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+      const total = imageEntries.length;
+      let insertedTotal = 0;
+      let failedTotal = 0;
+
+      for (let i = 0; i < total; i += 15) {
+        const chunk = imageEntries.slice(i, i + 15);
+        setReadyImportStatus(`Uploading batch ${Math.floor(i / 15) + 1} of ${Math.ceil(total / 15)} (${i + 1}-${Math.min(i + 15, total)} / ${total})…`);
+        const items = await Promise.all(
+          chunk.map(async (entry, idx) => {
+            const compressed = await compressImageForUpload(entry.file, { maxDim: 1600, quality: 0.88 });
+            return {
+              name: entry.name,
+              dataUrl: compressed.dataUrl,
+              orderIndex: i + idx,
+            };
+          })
+        );
+        const res = await api.adminImportReadyBatch({ userEmail: targetEmail, items });
+        insertedTotal += res?.inserted ?? items.length;
+        failedTotal += res?.failed ?? 0;
+      }
+
+      setReadyImportStatus(`Done: ${insertedTotal} uploaded to Ready to Use for ${targetEmail}${failedTotal > 0 ? ` (${failedTotal} failed)` : ''}.`);
+      await Promise.allSettled([loadGenerations(true), loadStorageStats()]);
+    } catch (e: any) {
+      setReadyImportStatus(`Error: ${e?.message || 'Bulk upload failed'}`);
+    } finally {
+      setReadyImportBusy(false);
+      if (readyImportInputRef.current) readyImportInputRef.current.value = '';
     }
   }
 
@@ -2209,12 +2311,6 @@ ${log.stack || 'None'}
               {[
                 { id: 'overview', label: 'Metrics', icon: BarChart3 },
                 {
-                  id: 'requests',
-                  label: 'Custom Orders',
-                  icon: Inbox,
-                  badge: unreadClientRequestsCount > 0 ? unreadClientRequestsCount : undefined,
-                },
-                {
                   id: 'user-sets',
                   label: 'User Sets & Renders',
                   icon: Package,
@@ -2248,6 +2344,7 @@ ${log.stack || 'None'}
                   icon: HardDrive,
                   badge: binCount > 0 ? binCount : undefined,
                 },
+                { id: 'features', label: 'Feature Control', icon: SlidersHorizontal },
                 {
                   id: 'problems',
                   label: 'Diagnostics',
@@ -5273,6 +5370,58 @@ ${log.stack || 'None'}
         </div>
       </section>
 
+      {/* Feature Control moved to dedicated nav tab */}
+      <section className={cardClass}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider opacity-60">Feature &amp; Visibility Controls</h3>
+            <p className="text-[11px] opacity-55 mt-0.5">
+              Global user tab visibility, My Set sub-tabs, and Studio feature toggles are centralized in the Feature Control tab.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('features')}
+            className="rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold transition cursor-pointer"
+          >
+            Open Feature Control
+          </button>
+        </div>
+      </section>
+
+      {/* Floating Save Action Bar */}
+      <div className={`sticky bottom-6 z-30 flex items-center justify-between rounded-2xl border px-6 py-3.5 shadow-2xl backdrop-blur-md ${isLight ? 'border-gray-300 bg-white/95' : 'border-white/15 bg-[#0e0e13]/95'
+        }`}>
+        <span className={`text-xs font-medium ${status.startsWith('Error:') ? 'text-red-400' : status.startsWith('✓') ? 'text-emerald-400' : 'opacity-60'}`}>
+          {status || 'Saves all keys, CDN configs, and defaults in one unified request.'}
+        </span>
+        <button
+          type="button"
+          onClick={() => void saveSettings()}
+          disabled={saving}
+          className="rounded-full bg-[#e5373f] px-7 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-[#d42d35] disabled:opacity-50 transition-colors shadow-md"
+        >
+          {saving ? 'Saving System…' : 'Save All Settings'}
+        </button>
+      </div>
+    </div>
+  );
+
+  /* ---------------------------------------------------- TAB: FEATURE CONTROL */
+  const renderFeatureControls = () => (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold tracking-tight flex items-center gap-2">
+            <SlidersHorizontal className="h-5 w-5 text-[#2563EB]" />
+            <span>Feature Control</span>
+          </h2>
+          <p className="text-xs opacity-60">
+            Centralized toggles for all existing and upcoming users across Studio tabs, My Set sub-tabs, and studio tools.
+          </p>
+        </div>
+      </div>
+
       {/* Global Tab Visibility for All Existing & Upcoming Users */}
       <section className={cardClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -5297,7 +5446,7 @@ ${log.stack || 'None'}
                 setSavingGlobalTabs(false);
               }
             }}
-            className="rounded-xl bg-[#e5373f] hover:bg-[#d42d35] text-white px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+            className="rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50"
           >
             {savingGlobalTabs ? 'Applying…' : 'Apply to All Users'}
           </button>
@@ -5324,7 +5473,7 @@ ${log.stack || 'None'}
                   )
                 }
                 className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${active
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-500'
+                  ? 'border-[#2563EB]/60 bg-[#2563EB]/15 text-[#2563EB]'
                   : isLight
                     ? 'border-gray-300 bg-gray-100 text-gray-500 line-through'
                     : 'border-white/10 bg-white/5 text-white/35 line-through'
@@ -5341,9 +5490,9 @@ ${log.stack || 'None'}
       <section className={cardClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider opacity-60">Feature &amp; Sub-tab Controls</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wider opacity-60">My Set Sub-tabs &amp; Studio Features</h3>
             <p className="text-[11px] opacity-55 mt-0.5">
-              Enable or disable My Set sub-tabs and studio features for all current and upcoming users.
+              Enable or disable all 6 My Set sub-tabs and all studio features for every current and upcoming user.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -5368,7 +5517,7 @@ ${log.stack || 'None'}
                   setSavingFeatureControls(false);
                 }
               }}
-              className="rounded-xl bg-[#e5373f] hover:bg-[#d42d35] text-white px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              className="rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50"
             >
               {savingFeatureControls ? 'Saving…' : 'Save Controls'}
             </button>
@@ -5377,7 +5526,7 @@ ${log.stack || 'None'}
 
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">My Set Sub-tabs</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">My Set Sub-tabs (6)</p>
             <div className="space-y-2">
               {([
                 { key: 'generated', label: 'Generated' },
@@ -5405,7 +5554,7 @@ ${log.stack || 'None'}
                   >
                     <span>{item.label}</span>
                     <span
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${enabled ? 'bg-emerald-500' : isLight ? 'bg-gray-300' : 'bg-white/20'
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${enabled ? 'bg-[#2563EB]' : isLight ? 'bg-gray-300' : 'bg-white/20'
                         }`}
                     >
                       <span
@@ -5420,9 +5569,11 @@ ${log.stack || 'None'}
           </div>
 
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">Studio Features</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">Studio Features (9)</p>
             <div className="space-y-2">
               {([
+                { key: 'video', label: 'Video Studio' },
+                { key: 'customRequests', label: 'Custom Requests' },
                 { key: 'hdLogo', label: 'HD Logo Studio' },
                 { key: 'eraser', label: 'Magic Eraser' },
                 { key: 'aiDesc', label: 'AI Description' },
@@ -5431,7 +5582,7 @@ ${log.stack || 'None'}
                 { key: 'colorSwap', label: 'Color Swap' },
                 { key: 'angleMemory', label: 'Angle Memory Presets' },
               ] as const).map((item) => {
-                const enabled = featureControls.features[item.key];
+                const enabled = featureControls.features[item.key] !== false;
                 return (
                   <button
                     key={item.key}
@@ -5441,7 +5592,7 @@ ${log.stack || 'None'}
                     onClick={() =>
                       setFeatureControls((prev) => ({
                         ...prev,
-                        features: { ...prev.features, [item.key]: !prev.features[item.key] },
+                        features: { ...prev.features, [item.key]: !(prev.features[item.key] !== false) },
                       }))
                     }
                     className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2 text-xs font-medium transition cursor-pointer ${isLight ? 'border-gray-200 bg-white hover:bg-gray-50' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
@@ -5449,7 +5600,7 @@ ${log.stack || 'None'}
                   >
                     <span>{item.label}</span>
                     <span
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${enabled ? 'bg-emerald-500' : isLight ? 'bg-gray-300' : 'bg-white/20'
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${enabled ? 'bg-[#2563EB]' : isLight ? 'bg-gray-300' : 'bg-white/20'
                         }`}
                     >
                       <span
@@ -5465,21 +5616,24 @@ ${log.stack || 'None'}
         </div>
       </section>
 
-      {/* Floating Save Action Bar */}
-      <div className={`sticky bottom-6 z-30 flex items-center justify-between rounded-2xl border px-6 py-3.5 shadow-2xl backdrop-blur-md ${isLight ? 'border-gray-300 bg-white/95' : 'border-white/15 bg-[#0e0e13]/95'
-        }`}>
-        <span className={`text-xs font-medium ${status.startsWith('Error:') ? 'text-red-400' : status.startsWith('✓') ? 'text-emerald-400' : 'opacity-60'}`}>
-          {status || 'Saves all keys, CDN configs, and defaults in one unified request.'}
-        </span>
-        <button
-          type="button"
-          onClick={() => void saveSettings()}
-          disabled={saving}
-          className="rounded-full bg-[#e5373f] px-7 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-[#d42d35] disabled:opacity-50 transition-colors shadow-md"
-        >
-          {saving ? 'Saving System…' : 'Save All Settings'}
-        </button>
-      </div>
+      {/* Per-user My Set Visibility Note */}
+      <section className={cardClass}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider opacity-60">Per-User My Set Visibility (canViewAllAssets)</h3>
+            <p className="text-[11px] opacity-65 mt-0.5">
+              By default, each user only sees their own My Set assets. To grant a specific user permission to view all assets, toggle <strong>All Assets</strong> on their row in Users &amp; Credits.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('users')}
+            className="rounded-xl border border-[#2563EB] bg-[#2563EB]/10 hover:bg-[#2563EB] text-[#2563EB] hover:text-white px-4 py-2 text-xs font-bold transition cursor-pointer"
+          >
+            Manage in Users &amp; Credits
+          </button>
+        </div>
+      </section>
     </div>
   );
 
@@ -6033,6 +6187,16 @@ ${log.stack || 'None'}
                     >
                       {savingCategorySeason === cat.category ? 'Applying…' : 'Apply to Category'}
                     </button>
+                    <button
+                      type="button"
+                      disabled={deletingCategoryName === cat.category}
+                      onClick={() => void handleDeleteModelCategory(cat.category)}
+                      className="flex items-center gap-1 rounded-lg bg-red-600 hover:bg-red-500 text-white px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-40 cursor-pointer"
+                      title={`Delete entire "${cat.category}" library`}
+                    >
+                      <Trash2 size={11} />
+                      <span>{deletingCategoryName === cat.category ? 'Deleting…' : 'Delete Library'}</span>
+                    </button>
                     <span className="text-[11px] opacity-50">
                       {filteredItems.length} {filteredItems.length !== cat.items.length ? `of ${cat.items.length} ` : ''}poses
                     </span>
@@ -6370,7 +6534,14 @@ ${log.stack || 'None'}
 
   /* ---------------------------------------------------- TAB: ALL GENERATIONS & CREDITS LEDGER */
   const renderGenerations = () => {
+    const fashnCount = generationsList.filter((g) => g.folder !== 'ready' && !g.isManualUpload).length;
+    const uploadedCount = generationsList.filter((g) => g.folder !== 'ready' && Boolean(g.isManualUpload)).length;
+    const readyCount = generationsList.filter((g) => g.folder === 'ready').length;
+
     const filtered = generationsList.filter((g) => {
+      if (genFolderTab === 'ready' && g.folder !== 'ready') return false;
+      if (genFolderTab === 'uploaded' && (g.folder === 'ready' || !g.isManualUpload)) return false;
+      if (genFolderTab === 'fashn' && (g.folder === 'ready' || Boolean(g.isManualUpload))) return false;
       if (genStatusFilter !== 'all') {
         const matchesStatus =
           genStatusFilter === 'completed'
@@ -6443,6 +6614,35 @@ ${log.stack || 'None'}
             <p className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-cyan-900' : 'text-cyan-400'}`}>In Progress</p>
             <p className={`mt-1 text-2xl font-extrabold ${isLight ? 'text-cyan-900' : 'text-cyan-400'}`}>{generationsProcessingCount}</p>
           </div>
+        </div>
+
+        {/* 3 Clean Sub-tabs: FASHN Generated | Uploaded | Ready to Use */}
+        <div className="flex flex-wrap items-center gap-2">
+          {([
+            { id: 'fashn', label: 'FASHN Generated', count: fashnCount },
+            { id: 'uploaded', label: 'Uploaded', count: uploadedCount },
+            { id: 'ready', label: 'Ready to Use', count: readyCount },
+          ] as const).map((st) => {
+            const active = genFolderTab === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setGenFolderTab(st.id)}
+                className={`rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer flex items-center gap-2 ${active
+                  ? 'bg-[#2563EB] text-white shadow-sm'
+                  : isLight
+                    ? 'bg-white border border-gray-200 text-slate-700 hover:border-[#2563EB] hover:text-[#2563EB]'
+                    : 'bg-white/5 border border-white/10 text-white/70 hover:bg-white/10 hover:text-white'
+                  }`}
+              >
+                <span>{st.label}</span>
+                <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${active ? 'bg-white/20 text-white' : isLight ? 'bg-gray-100 text-gray-700' : 'bg-white/10 text-white/70'}`}>
+                  {st.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Filters */}
@@ -8000,16 +8200,16 @@ ${log.stack || 'None'}
               };
 
               const boxClass = isLight
-                ? 'mt-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-slate-900'
+                ? 'mt-3 p-3.5 rounded-2xl bg-slate-50 border border-[#2563EB]/30 space-y-3 text-slate-900'
                 : 'mt-3 p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-3 text-white';
               const stepBtnClass = isLight
-                ? 'w-6 h-6 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-900 font-bold text-xs flex items-center justify-center cursor-pointer transition shadow-sm'
+                ? 'w-6 h-6 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs flex items-center justify-center cursor-pointer transition shadow-sm'
                 : 'w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-xs flex items-center justify-center cursor-pointer transition shadow-sm';
               const numInputClass = isLight
                 ? 'w-14 text-center rounded-lg bg-white border border-slate-300 text-xs font-bold py-1 focus:outline-none focus:border-emerald-600'
                 : 'w-14 text-center rounded-lg bg-black/70 border border-white/20 text-xs font-bold py-1 focus:outline-none focus:border-emerald-500';
               const labelClass = isLight ? 'text-[11px] font-semibold text-slate-700' : 'text-[11px] font-semibold text-slate-300';
-              const dividerClass = isLight ? 'border-slate-200' : 'border-white/10';
+              const dividerClass = isLight ? 'border-[#2563EB]/30' : 'border-white/10';
 
               return (
                 <div key={u.id} className={`${cardClass} space-y-3 flex flex-col justify-between`}>
@@ -8023,7 +8223,7 @@ ${log.stack || 'None'}
                       <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${u.tier === 'ultra' ? (isLight ? 'bg-[#C9A468]/20 text-[#E7CFA4] border border-[#C9A468]/40' : 'bg-[#C9A468]/15 text-[#E7CFA4] border border-[#C9A468]/40') :
                         u.tier === 'pro' ? (isLight ? 'bg-blue-100 text-blue-800 border border-blue-300' : 'bg-blue-500/20 text-blue-300 border border-blue-500/30') :
                           u.tier === 'ondemand' ? (isLight ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30') :
-                            (isLight ? 'bg-slate-200 text-slate-700' : 'bg-white/10 text-white/60')
+                            (isLight ? 'bg-[#2563EB] text-white' : 'bg-white/10 text-white/60')
                         }`}>
                         {u.tier || 'free'}
                       </span>
@@ -8200,7 +8400,7 @@ ${log.stack || 'None'}
                             </div>
 
                             {/* Notification Mail Option (Set / Edit Mail + Auto-Send) */}
-                            <div className={`rounded-xl border p-2.5 space-y-1.5 ${isLight ? 'bg-white border-slate-200' : 'bg-black/30 border-white/10'}`}>
+                            <div className={`rounded-xl border p-2.5 space-y-1.5 ${isLight ? 'bg-white border-[#2563EB]/30' : 'bg-black/30 border-white/10'}`}>
                               <div className="flex items-center justify-between gap-2">
                                 <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold">
                                   <input
@@ -8883,8 +9083,12 @@ ${log.stack || 'None'}
                 <span className="ml-2 opacity-65">({storageStats.cloudinary.plan || 'Free'})</span>
               </div>
             ) : (
-              <span className="text-xs opacity-60">
-                {storageStats?.cloudinary?.error ? `Error: ${storageStats.cloudinary.error}` : 'Not configured in local env'}
+              <span className="text-xs opacity-75">
+                {storageStats?.cloudinary?.reason
+                  ? storageStats.cloudinary.reason
+                  : storageStats?.cloudinary?.error
+                    ? `Error: ${storageStats.cloudinary.error}`
+                    : 'Not configured'}
               </span>
             )}
           </div>
@@ -8924,6 +9128,52 @@ ${log.stack || 'None'}
                 </button>
               </div>
             </>
+          )}
+        </section>
+
+        {/* Bulk Upload Ready-to-Use ZIP / Images (15-batch) */}
+        <section className={cardClass}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider opacity-75 flex items-center gap-2">
+                <UploadCloud className="h-4 w-4 text-[#2563EB]" />
+                <span>Bulk Upload Ready-to-Use ZIP / Images (15-batch)</span>
+              </h3>
+              <p className="text-[11px] opacity-60 mt-0.5">
+                Upload a ZIP (e.g. <code>E:\11actual.zip</code>) or multiple images in exact natural filename sequence straight into Ready to Use.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="email"
+                value={readyImportEmail}
+                onChange={(e) => setReadyImportEmail(e.target.value)}
+                placeholder="order@shivnaresh.com"
+                className={`rounded-xl border px-3 py-1.5 text-xs min-w-[200px] focus:outline-none focus:border-[#2563EB] ${isLight ? 'border-gray-300 bg-white text-gray-900' : 'border-white/15 bg-black/50 text-white'}`}
+              />
+              <input
+                ref={readyImportInputRef}
+                type="file"
+                accept=".zip,image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => void handleBulkImportReady(e.target.files)}
+              />
+              <button
+                type="button"
+                disabled={readyImportBusy}
+                onClick={() => readyImportInputRef.current?.click()}
+                className="flex items-center gap-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                <UploadCloud className="h-3.5 w-3.5" />
+                <span>{readyImportBusy ? 'Uploading…' : 'Upload ZIP / Images'}</span>
+              </button>
+            </div>
+          </div>
+          {readyImportStatus && (
+            <p className={`mt-2.5 text-xs font-medium ${readyImportStatus.startsWith('Error:') ? 'text-red-500' : readyImportStatus.startsWith('Done:') ? 'text-emerald-500' : 'text-[#2563EB]'}`}>
+              {readyImportStatus}
+            </p>
           )}
         </section>
 
@@ -9159,6 +9409,7 @@ ${log.stack || 'None'}
       {activeTab === 'gateway' && renderGateway()}
       {activeTab === 'generations' && renderGenerations()}
       {activeTab === 'storage' && renderStorage()}
+      {activeTab === 'features' && renderFeatureControls()}
       {activeTab === 'settings' && renderSettings()}
       {activeTab === 'models' && renderModels()}
       {activeTab === 'photoshoots' && renderPhotoshootsTab()}

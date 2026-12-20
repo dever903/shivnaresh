@@ -584,10 +584,26 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     if (out && req.user?.creditOwnerId) {
       const parent = await findUserById(req.user.creditOwnerId).catch(() => null);
       if (parent && String(parent._id) !== String(req.user._id)) {
+        const parentModelsGenerated = typeof parent.modelsGenerated === 'number' ? parent.modelsGenerated : 0;
+        const parentMaxModels = typeof parent.maxModels === 'number'
+          ? parent.maxModels
+          : (typeof parent.photoshoots === 'number'
+            ? parent.photoshoots
+            : (parent.tier === 'ultra' ? 100 : parent.tier === 'pro' ? 60 : parent.tier === 'ondemand' ? 20 : 3));
+        const parentPhotoshoots = typeof parent.photoshoots === 'number' ? parent.photoshoots : parentMaxModels;
+        const parentPhotoshootsDone = typeof parent.photoshootsDone === 'number'
+          ? parent.photoshootsDone
+          : Math.floor(parentModelsGenerated / 5);
         out = {
           ...out,
           credits: typeof parent.credits === 'number' ? parent.credits : 0,
           creditsLocked: Boolean(parent.creditsLocked || out.creditsLocked),
+          maxModels: parentMaxModels,
+          photoshoots: parentPhotoshoots,
+          modelsGenerated: parentModelsGenerated,
+          photoshootsDone: parentPhotoshootsDone,
+          maxVideos: typeof parent.maxVideos === 'number' ? parent.maxVideos : out.maxVideos,
+          videosGenerated: typeof parent.videosGenerated === 'number' ? parent.videosGenerated : out.videosGenerated,
           creditOwnerId: String(parent._id),
           creditOwnerEmail: parent.email || '',
         };

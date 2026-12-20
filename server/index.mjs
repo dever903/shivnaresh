@@ -831,34 +831,43 @@ const saveHosted = async (value) => {
   } catch { }
 };
 
-/** Save a data URI locally as static file in public/hosted/<subfolder>/ */
-async function saveLocalAsset(dataUrl, subfolder = 'sets', prefix = 'asset') {
+/** Save a data URI locally as static file in public/hosted/<subfolder>/ (never bloats MongoDB hosted_assets unless forced) */
+async function saveLocalAsset(dataUrl, subfolder = 'sets', prefix = 'asset', options = {}) {
   const matches = String(dataUrl || '').match(/^data:([A-Za-z-+/]+);base64,(.+)$/);
   const ext = matches && matches[1].includes('jpeg') ? '.jpg' : matches && matches[1].includes('webp') ? '.webp' : '.png';
   const base64Data = matches ? matches[2] : String(dataUrl).replace(/^data:[^;]+;base64,/, '');
   const fname = `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}${ext}`;
   const localUrl = `/hosted/${subfolder}/${fname}`;
 
-  try {
-    const dir = path.join(PUBLIC_DIR, 'hosted', subfolder);
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, fname), Buffer.from(base64Data, 'base64'));
-  } catch {
-    // Vercel/serverless PUBLIC_DIR is read-only; MongoDB hosted_assets serves it
+  // Write to disk ONLY as fallback if not on Vercel/serverless
+  if (!isServerless) {
+    try {
+      const dir = path.join(PUBLIC_DIR, 'hosted', subfolder);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, fname), Buffer.from(base64Data, 'base64'));
+      return localUrl;
+    } catch (err) {
+      console.warn('[saveLocalAsset] disk write failed:', err?.message);
+    }
   }
 
-  try {
-    const db = await getMongoDb();
-    if (db) {
-      await db.collection('hosted_assets').updateOne(
-        { id: fname },
-        { $set: { id: fname, url: localUrl, subfolder, dataUrl, createdAt: Date.now() } },
-        { upsert: true }
-      ).catch(() => { });
-    }
-  } catch { }
+  // DO NOT write giant base64 dataUrl blobs into MongoDB hosted_assets unless explicitly forced
+  if (options?.forceDb === true) {
+    try {
+      const db = await getMongoDb();
+      if (db) {
+        await db.collection('hosted_assets').updateOne(
+          { id: fname },
+          { $set: { id: fname, url: localUrl, subfolder, dataUrl, createdAt: Date.now() } },
+          { upsert: true }
+        ).catch(() => { });
+        return localUrl;
+      }
+    } catch { }
+  }
 
-  return localUrl;
+  console.warn(`[saveLocalAsset] Skipped MongoDB hosted_assets bloat for ${fname} (isServerless=${isServerless}). Configure Cloudinary.`);
+  return '';
 }
 
 async function getCloudinaryConfig() {
@@ -866,11 +875,21 @@ async function getCloudinaryConfig() {
   const cloudName = String(s.cloudinaryCloudName || process.env.CLOUDINARY_CLOUD_NAME || '').trim();
   const apiKey = String(s.cloudinaryApiKey || process.env.CLOUDINARY_API_KEY || '').trim();
   const apiSecret = String(s.cloudinaryApiSecret || process.env.CLOUDINARY_API_SECRET || '').trim();
-  const configured = Boolean(cloudName && apiKey && apiSecret && /^\d+$/.test(apiKey));
-  return { configured, cloudName, apiKey, apiSecret };
+  const missing = [];
+  if (!cloudName) missing.push('CLOUDINARY_CLOUD_NAME');
+  if (!apiKey) missing.push('CLOUDINARY_API_KEY');
+  if (!apiSecret) missing.push('CLOUDINARY_API_SECRET');
+  let reason = '';
+  if (missing.length > 0) {
+    reason = `Missing ${missing.join(' / ')}`;
+  } else if (!/^\d+$/.test(apiKey)) {
+    reason = 'CLOUDINARY_API_KEY must be numeric';
+  }
+  const configured = missing.length === 0 && /^\d+$/.test(apiKey);
+  return { configured, cloudName, apiKey, apiSecret, reason };
 }
 
-/** Upload an image to Cloudinary; gracefully falls back to local high-speed storage if unconfigured or API error */
+/** Upload an image to Cloudinary; falls back to local disk only when not on Vercel (zero hosted_assets bloat) */
 async function uploadToCloudinary(dataUrl, userId, kind) {
   if (!dataUrl || typeof dataUrl !== 'string') {
     return { url: '', secure_url: '', publicId: '' };
@@ -884,7 +903,7 @@ async function uploadToCloudinary(dataUrl, userId, kind) {
     return { url: trimmed, secure_url: trimmed, publicId: trimmed };
   }
 
-  const { configured, cloudName, apiKey, apiSecret } = await getCloudinaryConfig();
+  const { configured, cloudName, apiKey, apiSecret, reason } = await getCloudinaryConfig();
 
   // If Cloudinary credentials look valid (numeric API Key is required by Cloudinary):
   if (configured) {
@@ -914,18 +933,23 @@ async function uploadToCloudinary(dataUrl, userId, kind) {
       if (response.ok && data.secure_url) {
         return { url: data.secure_url, secure_url: data.secure_url, publicId: data.public_id };
       }
-      console.warn('[cloudinary] Upload error, falling back to local storage:', data.error?.message || response.status);
+      console.warn('[cloudinary] Upload error:', data.error?.message || response.status);
     } catch (cdnErr) {
-      console.warn('[cloudinary] Upload exception, falling back to local storage:', cdnErr.message);
+      console.warn('[cloudinary] Upload exception:', cdnErr.message);
     }
+  } else {
+    console.warn(`[cloudinary] Skipped upload (${reason || 'not configured'}).`);
   }
 
   if (isRemoteHttp) {
     return { url: trimmed, secure_url: trimmed, publicId: '' };
   }
 
-  // Seamless fallback to high-speed static local asset storage
+  // Fallback to local disk ONLY when not serverless (never writes base64 blobs to MongoDB hosted_assets)
   const localUrl = await saveLocalAsset(trimmed, 'sets', `${userId}-${kind}`);
+  if (!localUrl) {
+    return { url: '', secure_url: '', publicId: '', error: reason || 'cloudinary_upload_failed' };
+  }
   return { url: localUrl, secure_url: localUrl, publicId: `local-${kind}-${Date.now()}` };
 }
 
@@ -3677,6 +3701,72 @@ const handleDeleteModelRoute = async (req, res) => {
 app.delete('/api/admin/models', requireAdmin, handleDeleteModelRoute);
 app.post('/api/admin/models/delete', requireAdmin, handleDeleteModelRoute);
 
+app.delete('/api/admin/models/category/:category', requireAdmin, async (req, res) => {
+  try {
+    const rawCat = decodeURIComponent(String(req.params.category || '')).trim();
+    const safeCat = rawCat.replace(/[^a-zA-Z0-9 _-]/g, '').trim();
+    if (!safeCat || rawCat.includes('..') || rawCat.includes('/') || rawCat.includes('\\')) {
+      return res.status(400).json({ error: 'invalid_category', message: 'Invalid category name.' });
+    }
+    const escapedCat = safeCat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let deletedCount = 0;
+
+    // 1. Delete local disk files in public/models/<safeCat>
+    if (!isServerless) {
+      const catDir = path.join(MODELS_DIR, safeCat);
+      try {
+        const files = await fs.readdir(catDir);
+        for (const f of files) {
+          await fs.unlink(path.join(catDir, f)).catch(() => { });
+          deletedCount++;
+        }
+        await fs.rmdir(catDir).catch(() => { });
+      } catch { }
+    }
+
+    // 2. Delete/mark deleted in MongoDB studio_models
+    const db = await getMongoDb().catch(() => null);
+    if (db) {
+      const delRes = await db.collection('studio_models').deleteMany({
+        $or: [
+          { category: safeCat },
+          { id: { $regex: `^${escapedCat}/` } },
+        ],
+      }).catch(() => null);
+      if (delRes?.deletedCount) deletedCount = Math.max(deletedCount, delRes.deletedCount);
+    }
+
+    // 3. Remove matching entries from hosted.models
+    try {
+      const map = await readHosted(true);
+      let changed = false;
+      if (map?.models) {
+        for (const key of Object.keys(map.models)) {
+          if (key.startsWith(`${safeCat}/`)) {
+            delete map.models[key];
+            changed = true;
+          }
+        }
+      }
+      if (changed) await saveHosted(map);
+    } catch { }
+
+    // 4. Remove from saved categoryOrder
+    try {
+      const state = await readState();
+      if (Array.isArray(state.categoryOrder) && state.categoryOrder.includes(safeCat)) {
+        await patchState({ categoryOrder: state.categoryOrder.filter((c) => c !== safeCat) });
+      }
+    } catch { }
+
+    cachedModelCategories = null;
+    cachedModelsTime = 0;
+    return res.json({ ok: true, category: safeCat, deletedCount });
+  } catch (err) {
+    return res.status(500).json({ error: 'delete_category_failed', message: String(err.message || err) });
+  }
+});
+
 app.post('/api/admin/models/move', requireAdmin, async (req, res) => {
   try {
     const { id, targetCategory } = req.body || {};
@@ -4821,13 +4911,60 @@ function unlockUser(jobId) {
   }
 }
 
+async function refundUserCredits(userId, amount, { decrementModels = false } = {}) {
+  const amt = Number(amount) || 0;
+  if (!userId || amt <= 0) return { ok: false, remainingCredits: 0, billingId: userId };
+  const u = await auth.findUserById(userId).catch(() => null);
+  if (!u) return { ok: false, remainingCredits: 0, billingId: userId };
+  const parentId = u.creditOwnerId ? String(u.creditOwnerId).trim() : '';
+  const billingUser = (parentId && parentId !== String(u._id || ''))
+    ? (await auth.findUserById(parentId).catch(() => null)) || u
+    : u;
+  const billingId = billingUser?._id || u._id;
+  const db = await getMongoDb().catch(() => null);
+  if (db && billingId) {
+    const rawId = String(billingId).trim();
+    const idClauses = [{ _id: rawId }, { id: rawId }];
+    if (/^[0-9a-fA-F]{24}$/.test(rawId)) {
+      try { idClauses.push({ _id: new ObjectId(rawId) }); } catch { }
+    }
+    const inc = { credits: amt };
+    if (decrementModels) {
+      if ((Number(billingUser.modelsGenerated) || 0) > 0) inc.modelsGenerated = -1;
+      if ((Number(billingUser.dailyModelsUsed) || 0) > 0) inc.dailyModelsUsed = -1;
+    }
+    const res = await db.collection('users').findOneAndUpdate(
+      { $or: idClauses },
+      { $inc: inc },
+      { returnDocument: 'after' }
+    );
+    const updated = res?.value ?? res;
+    if (updated) {
+      const remainingCredits = Math.max(0, typeof updated.credits === 'number' ? updated.credits : (Number(billingUser.credits) || 0) + amt);
+      const patch = { credits: remainingCredits };
+      if (decrementModels) {
+        patch.modelsGenerated = Math.max(0, typeof updated.modelsGenerated === 'number' ? updated.modelsGenerated : 0);
+        patch.dailyModelsUsed = Math.max(0, typeof updated.dailyModelsUsed === 'number' ? updated.dailyModelsUsed : 0);
+      }
+      await auth.patchUser(billingId, patch);
+      return { ok: true, remainingCredits, billingId };
+    }
+  }
+  const remainingCredits = (Number(billingUser.credits) || 0) + amt;
+  const patch = { credits: remainingCredits };
+  if (decrementModels) {
+    patch.modelsGenerated = Math.max(0, (Number(billingUser.modelsGenerated) || 0) - 1);
+    patch.dailyModelsUsed = Math.max(0, (Number(billingUser.dailyModelsUsed) || 0) - 1);
+  }
+  await auth.patchUser(billingId, patch);
+  return { ok: true, remainingCredits, billingId };
+}
+
 async function refundOutfitCredits(userId, amount) {
   try {
-    const u = await auth.findUserById(userId);
-    if (u) {
-      const restored = (Number(u.credits) || 0) + amount;
-      await auth.patchUser(userId, { credits: restored });
-      console.log(`[billing] Restored ${amount} credits to ${userId} on outfit failure. Balance: ${restored}`);
+    const r = await refundUserCredits(userId, amount);
+    if (r.ok) {
+      console.log(`[billing] Restored ${amount} credits to billing account ${r.billingId} (for ${userId}) on outfit failure. Balance: ${r.remainingCredits}`);
     }
   } catch (err) {
     console.error('[billing] Failed to restore outfit credits:', err.message);
@@ -5226,15 +5363,9 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
             // ZERO-CREDIT-WASTE RULE 2: If previous job is replaced before finishing, auto-refund its credits immediately
             if (prevLocal.userId && prevLocal.creditsUsed > 0 && !prevLocal.refunded) {
               prevLocal.refunded = true;
-              const u = await auth.findUserById(prevLocal.userId);
-              if (u) {
-                const restored = (Number(u.credits) || 0) + prevLocal.creditsUsed;
-                await auth.patchUser(prevLocal.userId, {
-                  credits: restored,
-                  modelsGenerated: Math.max(0, (Number(u.modelsGenerated) || 1) - 1),
-                  dailyModelsUsed: Math.max(0, (Number(u.dailyModelsUsed) || 1) - 1),
-                });
-                console.log(`[billing] Auto-refunded ${prevLocal.creditsUsed} credits for cancelled in-flight job ${existingActive.jobId}. Balance: ${restored}`);
+              const r = await refundUserCredits(prevLocal.userId, prevLocal.creditsUsed, { decrementModels: true });
+              if (r.ok) {
+                console.log(`[billing] Auto-refunded ${prevLocal.creditsUsed} credits to billing account ${r.billingId} for cancelled in-flight job ${existingActive.jobId}. Balance: ${r.remainingCredits}`);
               }
             }
             ephemeralSet('localJob', existingActive.jobId, prevLocal, localJobMap);
@@ -5946,11 +6077,9 @@ app.get('/api/job/:id', async (req, res) => {
         clearTimeout(mapping.clearTimer);
         if (data.status === 'failed' && mapping.userId && mapping.creditsUsed > 0) {
           try {
-            const u = await auth.findUserById(mapping.userId);
-            if (u) {
-              const refunded = (Number(u.credits) || 0) + mapping.creditsUsed;
-              await auth.patchUser(mapping.userId, { credits: refunded });
-              console.log(`[billing] Refunded ${mapping.creditsUsed} credits to user ${mapping.userId} due to generation failure.`);
+            const r = await refundUserCredits(mapping.userId, mapping.creditsUsed);
+            if (r.ok) {
+              console.log(`[billing] Refunded ${mapping.creditsUsed} credits to billing account ${r.billingId} (for ${mapping.userId}) due to generation failure.`);
             }
           } catch (refundErr) {
             console.error('[billing] Failed to refund credits:', refundErr.message);
@@ -6094,13 +6223,11 @@ app.post('/api/job/:id/cancel', auth.requireUser, async (req, res) => {
       if (local.userId && local.creditsUsed > 0 && !local.refunded) {
         local.refunded = true;
         try {
-          const u = await auth.findUserById(local.userId);
-          if (u) {
+          const r = await refundUserCredits(local.userId, local.creditsUsed);
+          if (r.ok) {
             refundedCredits = local.creditsUsed;
-            const newCredits = (Number(u.credits) || 0) + refundedCredits;
-            await auth.patchUser(local.userId, { credits: newCredits });
             refunded = true;
-            console.log(`[billing] Refunded ${refundedCredits} credits to ${local.userId} on agent cancel within 8s window.`);
+            console.log(`[billing] Refunded ${refundedCredits} credits to billing account ${r.billingId} (for ${local.userId}) on agent cancel within 8s window.`);
           }
         } catch (refundErr) {
           console.error('[billing] Failed to refund agent credits on cancel:', refundErr.message);
@@ -6135,13 +6262,11 @@ app.post('/api/job/:id/cancel', auth.requireUser, async (req, res) => {
     let refundedCredits = 0;
     if (mapping && mapping.userId && mapping.creditsUsed > 0) {
       try {
-        const u = await auth.findUserById(mapping.userId);
-        if (u) {
+        const r = await refundUserCredits(mapping.userId, mapping.creditsUsed);
+        if (r.ok) {
           refundedCredits = mapping.creditsUsed;
-          const newCredits = (Number(u.credits) || 0) + refundedCredits;
-          await auth.patchUser(mapping.userId, { credits: newCredits });
           refunded = true;
-          console.log(`[billing] Refunded ${refundedCredits} credits to ${mapping.userId} on user cancel.`);
+          console.log(`[billing] Refunded ${refundedCredits} credits to billing account ${r.billingId} (for ${mapping.userId}) on user cancel.`);
         }
       } catch (refundErr) {
         console.error('[billing] Cancel refund failed:', refundErr.message);
@@ -6799,14 +6924,12 @@ const handleDeleteUserGeneration = async (req, res) => {
     let refundedCredits = 0;
     const isRecent = gen.createdAt && (Date.now() - gen.createdAt < 15 * 60 * 1000);
     if ((req.query.refund === 'true' || isRecent) && gen.creditsUsed > 0 && !gen.refunded) {
-      const u = await auth.findUserById(req.user._id);
-      if (u) {
+      const r = await refundUserCredits(req.user._id, gen.creditsUsed);
+      if (r.ok) {
         refundedCredits = gen.creditsUsed;
-        const newCredits = (Number(u.credits) || 0) + refundedCredits;
-        await auth.patchUser(req.user._id, { credits: newCredits });
         gen.refunded = true;
         refunded = true;
-        console.log(`[billing] Refunded ${refundedCredits} credits to ${req.user._id} on generation discard.`);
+        console.log(`[billing] Refunded ${refundedCredits} credits to billing account ${r.billingId} (for ${req.user._id}) on generation discard.`);
       }
     }
 
@@ -8319,68 +8442,100 @@ async function restoreBinItem(db, type, id) {
 }
 
 async function deleteBinItemPermanently(db, type, id) {
-  if (!id || typeof id !== 'string') return { ok: false, error: 'invalid_id' };
+  if (!id || typeof id !== 'string') return { ok: false, error: 'invalid_id', deletedCount: 0 };
+  const rawId = id.trim();
+  const buildSimpleIdFilter = (val) => {
+    const or = [{ id: val }, { _id: val }];
+    if (/^[0-9a-fA-F]{24}$/.test(val)) {
+      try { or.push({ _id: new ObjectId(val) }); } catch { }
+    }
+    return { $or: or };
+  };
   if (type === 'request' || type === 'custom_request') {
     const all = await readCustomRequests();
-    const target = all.find((r) => r.id === id);
+    const target = all.find((r) => String(r?.id) === rawId || String(r?._id) === rawId);
     if (target?.remoteUrl) await destroyCloudinaryByUrl(target.remoteUrl);
     if (target?.deliveredImageUrl) await destroyCloudinaryByUrl(target.deliveredImageUrl);
-    const filtered = all.filter((r) => r.id !== id);
-    await writeJson(CUSTOM_REQUESTS_FILE, filtered).catch(() => { });
+    const filtered = all.filter((r) => String(r?.id) !== rawId && String(r?._id) !== rawId);
+    const localDeleted = all.length - filtered.length;
+    if (localDeleted > 0) {
+      await writeJson(CUSTOM_REQUESTS_FILE, filtered).catch(() => { });
+    }
+    let dbDeleted = 0;
     if (db) {
-      const doc = await db.collection('custom_requests').findOne({ id }).catch(() => null);
+      const f = buildSimpleIdFilter(rawId);
+      const doc = await db.collection('custom_requests').findOne(f).catch(() => null);
       if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
       if (doc?.deliveredImageUrl) await destroyCloudinaryByUrl(doc.deliveredImageUrl);
-      await db.collection('custom_requests').deleteOne({ id });
+      const res = await db.collection('custom_requests').deleteMany(f).catch(() => null);
+      dbDeleted = res?.deletedCount || 0;
     }
     cachedCustomRequests = { items: null, time: 0 };
-    return { ok: true, type, id, message: 'Custom request permanently deleted from bin.' };
+    return { ok: true, type, id: rawId, deletedCount: Math.max(dbDeleted, localDeleted), message: 'Custom request permanently deleted from bin.' };
   } else if (type === 'delivery') {
     const all = await readAdminDeliveries();
-    const target = all.find((d) => d.id === id);
+    const target = all.find((d) => String(d?.id) === rawId || String(d?._id) === rawId);
     if (target?.remoteUrl) await destroyCloudinaryByUrl(target.remoteUrl);
-    const filtered = all.filter((d) => d.id !== id);
-    await writeJson(ADMIN_DELIVERIES_FILE, filtered).catch(() => { });
+    const filtered = all.filter((d) => String(d?.id) !== rawId && String(d?._id) !== rawId);
+    const localDeleted = all.length - filtered.length;
+    if (localDeleted > 0) {
+      await writeJson(ADMIN_DELIVERIES_FILE, filtered).catch(() => { });
+    }
+    let dbDeleted = 0;
     if (db) {
-      const doc = await db.collection('admin_deliveries').findOne({ id }).catch(() => null);
+      const f = buildSimpleIdFilter(rawId);
+      const doc = await db.collection('admin_deliveries').findOne(f).catch(() => null);
       if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
-      await db.collection('admin_deliveries').deleteOne({ id });
+      const res = await db.collection('admin_deliveries').deleteMany(f).catch(() => null);
+      dbDeleted = res?.deletedCount || 0;
     }
     cachedAdminDeliveries = { items: null, time: 0 };
-    return { ok: true, type, id, message: 'Delivery permanently deleted from bin.' };
+    return { ok: true, type, id: rawId, deletedCount: Math.max(dbDeleted, localDeleted), message: 'Delivery permanently deleted from bin.' };
   } else if (type === 'generation' || type === 'image') {
-    const idFilter = buildGenerationIdFilter(id);
+    const idFilter = buildGenerationIdFilter(rawId);
     const all = await readGenerations();
-    const target = all.find((g) => g.id === id || g.jobId === id);
+    const target = all.find((g) => String(g?.id) === rawId || String(g?.jobId) === rawId || String(g?._id) === rawId);
     if (target) await cleanupGenerationMedia(target, db);
-    const filtered = all.filter((g) => g.id !== id && g.jobId !== id);
-    await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => { });
+    const filtered = all.filter((g) => String(g?.id) !== rawId && String(g?.jobId) !== rawId && String(g?._id) !== rawId);
+    const localDeleted = all.length - filtered.length;
+    if (localDeleted > 0) {
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => { });
+    }
+    let dbDeleted = 0;
     if (db) {
-      const doc = await db.collection('generations').findOne(idFilter).catch(() => null);
-      if (doc) await cleanupGenerationMedia(doc, db);
-      await db.collection('generations').deleteOne(idFilter);
+      const docs = await db.collection('generations').find(idFilter).toArray().catch(() => []);
+      await Promise.allSettled(docs.map((d) => cleanupGenerationMedia(d, db)));
+      const res = await db.collection('generations').deleteMany(idFilter).catch(() => null);
+      dbDeleted = res?.deletedCount || 0;
     }
     cachedGenerations = { items: null, time: 0 };
-    return { ok: true, type, id, message: 'Generation permanently deleted from bin.' };
+    return { ok: true, type, id: rawId, deletedCount: Math.max(dbDeleted, localDeleted), message: 'Generation permanently deleted from bin.' };
   } else if (type === 'upload' || type === 'user_upload') {
+    let dbDeleted = 0;
     if (db) {
-      const doc = await db.collection('user_uploads').findOne({ id }).catch(() => null);
+      const f = buildSimpleIdFilter(rawId);
+      const doc = await db.collection('user_uploads').findOne(f).catch(() => null);
       if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
-      await db.collection('user_uploads').deleteOne({ id });
+      const res = await db.collection('user_uploads').deleteMany(f).catch(() => null);
+      dbDeleted = res?.deletedCount || 0;
     }
-    if (id && !id.includes('..') && !id.includes('/') && !id.includes('\\')) {
-      await fs.unlink(path.join(UPLOADS, id)).catch(() => { });
+    let diskDeleted = 0;
+    if (rawId && !rawId.includes('..') && !rawId.includes('/') && !rawId.includes('\\')) {
+      try {
+        await fs.unlink(path.join(UPLOADS, rawId));
+        diskDeleted = 1;
+      } catch { }
     }
     try {
       const hosted = await readHosted();
-      if (hosted.uploads?.[id]) {
-        delete hosted.uploads[id];
+      if (hosted.uploads?.[rawId]) {
+        delete hosted.uploads[rawId];
         await saveHosted(hosted);
       }
     } catch { }
-    return { ok: true, type, id, message: 'Upload permanently deleted from bin.' };
+    return { ok: true, type, id: rawId, deletedCount: Math.max(dbDeleted, diskDeleted), message: 'Upload permanently deleted from bin.' };
   }
-  return { ok: false, error: 'invalid_type' };
+  return { ok: false, error: 'invalid_type', deletedCount: 0 };
 }
 
 app.post('/api/admin/bin/restore', requireAdmin, async (req, res) => {
@@ -8424,12 +8579,17 @@ app.post('/api/admin/bin/batch-delete', requireAdmin, async (req, res) => {
     const db = await getMongoDb();
     const deleted = [];
     const failed = [];
+    let deletedCount = 0;
     for (const it of items) {
       const r = await deleteBinItemPermanently(db, it?.type, it?.id);
-      if (r.ok) deleted.push({ type: it.type, id: it.id });
-      else failed.push({ type: it?.type, id: it?.id, error: r.error });
+      if (r.ok) {
+        deleted.push({ type: it.type, id: it.id });
+        deletedCount += Number(r.deletedCount || 0);
+      } else {
+        failed.push({ type: it?.type, id: it?.id, error: r.error });
+      }
     }
-    res.json({ ok: true, deleted, failed, count: deleted.length });
+    res.json({ ok: true, deleted, failed, count: deleted.length, deletedCount });
   } catch (err) {
     res.status(500).json({ error: 'batch_delete_failed', message: err.message });
   }
@@ -8441,7 +8601,7 @@ app.delete('/api/admin/bin/:type/:id', requireAdmin, async (req, res) => {
     const db = await getMongoDb();
     const r = await deleteBinItemPermanently(db, type, id);
     if (!r.ok) return res.status(400).json({ error: r.error });
-    res.json({ ok: true, message: r.message });
+    res.json({ ok: true, deletedCount: Number(r.deletedCount || 0), message: r.message });
   } catch (err) {
     res.status(500).json({ error: 'permanent_delete_failed', message: err.message });
   }
@@ -8454,14 +8614,22 @@ app.get('/api/admin/storage-stats', requireAdmin, async (_req, res) => {
     const targetCollections = ['generations', 'user_uploads', 'hosted_assets', 'studio_models', 'custom_requests', 'users'];
     const db = await getMongoDb();
     if (!db) {
+      const cdnCfg = await getCloudinaryConfig().catch(() => ({ configured: false, reason: 'Missing Cloudinary configuration', cloudName: '' }));
       return res.json({
         ok: true,
         dbConnected: false,
         limitMB: LIMIT_MB,
+        storageBytes: 0,
         totalBytes: 0,
         totalMB: 0,
+        totalUsedMB: 0,
         remainingMB: LIMIT_MB,
         collections: {},
+        cloudinary: {
+          configured: cdnCfg.configured,
+          cloudName: cdnCfg.cloudName || '',
+          ...(cdnCfg.configured ? {} : { reason: cdnCfg.reason || 'Missing Cloudinary configuration' }),
+        },
       });
     }
     const collections = {};
@@ -8483,7 +8651,7 @@ app.get('/api/admin/storage-stats', requireAdmin, async (_req, res) => {
     const remainingMB = Number(Math.max(0, LIMIT_MB - totalMB).toFixed(2));
     const usedPercent = Number(Math.min(100, (totalMB / LIMIT_MB) * 100).toFixed(1));
 
-    let cloudinary = { configured: false };
+    let cloudinary = { configured: false, reason: 'Missing Cloudinary configuration' };
     try {
       const cdnCfg = await getCloudinaryConfig();
       if (cdnCfg.configured) {
@@ -8511,17 +8679,20 @@ app.get('/api/admin/storage-stats', requireAdmin, async (_req, res) => {
             transformations,
           };
         } else {
-          cloudinary = { configured: true, cloudName: cdnCfg.cloudName, error: `HTTP ${uRes.status}` };
+          cloudinary = { configured: true, cloudName: cdnCfg.cloudName, error: `HTTP ${uRes.status}`, reason: `Cloudinary usage check failed (HTTP ${uRes.status})` };
         }
+      } else {
+        cloudinary = { configured: false, cloudName: cdnCfg.cloudName || '', reason: cdnCfg.reason || 'Missing Cloudinary configuration' };
       }
     } catch (cErr) {
-      cloudinary = { configured: true, error: String(cErr?.message || 'Usage fetch failed') };
+      cloudinary = { configured: true, error: String(cErr?.message || 'Usage fetch failed'), reason: String(cErr?.message || 'Usage fetch failed') };
     }
 
     res.json({
       ok: true,
       dbConnected: true,
       limitMB: LIMIT_MB,
+      storageBytes: totalBytes,
       totalBytes,
       totalMB,
       totalUsedMB: totalMB,
@@ -8624,9 +8795,101 @@ app.post('/api/admin/uploads/batch-delete', requireAdmin, async (req, res) => {
       if (r.ok) deleted.push(r.deleted);
       else failed.push({ id, error: r.error, message: r.message });
     }
-    res.json({ ok: true, deleted, failed, count: deleted.length, permanent: Boolean(permanent) });
+    res.json({ ok: true, deleted, failed, count: deleted.length, deletedCount: deleted.length, permanent: Boolean(permanent) });
   } catch (err) {
     res.status(500).json({ error: 'admin_uploads_batch_delete_failed', message: err.message });
+  }
+});
+
+app.post('/api/admin/import-ready-batch', requireAdmin, async (req, res) => {
+  try {
+    const rawEmail = String(req.body?.userEmail || '').trim().toLowerCase();
+    const items = req.body?.items;
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawEmail)) {
+      return res.status(400).json({ error: 'invalid_email', message: 'A valid userEmail is required.' });
+    }
+    if (!Array.isArray(items) || items.length === 0 || items.length > 15) {
+      return res.status(400).json({ error: 'invalid_items', message: 'items must be an array of 1 to 15 entries.' });
+    }
+    const targetUser = await auth.findUserByEmail(rawEmail).catch(() => null);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'user_not_found', message: `User not found for email: ${rawEmail}` });
+    }
+    const targetUserId = String(targetUser._id || targetUser.id || '');
+    const db = await getMongoDb().catch(() => null);
+    if (!db) {
+      return res.status(503).json({ error: 'db_unavailable', message: 'Database unavailable.' });
+    }
+
+    const imported = [];
+    const failed = [];
+    const now = Date.now();
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx] || {};
+      const safeName = String(it.name || `ready-${idx + 1}`).trim().slice(0, 120);
+      const dataUrl = typeof it.dataUrl === 'string' ? it.dataUrl.trim() : '';
+      const orderIndex = Number.isFinite(Number(it.orderIndex)) ? Number(it.orderIndex) : idx;
+      if (!dataUrl || (!dataUrl.startsWith('data:image/') && !/^https:\/\//i.test(dataUrl))) {
+        failed.push({ name: safeName, orderIndex, error: 'invalid_data_url' });
+        continue;
+      }
+      try {
+        const slug = safeName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || `item-${idx + 1}`;
+        const cdn = await uploadToCloudinary(dataUrl, targetUserId, `ready-${orderIndex}-${slug}`);
+        const finalUrl = cdn?.secure_url || cdn?.url || '';
+        if (!finalUrl || finalUrl.startsWith('data:')) {
+          failed.push({ name: safeName, orderIndex, error: cdn?.error || 'cloudinary_upload_failed' });
+          continue;
+        }
+        let backupUrl = '';
+        if (dataUrl.startsWith('data:image/')) {
+          try {
+            const b64 = dataUrl.replace(/^data:image\/[^;]+;base64,/, '');
+            const buf = Buffer.from(b64, 'base64');
+            const imgbb = await hostImage(buf, safeName);
+            if (imgbb?.url) backupUrl = imgbb.url;
+          } catch (imgbbErr) {
+            console.warn('[import-ready-batch] ImgBB backup skipped:', imgbbErr?.message);
+          }
+        }
+        const genId = `ready-${now.toString(36)}-${orderIndex}-${crypto.randomBytes(3).toString('hex')}`;
+        const doc = {
+          id: genId,
+          jobId: genId,
+          userId: targetUserId,
+          userEmail: rawEmail,
+          type: 'image',
+          url: finalUrl,
+          highResUrl: finalUrl,
+          remoteUrl: finalUrl,
+          outputUrl: finalUrl,
+          backupUrl,
+          title: safeName,
+          prompt: safeName,
+          folder: 'ready',
+          isManualUpload: true,
+          sortOrder: orderIndex,
+          status: 'completed',
+          createdAt: now + idx,
+          folderMovedAt: now + idx,
+        };
+        await db.collection('generations').insertOne(doc);
+        const { _id, ...cleanDoc } = doc;
+        imported.push(cleanDoc);
+      } catch (itemErr) {
+        failed.push({ name: safeName, orderIndex, error: String(itemErr?.message || 'import_failed') });
+      }
+    }
+    cachedGenerations = { items: null, time: 0 };
+    res.json({
+      ok: true,
+      importedCount: imported.length,
+      failedCount: failed.length,
+      imported,
+      failed,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'import_ready_batch_failed', message: String(err?.message || err) });
   }
 });
 

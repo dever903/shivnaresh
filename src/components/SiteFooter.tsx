@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import {
   Camera,
   CreditCard,
-  Film,
   Info,
   Mail,
   MessageCircle,
@@ -13,7 +12,6 @@ import { useTheme } from '../lib/theme';
 const DOCK_ITEMS = [
   { href: '/design', label: 'Try-On', icon: Sparkles, cursor: 'TRY ON' },
   { href: '/design?tab=5pose', label: '5-Pose', icon: Camera, cursor: 'OPEN' },
-  { href: '/design?tab=video', label: 'Runway', icon: Film, cursor: 'VIEW' },
   { href: '/pricing', label: 'Pricing', icon: CreditCard, cursor: 'VIEW' },
   { href: '/about', label: 'About', icon: Info, cursor: 'OPEN' },
   { href: '/contact', label: 'Contact', icon: MessageCircle, cursor: 'OPEN' },
@@ -165,12 +163,6 @@ export default function SiteFooter() {
               </li>
               <li>
                 <TextSwapLink href="/design?tab=5pose"label="5-Pose sequence" />
-              </li>
-              <li>
-                <TextSwapLink href="/design?tab=video"label="Video runway studio" />
-              </li>
-              <li>
-                <TextSwapLink href="/design?tab=custom"label="Custom requests (24-48h)" />
               </li>
               <li>
                 <TextSwapLink href="/pricing"label="Pricing & plans" />

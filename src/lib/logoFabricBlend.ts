@@ -4,6 +4,13 @@ export interface LogoCutStroke {
   r: number; // brush radius in % of main image width
 }
 
+export interface LogoQuadPoint {
+  x: number;
+  y: number;
+}
+
+export type LogoQuadCorners = [LogoQuadPoint, LogoQuadPoint, LogoQuadPoint, LogoQuadPoint];
+
 export interface RenderLogoSlotParams {
   ctx: CanvasRenderingContext2D;
   logoImg: HTMLImageElement | HTMLCanvasElement;
@@ -18,6 +25,12 @@ export interface RenderLogoSlotParams {
   turn?: number;
   /** Centered 3D vertical tilt (-1..1, neutral 0). When provided, overrides tiltY with perspective foreshortening. */
   tilt?: number;
+  /** Cylindrical horizontal wrap around torso/sleeve (-1..1, neutral 0). */
+  wrapX?: number;
+  /** Cylindrical vertical wrap around chest/shoulder (-1..1, neutral 0). */
+  wrapY?: number;
+  /** Optional 4-corner perspective quad in normalized canvas coordinates (0..1: TL, TR, BR, BL). */
+  quadCorners?: LogoQuadCorners;
   bend?: number; // -30..30
   fabricBlend?: boolean; // default true
   surfaceWarp?: boolean; // default true when fabricBlend is true
@@ -27,9 +40,150 @@ export interface RenderLogoSlotParams {
   canvasH: number;
 }
 
+const UNIT_QUAD: LogoQuadCorners = [
+  { x: 0, y: 0 },
+  { x: 1, y: 0 },
+  { x: 1, y: 1 },
+  { x: 0, y: 1 },
+];
+
 const clampByte = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
 
 const clampUnit = (v: number) => (Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
+
+/** Solve 3x3 projective homography mapping 4 source points to 4 destination points (TL, TR, BR, BL). */
+export function computeHomography3x3(src: LogoQuadCorners, dst: LogoQuadCorners): number[] | null {
+  // Build 8x9 augmented matrix for A * h = b with h[8] = 1
+  const m: number[][] = [];
+  for (let i = 0; i < 4; i++) {
+    const sx = src[i].x;
+    const sy = src[i].y;
+    const dx = dst[i].x;
+    const dy = dst[i].y;
+    m.push([sx, sy, 1, 0, 0, 0, -dx * sx, -dx * sy, dx]);
+    m.push([0, 0, 0, sx, sy, 1, -dy * sx, -dy * sy, dy]);
+  }
+
+  for (let col = 0; col < 8; col++) {
+    let pivot = col;
+    let maxAbs = Math.abs(m[col][col]);
+    for (let row = col + 1; row < 8; row++) {
+      const a = Math.abs(m[row][col]);
+      if (a > maxAbs) {
+        maxAbs = a;
+        pivot = row;
+      }
+    }
+    if (maxAbs < 1e-10) return null;
+    if (pivot !== col) {
+      const tmp = m[col];
+      m[col] = m[pivot];
+      m[pivot] = tmp;
+    }
+    const diag = m[col][col];
+    for (let j = col; j <= 8; j++) m[col][j] /= diag;
+    for (let row = 0; row < 8; row++) {
+      if (row === col) continue;
+      const factor = m[row][col];
+      if (factor === 0) continue;
+      for (let j = col; j <= 8; j++) m[row][j] -= factor * m[col][j];
+    }
+  }
+
+  return [m[0][8], m[1][8], m[2][8], m[3][8], m[4][8], m[5][8], m[6][8], m[7][8], 1];
+}
+
+/** Project normalized logo corners (-0.5..0.5) through simultaneous 3D yaw (turn) and pitch (tilt). */
+export function buildTurnTiltQuad(turn = 0, tilt = 0): LogoQuadCorners {
+  const yaw = clampUnit(turn) * 1.1;
+  const pitch = clampUnit(tilt) * 1.1;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const cosP = Math.cos(pitch);
+  const sinP = Math.sin(pitch);
+  const camD = 2.4;
+
+  const base: LogoQuadCorners = [
+    { x: -0.5, y: -0.5 },
+    { x: 0.5, y: -0.5 },
+    { x: 0.5, y: 0.5 },
+    { x: -0.5, y: 0.5 },
+  ];
+  return base.map(({ x, y }) => {
+    const x1 = x * cosY;
+    const z1 = x * sinY;
+    const y2 = y * cosP - z1 * sinP;
+    const z2 = y * sinP + z1 * cosP;
+    const p = camD / Math.max(0.4, camD - z2);
+    return { x: x1 * p, y: y2 * p };
+  }) as LogoQuadCorners;
+}
+
+/** Inverse-map planar UV (0..1) through simultaneous cylindrical X/Y wrap and arc bend. */
+export function applyCylindricalWrapInverse(
+  u: number,
+  v: number,
+  wrapX = 0,
+  wrapY = 0,
+  bend = 0
+): { u: number; v: number } | null {
+  const wx = clampUnit(wrapX);
+  const wy = clampUnit(wrapY);
+  let nx = (u - 0.5) * 2;
+  let ny = (v - 0.5) * 2;
+
+  if (Math.abs(bend) > 0.5) {
+    ny -= bend * 0.016 * (nx * nx - 0.5);
+  }
+
+  let sx = nx;
+  let sy = ny;
+  if (Math.abs(wx) > 0.01) {
+    if (Math.abs(sx) > 1.001) return null;
+    const alpha = Math.abs(wx) * 1.15;
+    const sinA = Math.sin(alpha);
+    const clampedX = Math.max(-1, Math.min(1, sx * sinA));
+    sx = Math.asin(clampedX) / alpha;
+    // Subtle perpendicular curvature toward cylinder edges
+    const bulgeX = 1 - sx * sx;
+    sy = sy / (1 + wx * 0.16 * bulgeX);
+  }
+  if (Math.abs(wy) > 0.01) {
+    if (Math.abs(sy) > 1.001) return null;
+    const beta = Math.abs(wy) * 1.15;
+    const sinB = Math.sin(beta);
+    const clampedY = Math.max(-1, Math.min(1, sy * sinB));
+    sy = Math.asin(clampedY) / beta;
+    const bulgeY = 1 - sy * sy;
+    sx = sx / (1 + wy * 0.16 * bulgeY);
+  }
+
+  const outU = sx * 0.5 + 0.5;
+  const outV = sy * 0.5 + 0.5;
+  const eps = 1e-6;
+  if (outU < -eps || outU > 1 + eps || outV < -eps || outV > 1 + eps) return null;
+  return {
+    u: Math.max(0, Math.min(1, outU)),
+    v: Math.max(0, Math.min(1, outV)),
+  };
+}
+
+/** Inverse-map canvas pixel (x, y) through 3x3 homography, cylindrical X/Y wrap, and arc bend to logo UV. */
+export function mapCanvasPointToLogoUv(
+  x: number,
+  y: number,
+  invHomography: number[],
+  wrapX = 0,
+  wrapY = 0,
+  bend = 0
+): { u: number; v: number } | null {
+  const d = invHomography[6] * x + invHomography[7] * y + invHomography[8];
+  if (Math.abs(d) < 1e-6) return null;
+  const u = (invHomography[0] * x + invHomography[1] * y + invHomography[2]) / d;
+  const v = (invHomography[3] * x + invHomography[4] * y + invHomography[5]) / d;
+  if (u < -0.25 || u > 1.25 || v < -0.25 || v > 1.25) return null;
+  return applyCylindricalWrapInverse(u, v, wrapX, wrapY, bend);
+}
 
 /** Map centered turn/tilt (-1..1, neutral 0) to foreshortened canvas scale factors */
 export function turnTiltToScale(turn = 0, tilt = 0): { scaleX: number; scaleY: number } {
@@ -159,7 +313,38 @@ export function isSkinTonePixel(
   return fabricDist > 34;
 }
 
-/** Draw logo with optional curve bend, manual cut-mask strokes, auto skin-cut, and fabric fold blend */
+function sampleBilinearRgba(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+  fx: number,
+  fy: number
+): [number, number, number, number] {
+  const cx = fx < 0 ? 0 : fx > w - 1 ? w - 1 : fx;
+  const cy = fy < 0 ? 0 : fy > h - 1 ? h - 1 : fy;
+  const x0 = Math.floor(cx);
+  const y0 = Math.floor(cy);
+  const x1 = x0 + 1 < w ? x0 + 1 : x0;
+  const y1 = y0 + 1 < h ? y0 + 1 : y0;
+  const tx = cx - x0;
+  const ty = cy - y0;
+  const w00 = (1 - tx) * (1 - ty);
+  const w10 = tx * (1 - ty);
+  const w01 = (1 - tx) * ty;
+  const w11 = tx * ty;
+  const i00 = (y0 * w + x0) * 4;
+  const i10 = (y0 * w + x1) * 4;
+  const i01 = (y1 * w + x0) * 4;
+  const i11 = (y1 * w + x1) * 4;
+  return [
+    data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11,
+    data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11,
+    data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11,
+    data[i00 + 3] * w00 + data[i10 + 3] * w10 + data[i01 + 3] * w01 + data[i11 + 3] * w11,
+  ];
+}
+
+/** Draw logo with 4-corner perspective homography, simultaneous turn/tilt + cylindrical wrap, cut mask, auto skin-cut, and fabric blend */
 export function renderRealisticLogoSlot({
   ctx,
   logoImg,
@@ -172,6 +357,9 @@ export function renderRealisticLogoSlot({
   tiltY = 1.0,
   turn,
   tilt,
+  wrapX = 0,
+  wrapY = 0,
+  quadCorners,
   bend = 0,
   fabricBlend = true,
   surfaceWarp = fabricBlend,
@@ -184,31 +372,224 @@ export function renderRealisticLogoSlot({
   const hasTilt = typeof tilt === 'number' && Number.isFinite(tilt);
   const clampedTurn = hasTurn ? clampUnit(turn) : 0;
   const clampedTilt = hasTilt ? clampUnit(tilt) : 0;
+  const clampedWrapX = clampUnit(wrapX);
+  const clampedWrapY = clampUnit(wrapY);
+  const hasQuad = Array.isArray(quadCorners) && quadCorners.length === 4;
+  const hasWrap = Math.abs(clampedWrapX) > 0.01 || Math.abs(clampedWrapY) > 0.01;
+  const hasTurnTilt = Math.abs(clampedTurn) > 0.01 || Math.abs(clampedTilt) > 0.01;
+  const hasBend = Math.abs(bend) > 0.5;
+  const useMeshWarp = hasQuad || hasWrap || hasTurnTilt || hasBend;
+
   const mapped = turnTiltToScale(clampedTurn, clampedTilt);
   const effPersp = hasTurn ? mapped.scaleX : Number.isFinite(persp) ? persp : 1.0;
   const effTiltY = hasTilt ? mapped.scaleY : Number.isFinite(tiltY) ? tiltY : 1.0;
   const absPersp = Math.max(0.15, Math.abs(effPersp));
   const absTilt = Math.max(0.15, Math.abs(effTiltY));
-  const skewFactor = Math.max(Math.abs(clampedTurn), Math.abs(clampedTilt)) * 0.22;
-  const effW = logoW * absPersp * (1 + skewFactor);
-  const effH = logoH * absTilt * (1 + skewFactor);
+  const effW = logoW * absPersp;
+  const effH = logoH * absTilt;
   const bendAmp = Math.abs(bend) * 0.012 * effH;
-  const cos = Math.abs(Math.cos(angleRad));
-  const sin = Math.abs(Math.sin(angleRad));
   const pad = Math.ceil(bendAmp) + 8;
-  const boxW = Math.min(canvasW, Math.ceil(effW * cos + effH * sin) + pad * 2);
-  const boxH = Math.min(canvasH, Math.ceil(effW * sin + effH * cos) + pad * 2);
-  const boxX = Math.max(0, Math.min(canvasW - boxW, Math.floor(centerX - boxW / 2)));
-  const boxY = Math.max(0, Math.min(canvasH - boxH, Math.floor(centerY - boxH / 2)));
+
+  // Build destination quad in main-canvas pixel coords when using mesh warp
+  let dstQuad: LogoQuadCorners | null = null;
+  let invH: number[] | null = null;
+  if (useMeshWarp) {
+    if (hasQuad) {
+      dstQuad = quadCorners.map((p) => ({ x: p.x * canvasW, y: p.y * canvasH })) as LogoQuadCorners;
+    } else {
+      const cosA = Math.cos(angleRad);
+      const sinA = Math.sin(angleRad);
+      const qW = hasTurn ? logoW : logoW * effPersp;
+      const qH = hasTilt ? logoH : logoH * effTiltY;
+      dstQuad = buildTurnTiltQuad(clampedTurn, clampedTilt).map(({ x, y }) => {
+        const lx = x * qW;
+        const ly = y * qH;
+        return {
+          x: centerX + lx * cosA - ly * sinA,
+          y: centerY + lx * sinA + ly * cosA,
+        };
+      }) as LogoQuadCorners;
+    }
+    invH = computeHomography3x3(dstQuad, UNIT_QUAD);
+  }
+
+  let boxX: number;
+  let boxY: number;
+  let boxW: number;
+  let boxH: number;
+  if (dstQuad && invH) {
+    const xs = dstQuad.map((p) => p.x);
+    const ys = dstQuad.map((p) => p.y);
+    const minX = Math.max(0, Math.floor(Math.min(...xs) - pad));
+    const minY = Math.max(0, Math.floor(Math.min(...ys) - pad));
+    const maxX = Math.min(canvasW, Math.ceil(Math.max(...xs) + pad));
+    const maxY = Math.min(canvasH, Math.ceil(Math.max(...ys) + pad));
+    boxX = minX;
+    boxY = minY;
+    boxW = maxX - minX;
+    boxH = maxY - minY;
+  } else {
+    const cos = Math.abs(Math.cos(angleRad));
+    const sin = Math.abs(Math.sin(angleRad));
+    boxW = Math.min(canvasW, Math.ceil(effW * cos + effH * sin) + pad * 2);
+    boxH = Math.min(canvasH, Math.ceil(effW * sin + effH * cos) + pad * 2);
+    boxX = Math.max(0, Math.min(canvasW - boxW, Math.floor(centerX - boxW / 2)));
+    boxY = Math.max(0, Math.min(canvasH - boxH, Math.floor(centerY - boxH / 2)));
+  }
 
   if (boxW < 4 || boxH < 4) return;
 
-  // 1. Render logo into offscreen canvas in main-canvas coordinates
-  const logoCanvas = document.createElement('canvas');
-  logoCanvas.width = boxW;
-  logoCanvas.height = boxH;
-  const lCtx = logoCanvas.getContext('2d');
-  if (!lCtx) {
+  // Prefilter manual cut strokes overlapping the bounding box
+  const activeStrokes =
+    cutStrokes.length > 0
+      ? cutStrokes
+          .map((s) => ({
+            sx: (s.x / 100) * canvasW - boxX,
+            sy: (s.y / 100) * canvasH - boxY,
+            sr: Math.max(3, (s.r / 100) * canvasW),
+          }))
+          .filter((s) => s.sx + s.sr >= 0 && s.sy + s.sr >= 0 && s.sx - s.sr <= boxW && s.sy - s.sr <= boxH)
+      : [];
+
+  // 1. Prepare source logo pixels (either flat offscreen canvas for mesh warp, or pre-transformed bbox canvas)
+  let srcData: Uint8ClampedArray | null = null;
+  let srcW = 0;
+  let srcH = 0;
+  let logoCanvas: HTMLCanvasElement | null = null;
+  let lCtx: CanvasRenderingContext2D | null = null;
+
+  if (invH) {
+    const rawW = (logoImg as HTMLImageElement).naturalWidth || logoImg.width || Math.round(logoW) || 360;
+    const rawH = (logoImg as HTMLImageElement).naturalHeight || logoImg.height || Math.round(logoH) || 210;
+    const sScale = Math.min(1, 1024 / Math.max(1, rawW, rawH));
+    srcW = Math.max(1, Math.round(rawW * sScale));
+    srcH = Math.max(1, Math.round(rawH * sScale));
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = srcW;
+    srcCanvas.height = srcH;
+    const sCtx = srcCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.imageSmoothingEnabled = true;
+      sCtx.imageSmoothingQuality = 'high';
+      sCtx.drawImage(logoImg, 0, 0, srcW, srcH);
+      try {
+        srcData = sCtx.getImageData(0, 0, srcW, srcH).data;
+      } catch {
+        srcData = null;
+      }
+    }
+    if (!srcData) {
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.rotate(angleRad);
+      ctx.scale(effPersp, effTiltY);
+      ctx.globalAlpha = 0.96;
+      ctx.drawImage(logoImg, -logoW / 2, -logoH / 2, logoW, logoH);
+      ctx.restore();
+      return;
+    }
+  } else {
+    logoCanvas = document.createElement('canvas');
+    logoCanvas.width = boxW;
+    logoCanvas.height = boxH;
+    lCtx = logoCanvas.getContext('2d');
+    if (!lCtx) {
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.rotate(angleRad);
+      ctx.scale(effPersp, effTiltY);
+      ctx.globalAlpha = 0.96;
+      ctx.drawImage(logoImg, -logoW / 2, -logoH / 2, logoW, logoH);
+      ctx.restore();
+      return;
+    }
+    lCtx.imageSmoothingEnabled = true;
+    lCtx.imageSmoothingQuality = 'high';
+    lCtx.save();
+    lCtx.translate(centerX - boxX, centerY - boxY);
+    lCtx.rotate(angleRad);
+    lCtx.scale(effPersp, effTiltY);
+    lCtx.drawImage(logoImg, -logoW / 2, -logoH / 2, logoW, logoH);
+    lCtx.restore();
+
+    // Apply manual Cut Logo Brush strokes (soft-feathered destination-out)
+    if (activeStrokes.length > 0) {
+      lCtx.save();
+      lCtx.globalCompositeOperation = 'destination-out';
+      for (const s of activeStrokes) {
+        const grad = lCtx.createRadialGradient(s.sx, s.sy, s.sr * 0.35, s.sx, s.sy, s.sr);
+        grad.addColorStop(0, 'rgba(0,0,0,1)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        lCtx.fillStyle = grad;
+        lCtx.beginPath();
+        lCtx.arc(s.sx, s.sy, s.sr, 0, Math.PI * 2);
+        lCtx.fill();
+      }
+      lCtx.restore();
+    }
+  }
+
+  // Compute radial feather attenuation for mesh-warp path
+  const evalCutAlpha = (x: number, y: number): number => {
+    let a = 1;
+    for (let k = 0; k < activeStrokes.length; k++) {
+      const s = activeStrokes[k];
+      const dist = Math.hypot(x - s.sx, y - s.sy);
+      if (dist >= s.sr) continue;
+      const inner = s.sr * 0.35;
+      if (dist <= inner) return 0;
+      a *= (dist - inner) / (s.sr - inner);
+    }
+    return a;
+  };
+
+  // 2. Read underlying garment pixels for Auto Skin Mask + Fabric Fold Blend
+  let garmentImgData: ImageData | null = null;
+  try {
+    garmentImgData = ctx.getImageData(boxX, boxY, boxW, boxH);
+  } catch {
+    garmentImgData = null;
+  }
+
+  if (!garmentImgData || (!fabricBlend && !autoSkinMask)) {
+    if (invH && srcData) {
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = boxW;
+      outCanvas.height = boxH;
+      const oCtx = outCanvas.getContext('2d');
+      if (oCtx) {
+        const outImg = oCtx.createImageData(boxW, boxH);
+        const oData = outImg.data;
+        for (let y = 0; y < boxH; y++) {
+          for (let x = 0; x < boxW; x++) {
+            const uv = mapCanvasPointToLogoUv(boxX + x, boxY + y, invH, clampedWrapX, clampedWrapY, bend);
+            if (!uv) continue;
+            const [lr, lg, lb, rawA] = sampleBilinearRgba(srcData, srcW, srcH, uv.u * (srcW - 1), uv.v * (srcH - 1));
+            const cutA = activeStrokes.length > 0 ? evalCutAlpha(x, y) : 1;
+            const a = rawA * cutA;
+            if (a <= 1) continue;
+            const p = (y * boxW + x) * 4;
+            oData[p] = clampByte(lr);
+            oData[p + 1] = clampByte(lg);
+            oData[p + 2] = clampByte(lb);
+            oData[p + 3] = clampByte(a);
+          }
+        }
+        oCtx.putImageData(outImg, 0, 0);
+        ctx.save();
+        ctx.globalAlpha = 0.96;
+        ctx.drawImage(outCanvas, boxX, boxY);
+        ctx.restore();
+        return;
+      }
+    }
+    if (logoCanvas) {
+      ctx.save();
+      ctx.globalAlpha = 0.96;
+      ctx.drawImage(logoCanvas, boxX, boxY);
+      ctx.restore();
+      return;
+    }
     ctx.save();
     ctx.translate(centerX, centerY);
     ctx.rotate(angleRad);
@@ -219,104 +600,8 @@ export function renderRealisticLogoSlot({
     return;
   }
 
-  lCtx.imageSmoothingEnabled = true;
-  lCtx.imageSmoothingQuality = 'high';
-  lCtx.save();
-  lCtx.translate(centerX - boxX, centerY - boxY);
-  lCtx.rotate(angleRad);
-  lCtx.scale(effPersp, effTiltY);
-
-  const srcW = (logoImg as HTMLImageElement).naturalWidth || logoImg.width || 360;
-  const srcH = (logoImg as HTMLImageElement).naturalHeight || logoImg.height || 210;
-  if (Math.abs(clampedTilt) > 0.02 || Math.abs(clampedTurn) > 0.02) {
-    // True 3D perspective trapezoid projection for both vertical tilt and horizontal turn
-    const slices = Math.min(48, Math.max(20, Math.round(Math.max(logoW, logoH) / 5)));
-    if (Math.abs(clampedTilt) >= Math.abs(clampedTurn)) {
-      const sh = srcH / slices;
-      const dh = logoH / slices;
-      for (let i = 0; i < slices; i++) {
-        const v = (i + 0.5) / slices; // 0 (top) .. 1 (bottom)
-        const depth = (v - 0.5) * 2; // -1..1
-        const rowScaleX = Math.max(0.55, 1 + clampedTilt * depth * 0.24);
-        const rowW = logoW * rowScaleX;
-        const bendDy = Math.abs(bend) > 0.5 ? bend * 0.004 * logoH * (depth * depth - 0.25) : 0;
-        lCtx.drawImage(logoImg, 0, i * sh, srcW, sh + 0.5, -rowW / 2, -logoH / 2 + i * dh + bendDy, rowW, dh + 0.6);
-      }
-    } else {
-      const sw = srcW / slices;
-      const dw = logoW / slices;
-      for (let i = 0; i < slices; i++) {
-        const u = (i + 0.5) / slices; // 0 (left) .. 1 (right)
-        const depth = (u - 0.5) * 2; // -1..1
-        const colScaleY = Math.max(0.55, 1 + clampedTurn * depth * 0.24);
-        const colH = logoH * colScaleY;
-        const bendDy = Math.abs(bend) > 0.5 ? bend * 0.008 * logoH * (4 * (u - 0.5) * (u - 0.5) - 0.5) : 0;
-        lCtx.drawImage(logoImg, i * sw, 0, sw + 0.5, srcH, -logoW / 2 + i * dw, -colH / 2 + bendDy, dw + 0.6, colH);
-      }
-    }
-  } else if (Math.abs(bend) > 0.5) {
-    const slices = Math.min(48, Math.max(16, Math.round(logoW / 6)));
-    const sw = srcW / slices;
-    const dw = logoW / slices;
-    for (let i = 0; i < slices; i++) {
-      const u = (i + 0.5) / slices; // 0..1
-      const dy = bend * 0.008 * logoH * (4 * (u - 0.5) * (u - 0.5) - 0.5);
-      lCtx.drawImage(
-        logoImg,
-        i * sw,
-        0,
-        sw + 0.5,
-        srcH,
-        -logoW / 2 + i * dw,
-        -logoH / 2 + dy,
-        dw + 0.6,
-        logoH
-      );
-    }
-  } else {
-    lCtx.drawImage(logoImg, -logoW / 2, -logoH / 2, logoW, logoH);
-  }
-  lCtx.restore();
-
-  // 2. Apply manual Cut Logo Brush strokes (soft-feathered destination-out)
-  if (cutStrokes.length > 0) {
-    lCtx.save();
-    lCtx.globalCompositeOperation = 'destination-out';
-    for (const s of cutStrokes) {
-      const sx = (s.x / 100) * canvasW - boxX;
-      const sy = (s.y / 100) * canvasH - boxY;
-      const sr = Math.max(3, (s.r / 100) * canvasW);
-      if (sx + sr < 0 || sy + sr < 0 || sx - sr > boxW || sy - sr > boxH) continue;
-      const grad = lCtx.createRadialGradient(sx, sy, sr * 0.35, sx, sy, sr);
-      grad.addColorStop(0, 'rgba(0,0,0,1)');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      lCtx.fillStyle = grad;
-      lCtx.beginPath();
-      lCtx.arc(sx, sy, sr, 0, Math.PI * 2);
-      lCtx.fill();
-    }
-    lCtx.restore();
-  }
-
-  // 3. Read underlying garment pixels for Auto Skin Mask + Fabric Fold Blend
-  let garmentImgData: ImageData | null = null;
-  try {
-    garmentImgData = ctx.getImageData(boxX, boxY, boxW, boxH);
-  } catch {
-    garmentImgData = null;
-  }
-
-  if (!garmentImgData || (!fabricBlend && !autoSkinMask)) {
-    ctx.save();
-    ctx.globalAlpha = 0.96;
-    ctx.drawImage(logoCanvas, boxX, boxY);
-    ctx.restore();
-    return;
-  }
-
-  const logoImgData = lCtx.getImageData(0, 0, boxW, boxH);
+  const lData = !invH && lCtx ? lCtx.getImageData(0, 0, boxW, boxH).data : null;
   const gData = garmentImgData.data;
-  const lData = logoImgData.data;
   const fabricRgb = autoSkinMask ? estimateBorderFabricColor(gData, boxW, boxH) : ([128, 128, 128] as [number, number, number]);
 
   // Precompute garment luminance map (0..1) and mean luminance for fold warp & shading
@@ -358,7 +643,7 @@ export function renderRealisticLogoSlot({
     }
   }
 
-  // 4. Composite pixel-by-pixel with 2-scale drape/crease warp + luminance shading + grain
+  // 3. Single O(W*H) pass: homography + cylindrical wrap + 2-scale drape/crease warp + shading + grain
   const useSurfaceWarp = fabricBlend && surfaceWarp;
   const dispScale = fabricBlend ? Math.min(2.4, Math.max(0.8, logoW / 160)) : 0;
   const sat = useSurfaceWarp ? buildLuminanceIntegral(lum, boxW, boxH) : null;
@@ -375,52 +660,52 @@ export function renderRealisticLogoSlot({
       let lb: number;
       let alpha: number;
       let crease = 0;
+      let dx = 0;
+      let dy = 0;
 
       if (sat) {
         const warp = computeSurfaceWarpAt(sat, boxW, boxH, x, y, rFine, rCoarse, warpGain, maxDisp);
+        dx = warp.dx;
+        dy = warp.dy;
         crease = warp.crease;
-        const fx = Math.max(0, Math.min(boxW - 1, x + warp.dx));
-        const fy = Math.max(0, Math.min(boxH - 1, y + warp.dy));
-        const x0 = Math.floor(fx);
-        const y0 = Math.floor(fy);
-        const x1 = Math.min(boxW - 1, x0 + 1);
-        const y1 = Math.min(boxH - 1, y0 + 1);
-        const tx = fx - x0;
-        const ty = fy - y0;
-        const w00 = (1 - tx) * (1 - ty);
-        const w10 = tx * (1 - ty);
-        const w01 = (1 - tx) * ty;
-        const w11 = tx * ty;
-        const i00 = (y0 * boxW + x0) * 4;
-        const i10 = (y0 * boxW + x1) * 4;
-        const i01 = (y1 * boxW + x0) * 4;
-        const i11 = (y1 * boxW + x1) * 4;
+      } else if (fabricBlend && x > 0 && x < boxW - 1 && y > 0 && y < boxH - 1) {
+        dx = (lum[idx + 1] - lum[idx - 1]) * dispScale * 4;
+        dy = (lum[idx + boxW] - lum[idx - boxW]) * dispScale * 4;
+      }
 
-        const rawA = lData[i00 + 3] * w00 + lData[i10 + 3] * w10 + lData[i01 + 3] * w01 + lData[i11 + 3] * w11;
+      if (invH && srcData) {
+        const uv = mapCanvasPointToLogoUv(boxX + x + dx, boxY + y + dy, invH, clampedWrapX, clampedWrapY, bend);
+        if (!uv) continue;
+        const [sr, sg, sb, rawA] = sampleBilinearRgba(srcData, srcW, srcH, uv.u * (srcW - 1), uv.v * (srcH - 1));
         alpha = (rawA / 255) * 0.96;
+        if (activeStrokes.length > 0) alpha *= evalCutAlpha(x, y);
         if (skinAlpha) alpha *= skinAlpha[idx];
         if (alpha <= 0.01) continue;
-
-        lr = lData[i00] * w00 + lData[i10] * w10 + lData[i01] * w01 + lData[i11] * w11;
-        lg = lData[i00 + 1] * w00 + lData[i10 + 1] * w10 + lData[i01 + 1] * w01 + lData[i11 + 1] * w11;
-        lb = lData[i00 + 2] * w00 + lData[i10 + 2] * w10 + lData[i01 + 2] * w01 + lData[i11 + 2] * w11;
-      } else {
-        let sx = x;
-        let sy = y;
-        if (fabricBlend && x > 0 && x < boxW - 1 && y > 0 && y < boxH - 1) {
-          const gx = lum[idx + 1] - lum[idx - 1];
-          const gy = lum[idx + boxW] - lum[idx - boxW];
-          sx = Math.max(0, Math.min(boxW - 1, Math.round(x + gx * dispScale * 4)));
-          sy = Math.max(0, Math.min(boxH - 1, Math.round(y + gy * dispScale * 4)));
+        lr = sr;
+        lg = sg;
+        lb = sb;
+      } else if (lData) {
+        if (sat) {
+          const [sr, sg, sb, rawA] = sampleBilinearRgba(lData, boxW, boxH, x + dx, y + dy);
+          alpha = (rawA / 255) * 0.96;
+          if (skinAlpha) alpha *= skinAlpha[idx];
+          if (alpha <= 0.01) continue;
+          lr = sr;
+          lg = sg;
+          lb = sb;
+        } else {
+          const sx = Math.max(0, Math.min(boxW - 1, Math.round(x + dx)));
+          const sy = Math.max(0, Math.min(boxH - 1, Math.round(y + dy)));
+          const sIdx = (sy * boxW + sx) * 4;
+          alpha = (lData[sIdx + 3] / 255) * 0.96;
+          if (skinAlpha) alpha *= skinAlpha[idx];
+          if (alpha <= 0.01) continue;
+          lr = lData[sIdx];
+          lg = lData[sIdx + 1];
+          lb = lData[sIdx + 2];
         }
-        const sIdx = (sy * boxW + sx) * 4;
-        alpha = (lData[sIdx + 3] / 255) * 0.96;
-        if (skinAlpha) alpha *= skinAlpha[idx];
-        if (alpha <= 0.01) continue;
-
-        lr = lData[sIdx];
-        lg = lData[sIdx + 1];
-        lb = lData[sIdx + 2];
+      } else {
+        continue;
       }
 
       const p = idx * 4;

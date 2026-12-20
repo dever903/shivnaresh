@@ -19,6 +19,8 @@ export type FeatureControls = {
     bin: boolean;
   };
   features: {
+    video?: boolean;
+    customRequests?: boolean;
     hdLogo: boolean;
     eraser: boolean;
     aiDesc: boolean;
@@ -54,6 +56,7 @@ export type AdminStorageStats = {
     storageMB?: number;
     bandwidthMB?: number;
     transformations?: number;
+    reason?: string;
     error?: string;
   };
 };
@@ -189,6 +192,8 @@ export type User = {
   createdAt: string | null;
   credits: number;
   creditsLocked?: boolean;
+  creditOwnerId?: string;
+  creditOwnerEmail?: string;
   tier?: string;
   role?: string;
   isAdmin?: boolean;
@@ -334,6 +339,8 @@ export type AdminGeneration = {
   remoteUrl?: string;
   highResUrl?: string;
   isManualUpload?: boolean;
+  folder?: 'ready' | 'edited' | 'generated';
+  sortOrder?: number;
   createdAt: number;
   completedAt?: number;
   deleted?: boolean;
@@ -360,6 +367,8 @@ export type AdminUser = {
   provider: string;
   credits: number;
   creditsLocked?: boolean;
+  creditOwnerId?: string;
+  creditOwnerEmail?: string;
   tier?: string;
   role?: string;
   isAdmin?: boolean;
@@ -853,6 +862,8 @@ export const api = {
     request<{ items: StorageUploadItem[]; total?: number }>('/api/admin/storage/uploads'),
   adminUploadsBatchDelete: (ids: string[], permanent = false) =>
     request<{ ok: boolean; deletedCount?: number; deleted?: number }>('/api/admin/uploads/batch-delete', json({ ids, permanent })),
+  adminImportReadyBatch: (body: { userEmail: string; items: { name: string; dataUrl: string; orderIndex: number }[] }) =>
+    request<{ ok: boolean; inserted?: number; failed?: number; errors?: string[]; message?: string }>('/api/admin/import-ready-batch', json(body)),
 
   /* developer profile */
   developerProfile: () =>
@@ -1064,6 +1075,8 @@ export const api = {
     request<{ ok: boolean; oldId: string; newId: string; targetCategory: string }>('/api/admin/models/move', json(body)),
   renameAdminModelCategory: (body: { oldCategory: string; newCategory: string }) =>
     request<{ ok: boolean; oldCategory: string; newCategory: string; filesMoved?: number }>('/api/admin/models/rename-category', json(body)),
+  adminDeleteModelCategory: (category: string) =>
+    deleteRequest<{ ok: boolean; deletedCount?: number; category?: string }>(`/api/admin/models/category/${encodeURIComponent(category)}`),
   reorderModelCategories: (orderedCategories: string[]) =>
     request<{ ok: boolean; categoryOrder?: string[] }>('/api/admin/models/reorder-categories', json({ orderedCategories })),
   updateModelSeason: (body: { id: string; season: string }) =>

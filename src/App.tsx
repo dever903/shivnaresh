@@ -29,6 +29,7 @@ const NAV_LINKS = [
   { key: 'design', label: 'Design', href: '/design' },
   { key: 'pricing', label: 'Pricing', href: '/pricing' },
   { key: 'about', label: 'About', href: '/about' },
+  { key: 'background', label: 'Background', href: '/about#background' },
   { key: 'contact', label: 'Contact', href: '/contact' },
   { key: 'terms', label: 'Terms', href: '/terms' },
 ] as const;
@@ -90,7 +91,7 @@ function NavBar() {
     }).catch(() => { });
   }, []);
 
-  const visibleNavLinks = NAV_LINKS.filter((l) => headerLinks[l.key] !== false);
+  const visibleNavLinks = NAV_LINKS.filter((l) => l.key === 'about' || l.key === 'background' || headerLinks[l.key] !== false);
   const showStartDesign = headerLinks.startDesign !== false;
 
   useEffect(() => {
@@ -757,12 +758,18 @@ function Hero() {
           Sublimated team kits, training sets and club apparel, sampled before a stitch and cut to your squad’s measurements.
         </p>
 
-        <div className="stagger-item hero-rise mt-6 flex items-center gap-4" style={{ animationDelay: '0.7s' }}>
+        <div className="stagger-item hero-rise mt-6 flex flex-wrap items-center gap-3" style={{ animationDelay: '0.7s' }}>
           <a
             href="/design"
             className="btn-fill-swipe inline-flex items-center justify-center bg-[var(--text-hi,#F5F2EC)] text-[var(--ink-0,#0C0C0E)] text-sm font-semibold px-6 py-3 rounded-full active:scale-[0.98] transition-[transform,color] duration-[320ms] ease-[cubic-bezier(.22,.61,.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] motion-reduce:transition-none"
           >
             Design your kit
+          </a>
+          <a
+            href="/about"
+            className="inline-flex items-center justify-center rounded-full border border-white/30 bg-black/45 px-5 py-3 text-sm font-medium text-[#F5F0E7] backdrop-blur-sm transition-colors hover:border-[#C9A468] hover:text-[#E7CFA4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
+          >
+            About &amp; Background
           </a>
         </div>
       </div>

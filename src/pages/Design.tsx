@@ -2525,14 +2525,14 @@ function MySetsPanel({
   onZoomCrop,
   onAddLogo,
   onEditLogo,
-  onBatchAddLogo,
+  onBatchAddLogo: _onBatchAddLogo,
   onAddGenerations,
   onRenameGeneration,
   onBatchRenameGenerations,
   onReorderGenerations,
   onSendToDescription,
   isBatchBranding,
-  batchBrandProgress,
+  batchBrandProgress: _batchBrandProgress,
   isLight,
 }: {
   uploadSets: UploadSet[];
@@ -2601,7 +2601,7 @@ function MySetsPanel({
     if (dragScrollRafRef.current !== null) return;
     const step = () => {
       const y = dragPointerYRef.current;
-      const edge = 110;
+      const edge = 140;
       if (y > 0 && y < edge) {
         window.scrollBy(0, -Math.max(4, Math.round((edge - y) * 0.22)));
         dragScrollRafRef.current = requestAnimationFrame(step);
@@ -2622,6 +2622,50 @@ function MySetsPanel({
       setFilter(fallback);
     }
   }, [filter, featureControls]);
+
+  const [copyingLinks, setCopyingLinks] = useState(false);
+
+  const handleCopySelectedLinks = async () => {
+    const targets = displayedImages.filter((g) => selectedGenIds.includes(g.id));
+    if (targets.length === 0) return;
+    setCopyingLinks(true);
+    try {
+      const urls: string[] = [];
+      for (let i = 0; i < targets.length; i += 15) {
+        const chunk = targets.slice(i, i + 15);
+        const results = await Promise.allSettled(
+          chunk.map(async (gen) => {
+            const url = getBestGenUrl(gen);
+            if (!url) return '';
+            const res = await api.createShareLink([
+              { id: gen.id, url, title: gen.title || gen.prompt || `Render #${gen.id.slice(0, 6)}` },
+            ]);
+            return `${window.location.origin}${res?.sharePath || `/share/${res?.token}`}`;
+          })
+        );
+        for (const r of results) {
+          if (r.status === 'fulfilled' && r.value) urls.push(r.value);
+        }
+      }
+      if (urls.length === 0) {
+        setError('Could not create share links for selected images');
+        return;
+      }
+      const joined = urls.join('\n');
+      try {
+        await navigator.clipboard.writeText(joined);
+        setFolderActionNotice(`Copied ${urls.length} share link${urls.length > 1 ? 's' : ''}`);
+      } catch {
+        window.prompt('Copy these share links:', joined);
+        setFolderActionNotice(`Created ${urls.length} share link${urls.length > 1 ? 's' : ''}`);
+      }
+      setTimeout(() => setFolderActionNotice(''), 3500);
+    } catch (e: any) {
+      setError(e?.message || 'Could not create share links');
+    } finally {
+      setCopyingLinks(false);
+    }
+  };
 
   const handleShareGen = async (gen: UserGeneration) => {
     const url = getBestGenUrl(gen);
@@ -2753,14 +2797,18 @@ function MySetsPanel({
         setMySetsUploadProgress({ current: completed, total: fileArr.length });
       };
 
-      let index = 0;
-      const workers = Array(Math.min(4, fileArr.length)).fill(0).map(async () => {
-        while (index < fileArr.length) {
-          const i = index++;
-          await processOne(fileArr[i], i);
-        }
-      });
-      await Promise.all(workers);
+      const BATCH_SIZE = 15;
+      for (let start = 0; start < fileArr.length; start += BATCH_SIZE) {
+        const batchEnd = Math.min(fileArr.length, start + BATCH_SIZE);
+        let index = start;
+        const workers = Array(Math.min(4, batchEnd - start)).fill(0).map(async () => {
+          while (index < batchEnd) {
+            const i = index++;
+            await processOne(fileArr[i], i);
+          }
+        });
+        await Promise.all(workers);
+      }
       const uploadedGens = uploadedByIndex.filter((g): g is UserGeneration => Boolean(g));
       if (uploadedGens.length > 0 && onAddGenerations) {
         onAddGenerations(uploadedGens);
@@ -2800,6 +2848,7 @@ function MySetsPanel({
         await api.updateUserGeneration(id, { title: trimmed });
         refreshGenerations();
       }
+      setSelectedGenIds([]);
       setFolderActionNotice('✓ Image title updated');
       setTimeout(() => setFolderActionNotice(''), 3000);
     } catch (err: any) {
@@ -2822,6 +2871,7 @@ function MySetsPanel({
       }
       setShowBatchRenameModal(false);
       setBatchRenameText('');
+      setSelectedGenIds([]);
       setFolderActionNotice(`✓ Renamed ${count} selected images to "${trimmed}"`);
       setTimeout(() => setFolderActionNotice(''), 4000);
     } catch (err: any) {
@@ -3226,18 +3276,20 @@ function MySetsPanel({
     setSelectedGenIds([]);
 
     try {
-      await api.batchDeleteUserGenerations(idsToDelete);
+      const BATCH_SIZE = 15;
+      for (let i = 0; i < idsToDelete.length; i += BATCH_SIZE) {
+        const chunk = idsToDelete.slice(i, i + BATCH_SIZE);
+        try {
+          await api.batchDeleteUserGenerations(chunk);
+        } catch {
+          await Promise.allSettled(chunk.map((id) => api.deleteUserGeneration(id)));
+        }
+      }
       refreshGenerations();
       if (filter === 'bin' || binGenerations.length > 0) void loadBinGenerations();
-    } catch {
-      try {
-        await Promise.allSettled(idsToDelete.map((id) => api.deleteUserGeneration(id)));
-        refreshGenerations();
-        if (filter === 'bin' || binGenerations.length > 0) void loadBinGenerations();
-      } catch (e: any) {
-        refreshGenerations();
-        setError(e?.message || 'Could not delete selected items');
-      }
+    } catch (e: any) {
+      refreshGenerations();
+      setError(e?.message || 'Could not delete selected items');
     } finally {
       setBatchDeleting(false);
     }
@@ -3383,11 +3435,9 @@ function MySetsPanel({
       <div className={`mt-6 flex flex-wrap items-center gap-2 border-b pb-4 ${isLight ? 'border-[#C9A468]/30' : 'border-white/10'}`}>
         {([
           { id: 'ready', label: `1. Ready to Use (${readyGenerations.length})` },
-          { id: 'edited', label: `2. Edited (${editedGenerations.length})` },
-          { id: 'generated', label: `3. Generated (${generatedGenerations.length})` },
-          { id: 'all', label: `All Archive (${totalCount})` },
-          { id: 'videos', label: `Videos (${videoGenerations.length})` },
-          { id: 'sets', label: `Saved Outfits (${uploadSets.length})` },
+          { id: 'generated', label: `2. Generated (${generatedGenerations.length})` },
+          { id: 'edited', label: `3. Edited (${editedGenerations.length})` },
+          { id: 'sets', label: `Saved Sets (${uploadSets.length})` },
           { id: 'tempUploads', label: `Temporary Uploads (${uploads.length})` },
           { id: 'bin', label: binGenerations.length > 0 ? `Recycle Bin (${binGenerations.length})` : 'Recycle Bin' },
         ] as const)
@@ -3620,33 +3670,19 @@ function MySetsPanel({
                     {displayedImages.length > 0 && selectedGenIds.length === displayedImages.length ? 'Deselect All' : 'Select All'}
                   </button>
 
-                  {/* Batch Add HD Logo Action */}
-                  {onBatchAddLogo && fcFeat.hdLogo !== false && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targets = selectedGenIds.length > 0
-                          ? displayedImages.filter((g) => selectedGenIds.includes(g.id))
-                          : displayedImages;
-                        void onBatchAddLogo(targets);
-                      }}
-                      disabled={isBatchBranding || displayedImages.length === 0}
-                      className="rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] hover:from-amber-400 hover:to-amber-500 text-black px-3 py-1 text-[11px] font-bold shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="Automatically stamp official HD vector Shutterbug logo onto all generated images or selected images"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        {isBatchBranding
-                          ? `Branding (${batchBrandProgress?.current || 0}/${batchBrandProgress?.total || 0})…`
-                          : selectedGenIds.length > 0
-                            ? `Add HD Logo on Selected (${selectedGenIds.length})`
-                            : `Add HD Logo on All (${displayedImages.length})`}
-                      </span>
-                    </button>
-                  )}
-
                   {selectedGenIds.length > 0 && (
                     <>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySelectedLinks()}
+                        disabled={copyingLinks || Boolean(batchMovingFolder) || zipping || batchDeleting || isBatchBranding}
+                        className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1 text-[11px] font-bold shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        title="Create share links for selected images and copy them separated by newlines"
+                      >
+                        <Link2 className="h-3.5 w-3.5" />
+                        <span>{copyingLinks ? 'Creating Links…' : `Copy Selected Links (${selectedGenIds.length})`}</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => {
@@ -3816,16 +3852,18 @@ function MySetsPanel({
                               decoding="async"
                               className="h-full w-full object-contain bg-black/25"
                               onClick={(e) => {
-                                if (e.ctrlKey || e.metaKey) {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setSelectedGenIds((prev) =>
-                                    prev.includes(gen.id) ? prev.filter((id) => id !== gen.id) : [...prev, gen.id]
-                                  );
-                                  return;
-                                }
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setSelectedGenIds((prev) =>
+                                  prev.includes(gen.id) ? prev.filter((id) => id !== gen.id) : [...prev, gen.id]
+                                );
+                              }}
+                              onDoubleClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
                                 safeOpenMediaInNewTab(primary, gen.prompt || 'Shutterbug Render');
                               }}
+                              title="Click to select · Double-click to open full image in new tab"
                               onError={(e) => {
                                 const el = e.currentTarget;
                                 const curSrc = el.src || '';
@@ -8518,6 +8556,7 @@ const isLight = theme === 'light';
 const [customRequests, setCustomRequests] = useState<CustomRequest[]>([]);
 const [loadingRequests, setLoadingRequests] = useState(false);
 const [deliveriesUnreadCount, setDeliveriesUnreadCount] = useState(0);
+void deliveriesUnreadCount;
 
 const [descriptionPreselectedImages, setDescriptionPreselectedImages] = useState<
   { id: string; url: string; name: string }[]
@@ -8598,14 +8637,14 @@ const [pageView, setPageView] = useState<'studio' | 'color-swap' | 'my-sets' | '
     const tab = params.get('tab');
     if (tab === 'description') return 'description';
     if (tab === 'color-swap') return 'color-swap';
-    if (tab === 'video') return 'video';
     if (tab === 'my-sets') return 'my-sets';
-    if (tab === 'custom-requests') return 'custom-requests';
-    if (tab === 'deliveries') return 'deliveries';
     if (tab === 'compare') return 'compare';
   } catch { }
   return 'studio';
 });
+const [modelLightboxItem, setModelLightboxItem] = useState<{ url: string; name: string } | null>(null);
+const [hdLogoWrapX, setHdLogoWrapX] = useState<number>(0);
+const [hdLogoWrapY, setHdLogoWrapY] = useState<number>(0);
 
 const [mode, setMode] = useState<ModeId>('tryon');
 const [globalAllowedTabs, setGlobalAllowedTabs] = useState<string[] | null>(null);
@@ -10546,6 +10585,7 @@ const loadCustomRequests = useCallback(async () => {
 }, []);
 
 const [userDeliveriesCount, setUserDeliveriesCount] = useState<number>(0);
+void userDeliveriesCount;
 
 const loadDeliveriesUnread = useCallback(async () => {
   try {
@@ -10609,12 +10649,8 @@ const allStudioTabs = useMemo(() => {
     { id: 'color-swap', label: 'Color Swap' },
     { id: 'my-sets', label: 'My Sets' + (mySetsCount ? ` (${mySetsCount})` : '') },
     { id: 'description', label: 'AI Description' },
-    { id: 'custom-requests', label: 'Send Request' },
-    { id: 'deliveries', label: 'Receive Deliveries' + (userDeliveriesCount ? ` (${userDeliveriesCount})` : ''), unread: deliveriesUnreadCount },
-    { id: 'video', label: 'Video Studio' },
-    { id: 'compare', label: 'Split Compare' },
   ];
-}, [userGenerations.length, uploadSets.length, userDeliveriesCount, deliveriesUnreadCount]);
+}, [userGenerations.length, uploadSets.length]);
 
 const visibleStudioTabs = useMemo(() => {
   // Admins always have access to all studio tabs
@@ -10712,7 +10748,7 @@ useEffect(() => {
 }, [user, playNotificationChime]);
 
 useEffect(() => {
-  if (visibleStudioTabs.length > 0 && !visibleStudioTabs.some((t) => t.id === pageView)) {
+  if (pageView !== 'compare' && visibleStudioTabs.length > 0 && !visibleStudioTabs.some((t) => t.id === pageView)) {
     setPageView(visibleStudioTabs[0].id as any);
   }
 }, [visibleStudioTabs, pageView]);
@@ -10822,14 +10858,7 @@ useEffect(() => {
   };
 }, [loadUploadSets, loadCustomRequests, loadDeliveriesUnread, loadUserGenerations, loadUploads]);
 
-/* Poll unread deliveries in background every 60s (only when tab visible) */
-useEffect(() => {
-  const pollTimer = setInterval(() => {
-    if (typeof document !== 'undefined' && document.hidden) return;
-    void loadDeliveriesUnread();
-  }, 60000);
-  return () => clearInterval(pollTimer);
-}, [loadDeliveriesUnread]);
+/* Deliveries tab removed — skip background unread polling to keep CPU idle */
 
 /* Poll job */
 useEffect(() => {
@@ -11502,6 +11531,8 @@ async function stampHdLogoOntoImage(
       tiltY: 1,
       turn: clampFinite(turnVal, -1, 1, 0),
       tilt: clampFinite(tiltVal, -1, 1, 0),
+      wrapX: clampFinite(hdLogoWrapX, -1, 1, 0),
+      wrapY: clampFinite(hdLogoWrapY, -1, 1, 0),
       bend: clampFinite(hdLogoBend, -30, 30, 0),
       fabricBlend: fabricBlendEnabled,
       autoSkinMask: autoSkinMaskEnabled,
@@ -13161,11 +13192,6 @@ return (
                 }`}
             >
               <span>{v.label}</span>
-              {Boolean(v.unread && v.unread > 0) && (
-                <span className="rounded-full bg-[#e5373f] px-2 py-0.5 text-[9px] font-bold text-white">
-                  {v.unread} New
-                </span>
-              )}
             </button>
           ))}
         </div>
@@ -13387,10 +13413,14 @@ return (
           const idSet = new Set(ids);
           setUploads((prev) => prev.filter((u) => !idSet.has(u.id)));
           try {
-            if (typeof (api as any).batchDeleteUserUploads === 'function') {
-              await (api as any).batchDeleteUserUploads(ids, permanent);
-            } else {
-              await Promise.allSettled(ids.map((id) => api.deleteUpload(id)));
+            const BATCH_SIZE = 15;
+            for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+              const chunk = ids.slice(i, i + BATCH_SIZE);
+              if (typeof (api as any).batchDeleteUserUploads === 'function') {
+                await (api as any).batchDeleteUserUploads(chunk, permanent);
+              } else {
+                await Promise.allSettled(chunk.map((id) => api.deleteUpload(id)));
+              }
             }
           } catch (e: any) {
             void loadUploads();
@@ -13405,6 +13435,13 @@ return (
           setActiveRenderOption('b');
           setShowHdLogoOverlay(true);
           setIsEraseMode(false);
+          setEraseBox(null);
+          setEraseBoxes([]);
+          setRubStrokes([]);
+          setEraseUndoStack([]);
+          setEraseRedoStack([]);
+          setEraseCanvasZoom(1.0);
+          setLogoCutStrokes([]);
           autoDetectContrastColor(resolved);
           setPageView('studio');
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -13531,6 +13568,13 @@ return (
           setShowHdLogoOverlay(true);
           setShowPantLogo(true);
           setIsEraseMode(false);
+          setEraseBox(null);
+          setEraseBoxes([]);
+          setRubStrokes([]);
+          setEraseUndoStack([]);
+          setEraseRedoStack([]);
+          setEraseCanvasZoom(1.0);
+          setLogoCutStrokes([]);
           setHdLogoScale((prev) => (prev && prev >= 6 ? prev : 48));
           setPantLogoScale((prev) => (prev && prev >= 6 ? prev : 36));
           autoDetectContrastColor(targetUrl);
@@ -13549,6 +13593,10 @@ return (
           setEraseBox(null);
           setEraseBoxes([]);
           setRubStrokes([]);
+          setEraseUndoStack([]);
+          setEraseRedoStack([]);
+          setEraseCanvasZoom(1.0);
+          setLogoCutStrokes([]);
           setActiveRenderOption('a');
           setShowHdLogoOverlay(false);
           setShowPantLogo(false);
@@ -13678,6 +13726,18 @@ return (
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setPageView('compare')}
+              className={`rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-[0.12em] transition-all flex items-center gap-1.5 cursor-pointer ${isLight
+                ? 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:border-gray-300'
+                : 'border border-white/10 bg-white/[0.03] text-white/60 hover:border-white/30 hover:text-white'
+                }`}
+              title="Open Split Compare Studio (Dual synchronized comparison)"
+            >
+              <Columns className="w-3.5 h-3.5" />
+              <span>Split Compare</span>
+            </button>
           </div>
 
           {/* Resolution / Quality & 5-Pose Mode Pickers */}
@@ -14397,6 +14457,66 @@ return (
                           <span>Down (-100%)</span>
                           <span>Center (0%)</span>
                           <span>Up (+100%)</span>
+                        </div>
+                      </div>
+
+                      {/* Wrap X / Wrap Y (Option A cylindrical curvature, neutral 0% in center) */}
+                      <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-3">
+                        <div>
+                          <div className="flex items-center justify-between text-[10px] mb-1">
+                            <span className={`font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+                              Wrap X
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-emerald-400 font-bold">
+                                {`${hdLogoWrapX > 0 ? '+' : ''}${Math.round(hdLogoWrapX * 100)}%`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => { setHdLogoWrapX(0); setIsOptionBDirty(true); }}
+                                className="text-[9px] underline opacity-65 hover:opacity-100 cursor-pointer"
+                              >
+                                Reset
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min="-1"
+                            max="1"
+                            step="0.02"
+                            value={clampFinite(hdLogoWrapX, -1, 1, 0)}
+                            onChange={(e) => { setHdLogoWrapX(Number(e.target.value)); setIsOptionBDirty(true); }}
+                            className="w-full accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between text-[10px] mb-1">
+                            <span className={`font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+                              Wrap Y
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-emerald-400 font-bold">
+                                {`${hdLogoWrapY > 0 ? '+' : ''}${Math.round(hdLogoWrapY * 100)}%`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => { setHdLogoWrapY(0); setIsOptionBDirty(true); }}
+                                className="text-[9px] underline opacity-65 hover:opacity-100 cursor-pointer"
+                              >
+                                Reset
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min="-1"
+                            max="1"
+                            step="0.02"
+                            value={clampFinite(hdLogoWrapY, -1, 1, 0)}
+                            onChange={(e) => { setHdLogoWrapY(Number(e.target.value)); setIsOptionBDirty(true); }}
+                            className="w-full accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
+                          />
                         </div>
                       </div>
 
@@ -16247,67 +16367,6 @@ return (
                 ) : null}
 
 
-                {/* Quick Pick from Previous Models */}
-                {previousModelsList.length > 0 && (
-                  <div className="mt-3 pt-3 border-t border-white/10">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
-                        ⚡ Previous Models Library ({previousModelsList.length})
-                      </span>
-                      <span className={`text-[9px] ${isLight ? 'text-slate-500' : 'text-white/40'}`}>
-                        Click to select model
-                      </span>
-                    </div>
-                    <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
-                      {previousModelsList.slice(0, 25).map((item, idx) => {
-                        const isSelected =
-                          selectedModels.some((p) => p && p.url === item.url) ||
-                          model?.url === item.url;
-                        return (
-                          <div key={item.url || idx} className="relative shrink-0 group">
-                            <button
-                              type="button"
-                              onClick={() => toggleModelSelection({ url: item.url, name: item.name })}
-                              className={`card-lift-glow w-14 h-16 rounded-xl border overflow-hidden relative ${isSelected
-                                ? 'border-[#e5373f] ring-2 ring-[#e5373f]'
-                                : isLight ? 'border-gray-200 bg-white hover:border-[#e5373f]' : 'border-white/15 bg-black/40 hover:border-[#e5373f]'
-                                }`}
-                              title={`Select ${item.name}`}
-                            >
-                              <img
-                                src={normalizeStudioAssetUrl(item.url)}
-                                alt={item.name}
-                                loading="lazy"
-                                decoding="async"
-                                onError={(e) => handleLibraryImgError(e, item.url)}
-                                className="w-full h-full object-cover"
-                              />
-                              {isSelected && (
-                                <span className="absolute top-1 right-1 rounded-full bg-[#e5373f] text-white w-4 h-4 flex items-center justify-center text-[9px] font-bold shadow">
-                                  ✓
-                                </span>
-                              )}
-                            </button>
-                            {item.id && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleDeleteUpload(item.id, item.url);
-                                }}
-                                className="absolute top-1 left-1 w-4 h-4 rounded-full bg-black/75 text-white/80 hover:bg-red-600 hover:text-white flex items-center justify-center text-[9px] font-bold opacity-0 group-hover:opacity-100 transition-opacity shadow cursor-pointer z-10"
-                                title="Delete uploaded model"
-                              >
-                                ×
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
                 {/* Athlete Sports Equipment & Prop Preservation Notice */}
                 {effectiveModels.length > 0 && (
                   <div className={`mt-3 rounded-xl border p-2.5 text-[11px] leading-relaxed flex items-start gap-2 ${isLight ? 'border-amber-200 bg-amber-50/80 text-amber-950' : 'border-amber-500/20 bg-amber-500/10 text-amber-200'
@@ -16364,38 +16423,50 @@ return (
                                   selectedModels.some((p) => p && p.url === item.url) ||
                                   model?.url === item.url;
                                 return (
-                                  <button
-                                    key={item.id}
-                                    type="button"
-                                    onClick={() => toggleModelSelection({ url: item.url, name: item.name })}
-                                    className={`card-lift-glow group relative overflow-hidden rounded-md border ${isSelected
-                                      ? 'border-[#e5373f] ring-2 ring-[#e5373f]'
-                                      : isLight
-                                        ? 'border-gray-200 hover:border-gray-400'
-                                        : 'border-transparent hover:border-white/30'
-                                      }`}
-                                  >
-                                    <img
-                                      src={item.url}
-                                      alt={item.name}
-                                      loading="lazy"
-                                      onError={(e) => {
-                                        const el = e.currentTarget;
-                                        if (item.id && !el.src.includes(`/models/${encodeURIComponent(item.id)}`)) {
-                                          el.src = `/models/${encodeURIComponent(item.id)}`;
-                                        } else {
-                                          const parent = el.closest('button, div');
-                                          if (parent) (parent as HTMLElement).style.display = 'none';
-                                        }
+                                  <div key={item.id} className="relative group">
+                                    <button
+                                      type="button"
+                                      onClick={() => setModelLightboxItem({ url: item.url, name: item.name })}
+                                      title="Click to view large · Use checkbox to select"
+                                      className={`card-lift-glow w-full relative overflow-hidden rounded-md border cursor-zoom-in ${isSelected
+                                        ? 'border-[#e5373f] ring-2 ring-[#e5373f]'
+                                        : isLight
+                                          ? 'border-gray-200 hover:border-gray-400'
+                                          : 'border-transparent hover:border-white/30'
+                                        }`}
+                                    >
+                                      <img
+                                        src={item.url}
+                                        alt={item.name}
+                                        loading="lazy"
+                                        onError={(e) => {
+                                          const el = e.currentTarget;
+                                          if (item.id && !el.src.includes(`/models/${encodeURIComponent(item.id)}`)) {
+                                            el.src = `/models/${encodeURIComponent(item.id)}`;
+                                          } else {
+                                            const parent = el.closest('button, div');
+                                            if (parent) (parent as HTMLElement).style.display = 'none';
+                                          }
+                                        }}
+                                        className="aspect-[3/4] w-full object-cover"
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleModelSelection({ url: item.url, name: item.name });
                                       }}
-                                      className="aspect-[3/4] w-full object-cover"
-                                    />
-                                    {isSelected && (
-                                      <span className="absolute top-1 right-1 rounded-full bg-[#e5373f] text-white w-4 h-4 flex items-center justify-center text-[10px] font-bold shadow">
-                                        ✓
-                                      </span>
-                                    )}
-                                  </button>
+                                      aria-label={isSelected ? `Deselect ${item.name}` : `Select ${item.name}`}
+                                      title={isSelected ? 'Deselect model' : 'Select model'}
+                                      className={`absolute top-1 right-1 z-10 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shadow cursor-pointer transition ${isSelected
+                                        ? 'bg-[#e5373f] text-white'
+                                        : 'bg-black/65 text-white/85 border border-white/40 hover:bg-[#e5373f]'
+                                        }`}
+                                    >
+                                      {isSelected ? '✓' : '+'}
+                                    </button>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -17350,20 +17421,20 @@ return (
             {isEraseMode && result && (
               <div
                 className={`p-3 sm:p-4 border-t border-b flex flex-col gap-3 transition-all ${isLight
-                    ? 'bg-amber-50/80 border-amber-200 text-slate-900 shadow-inner'
-                    : 'bg-gradient-to-r from-amber-950/40 via-neutral-900/90 to-amber-950/40 border-amber-500/30 text-white shadow-xl'
+                    ? 'bg-amber-50 border-amber-300 text-slate-950 shadow-inner'
+                    : 'bg-zinc-900 border-amber-400/50 text-white shadow-xl'
                   }`}
               >
                 {/* Row 1: Mode Switcher (Brush vs Area), Brush Scale % Slider, Crease Protect */}
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   {/* Canva Mode Selector: Brush (Rub) vs Area */}
-                  <div className="flex items-center gap-1 p-1 rounded-xl bg-black/40 border border-white/10 shrink-0">
+                  <div className={`flex items-center gap-1 p-1 rounded-xl border shrink-0 ${isLight ? 'bg-slate-200 border-slate-300' : 'bg-black/70 border-white/25'}`}>
                     <button
                       type="button"
                       onClick={() => handleSwitchEraseTool('brush')}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${eraseTool === 'brush'
-                          ? 'bg-amber-500 text-black shadow-xs'
-                          : 'text-white/70 hover:text-white hover:bg-white/10'
+                          ? 'bg-amber-400 text-slate-950 shadow-sm'
+                          : isLight ? 'text-slate-800 hover:bg-white' : 'text-white hover:bg-white/15'
                         }`}
                       title="Brush Mode: Rub freehand over any irregular logo, text, or defect"
                     >
@@ -17374,8 +17445,8 @@ return (
                       type="button"
                       onClick={() => handleSwitchEraseTool('area')}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${eraseTool === 'area'
-                          ? 'bg-amber-500 text-black shadow-xs'
-                          : 'text-white/70 hover:text-white hover:bg-white/10'
+                          ? 'bg-amber-400 text-slate-950 shadow-sm'
+                          : isLight ? 'text-slate-800 hover:bg-white' : 'text-white hover:bg-white/15'
                         }`}
                       title="Canva Area Mode: Drag a bounding box tightly around any logo or text block"
                     >
@@ -17394,7 +17465,7 @@ return (
                   {/* Scale in % Slider (Brush Mode) or Area Drag Guidance (Area Mode) */}
                   {eraseTool === 'brush' ? (
                     <div className="flex items-center gap-2 flex-1 min-w-[240px] max-w-md">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 whitespace-nowrap">
+                      <span className={`text-[11px] font-bold uppercase tracking-wider whitespace-nowrap ${isLight ? 'text-amber-950' : 'text-amber-300'}`}>
                         Scale:
                       </span>
                       <input
@@ -17404,10 +17475,10 @@ return (
                         step={1}
                         value={brushScalePercent}
                         onChange={(e) => setBrushScalePercent(Number(e.target.value))}
-                        className="flex-1 accent-amber-500 cursor-pointer h-1.5 bg-white/20 rounded-lg"
+                        className="flex-1 accent-amber-500 cursor-pointer h-1.5 bg-slate-400/50 rounded-lg"
                         title={`Eraser brush scale: ${brushScalePercent}% (${brushRadius * 2}px)`}
                       />
-                      <span className="text-xs font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-md min-w-[46px] text-center">
+                      <span className={`text-xs font-mono font-bold border px-2 py-0.5 rounded-md min-w-[46px] text-center ${isLight ? 'bg-amber-200 text-slate-950 border-amber-500' : 'bg-amber-500 text-black border-amber-300'}`}>
                         {brushScalePercent}%
                       </span>
                       <div className="hidden sm:flex items-center gap-1">
@@ -17416,9 +17487,11 @@ return (
                             key={pct}
                             type="button"
                             onClick={() => setBrushScalePercent(pct)}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition cursor-pointer ${brushScalePercent === pct
-                                ? 'bg-amber-400 text-black'
-                                : 'bg-white/10 text-white/60 hover:text-white'
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition cursor-pointer border ${brushScalePercent === pct
+                                ? 'bg-amber-400 text-slate-950 border-amber-500 shadow-xs'
+                                : isLight
+                                  ? 'bg-white text-slate-900 border-slate-300 hover:bg-amber-100'
+                                  : 'bg-zinc-800 text-white border-white/25 hover:bg-zinc-700'
                               }`}
                           >
                             {pct}%
@@ -17427,12 +17500,12 @@ return (
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2 text-xs text-amber-300/80 flex-1">
-                      <span className="text-amber-400 font-bold">🪄 Canva Area Mode:</span>
+                    <div className={`flex items-center gap-2 text-xs flex-1 ${isLight ? 'text-slate-900' : 'text-amber-200'}`}>
+                      <span className={`font-bold ${isLight ? 'text-amber-950' : 'text-amber-300'}`}>Canva Area Mode:</span>
                       <span>
                         {eraseBoxes.length > 0 ? (
                           <span>
-                            Selected <strong className="text-amber-300 font-mono">{eraseBoxes.length} area{eraseBoxes.length > 1 ? 's' : ''}</strong> — ready to erase (drag across other logos to add more areas)
+                            Selected <strong className="font-mono">{eraseBoxes.length} area{eraseBoxes.length > 1 ? 's' : ''}</strong> — ready to erase (drag across other logos to add more areas)
                           </span>
                         ) : (
                           'Drag a rectangle tightly around any logo or text. You can select multiple areas.'
@@ -17445,20 +17518,22 @@ return (
                   <button
                     type="button"
                     onClick={() => setIsSeamProtect((prev) => !prev)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer border shrink-0 ${isSeamProtect
-                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                        : 'bg-white/5 border-white/20 text-white/50'
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer border shrink-0 shadow-xs ${isSeamProtect
+                        ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
+                        : isLight
+                          ? 'bg-white border-slate-400 text-slate-900 hover:bg-slate-100'
+                          : 'bg-zinc-800 border-white/30 text-white hover:bg-zinc-700'
                       }`}
                     title="When ON, preserves trouser pleats, creases, piping, and seams 100% and selectively removes only contrasting logo ink"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    <ShieldCheck className="w-3.5 h-3.5" />
                     <span>Crease Protect: {isSeamProtect ? 'ON' : 'OFF'}</span>
                   </button>
 
                   {/* Canvas Zoom Controls (Erase Studio) */}
-                  <div className="flex items-center gap-1 bg-white/10 rounded-lg p-0.5 border border-white/10 text-xs shrink-0">
-                    <span className="text-[10px] font-mono font-bold text-white/70 px-1 flex items-center gap-1">
-                      <ZoomIn className="w-3 h-3 text-amber-400" />
+                  <div className={`flex items-center gap-1 rounded-lg p-0.5 border text-xs shrink-0 ${isLight ? 'bg-slate-200 border-slate-300' : 'bg-zinc-800 border-white/25'}`}>
+                    <span className={`text-[10px] font-mono font-bold px-1 flex items-center gap-1 ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                      <ZoomIn className={`w-3 h-3 ${isLight ? 'text-amber-700' : 'text-amber-300'}`} />
                       <span>Zoom:</span>
                     </span>
                     {[1.0, 1.5, 2.0, 2.5].map((z) => (
@@ -17467,8 +17542,8 @@ return (
                         type="button"
                         onClick={() => setEraseCanvasZoom(z)}
                         className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition cursor-pointer ${eraseCanvasZoom === z
-                            ? 'bg-amber-400 text-black'
-                            : 'text-white/70 hover:text-white hover:bg-white/10'
+                            ? 'bg-amber-400 text-slate-950'
+                            : isLight ? 'text-slate-900 hover:bg-white' : 'text-white hover:bg-white/15'
                           }`}
                       >
                         {z}×
@@ -17478,7 +17553,7 @@ return (
                       <button
                         type="button"
                         onClick={() => setEraseCanvasZoom(1.0)}
-                        className="px-1.5 py-0.5 rounded text-[9px] font-medium text-amber-300 hover:text-white transition cursor-pointer"
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold transition cursor-pointer ${isLight ? 'text-amber-900 hover:bg-white' : 'text-amber-300 hover:text-white'}`}
                         title="Reset zoom to 1×"
                       >
                         Reset
@@ -17488,14 +17563,14 @@ return (
                 </div>
 
                 {/* Row 2: Action Buttons */}
-                <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-white/10">
+                <div className={`flex items-center justify-between gap-2 flex-wrap pt-2 border-t ${isLight ? 'border-amber-300' : 'border-white/20'}`}>
                   <div className="flex items-center gap-2 flex-wrap">
                     {/* Erase Logo Button */}
                     <button
                       type="button"
                       disabled={isErasing || (eraseTool === 'brush' ? rubStrokes.length === 0 : (eraseBoxes.length === 0 && !eraseBox))}
                       onClick={() => handleExecuteErase(false)}
-                      className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs"
+                      className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-600 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed shadow-sm"
                       title="Seamlessly blend and remove selected logo area(s) with surrounding fabric texture"
                     >
                       <Eraser className="w-3.5 h-3.5" />
@@ -17570,7 +17645,10 @@ return (
                       type="button"
                       disabled={eraseUndoStack.length === 0}
                       onClick={handleUndoErase}
-                      className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 dark:text-sky-300 border border-sky-400/30 text-xs font-semibold transition flex items-center gap-1 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold transition flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${isLight
+                          ? 'bg-sky-600 hover:bg-sky-700 text-white border-sky-700'
+                          : 'bg-sky-500 hover:bg-sky-400 text-slate-950 border-sky-300'
+                        }`}
                       title={eraseUndoStack.length > 0 ? `Step back to previous state before last erase (${eraseUndoStack.length} in history)` : 'Undo (no erase history)'}
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
@@ -17582,7 +17660,10 @@ return (
                       type="button"
                       disabled={eraseRedoStack.length === 0}
                       onClick={handleRedoErase}
-                      className="px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 dark:text-sky-300 border border-sky-400/30 text-xs font-semibold transition flex items-center gap-1 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold transition flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${isLight
+                          ? 'bg-sky-600 hover:bg-sky-700 text-white border-sky-700'
+                          : 'bg-sky-500 hover:bg-sky-400 text-slate-950 border-sky-300'
+                        }`}
                       title={eraseRedoStack.length > 0 ? `Redo previously undone erase (${eraseRedoStack.length} in history)` : 'Redo (no redo steps)'}
                     >
                       <RotateCw className="w-3.5 h-3.5" />
@@ -17611,9 +17692,9 @@ return (
                         setEraseCanvasZoom(1.0);
                         handleClearStrokes();
                       }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1 ${isLight
-                          ? 'bg-black/10 hover:bg-black/15 text-slate-800'
-                          : 'bg-white/10 hover:bg-white/20 text-white'
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1 border shadow-xs ${isLight
+                          ? 'bg-slate-900 hover:bg-slate-800 text-white border-slate-900'
+                          : 'bg-white hover:bg-zinc-200 text-slate-950 border-white'
                         }`}
                       title="Done / Exit Erase Mode"
                     >
@@ -18388,28 +18469,51 @@ return (
       </div>
     )}
 
-    {/* Floating Direct Access Button for Split Compare (Bottom Left) */}
-    <div className="fixed bottom-6 left-6 z-40">
-      <button
-        type="button"
-        onClick={() => setPageView((curr) => (curr === 'compare' ? 'studio' : 'compare'))}
-        className={`flex items-center gap-2 rounded-full px-4 py-2.5 shadow-2xl backdrop-blur-md transition-all border text-xs font-semibold cursor-pointer ${pageView === 'compare'
-          ? 'bg-[#e5373f] text-white border-[#e5373f] ring-2 ring-[#e5373f]/30'
-          : isLight
-            ? 'bg-white/95 text-gray-900 border-gray-300 hover:border-gray-400 hover:shadow-lg'
-            : 'bg-black/90 text-white border-white/20 hover:border-white/40 hover:bg-black'
-          }`}
-        title="Open Split Compare Studio (Dual synchronized 1807×3000 comparison)"
+    {/* Try-On Model Lightbox (same tab overlay, closes back to exact scroll position) */}
+    {modelLightboxItem && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={() => setModelLightboxItem(null)}
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm cursor-zoom-out"
       >
-        <Columns className="w-4 h-4 text-[#e5373f]" />
-        <span>Split Compare</span>
-        {userGenerations.length > 0 && (
-          <span className="ml-1 rounded-full bg-white/20 px-1.5 py-0.2 text-[10px] font-bold">
-            {userGenerations.length}
-          </span>
-        )}
-      </button>
-    </div>
+        <div
+          className="relative max-h-[92vh] max-w-[92vw] flex flex-col items-center gap-3"
+          onClick={() => setModelLightboxItem(null)}
+        >
+          <img
+            src={modelLightboxItem.url}
+            alt={modelLightboxItem.name}
+            className="max-h-[82vh] max-w-[90vw] rounded-xl object-contain shadow-2xl border border-white/15"
+          />
+          <div className="flex items-center gap-3" onClick={(e) => e.stopPropagation()}>
+            <span className="text-xs font-semibold text-white/90">{modelLightboxItem.name}</span>
+            <button
+              type="button"
+              onClick={() => {
+                toggleModelSelection(modelLightboxItem);
+                setModelLightboxItem(null);
+              }}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition cursor-pointer ${selectedModels.some((p) => p && p.url === modelLightboxItem.url) || model?.url === modelLightboxItem.url
+                ? 'bg-zinc-700 text-white hover:bg-zinc-600'
+                : 'bg-[#e5373f] text-white hover:bg-[#d42d35]'
+                }`}
+            >
+              {selectedModels.some((p) => p && p.url === modelLightboxItem.url) || model?.url === modelLightboxItem.url
+                ? 'Deselect Model'
+                : 'Select Model'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setModelLightboxItem(null)}
+              className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
   </div>
 );
 }
