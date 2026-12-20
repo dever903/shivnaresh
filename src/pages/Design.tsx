@@ -3616,7 +3616,7 @@ function MySetsPanel({
                           }
                           return (
                             <img
-                              src={getThumbnailUrl(primary, 480)}
+                              src={/ibb\.co|imgbb\.com/i.test(primary) ? getProxiedImageUrl(primary) : getThumbnailUrl(primary, 480)}
                               alt=""
                               loading="lazy"
                               decoding="async"

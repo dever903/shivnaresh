@@ -1340,13 +1340,52 @@ app.use('/uploads', async (req, res, next) => {
     if (fsSync.existsSync(candidate3) && fsSync.statSync(candidate3).isFile()) {
       return res.sendFile(candidate3, { maxAge: '7d' });
     }
-    // Fallback: If local file was deleted by a cloud redeploy, redirect to permanent hosted CDN!
-    const hosted = await readHosted();
-    const remoteUrl = hosted.uploads?.[filename] || hosted.models?.[filename];
-    if (remoteUrl && typeof remoteUrl === 'string' && /^https?:\/\//i.test(remoteUrl)) {
-      return res.redirect(302, remoteUrl);
-    }
-    // Fallback 2: Retrieve persistent dataUrl or external URL (doc.remoteUrl / doc.url) from MongoDB user_uploads or admin_delivery_files
+    // Helper: proxy external URL server-side (and auto-migrate ibb.co to Cloudinary) instead of 302 redirecting browser to blocked hosts
+    const serveOrMigrateRemoteUrl = async (targetRemoteUrl) => {
+      if (!targetRemoteUrl || typeof targetRemoteUrl !== 'string' || !/^https?:\/\//i.test(targetRemoteUrl)) return false;
+      if (!targetRemoteUrl.includes('ibb.co') && !targetRemoteUrl.includes('imgbb.com')) {
+        res.redirect(302, targetRemoteUrl);
+        return true;
+      }
+      try {
+        const upRes = await fetch(targetRemoteUrl, {
+          headers: { 'Referer': 'https://ibb.co/', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!upRes.ok) return false;
+        const cType = upRes.headers.get('content-type') || 'image/jpeg';
+        if (cType.includes('text/html')) return false;
+        const buf = Buffer.from(await upRes.arrayBuffer());
+        if (buf.byteLength <= 20000) return false; // skip tiny imgbb "image deleted" placeholder
+
+        // Best-effort permanent migration to Cloudinary so future loads bypass imgbb completely
+        void (async () => {
+          try {
+            const b64 = `data:${cType};base64,${buf.toString('base64')}`;
+            const cdn = await uploadToCloudinary(b64, 'migrated', filename.replace(/\.[^.]+$/, ''));
+            if (cdn?.secure_url && cdn.secure_url.includes('res.cloudinary.com')) {
+              const db = await getMongoDb();
+              if (db) {
+                await db.collection('user_uploads').updateOne(
+                  { $or: [{ id: filename }, { url: `/uploads/${filename}` }] },
+                  { $set: { remoteUrl: cdn.secure_url } }
+                ).catch(() => {});
+              }
+            }
+          } catch {}
+        })();
+
+        res.set('Content-Type', cType);
+        res.set('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+        res.set('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, stale-while-revalidate=86400');
+        res.send(buf);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Fallback: Check MongoDB user_uploads / admin_delivery_files FIRST (dataUrl or Cloudinary), then hosted.json
     try {
       const db = await getMongoDb();
       if (db) {
@@ -1370,11 +1409,13 @@ app.use('/uploads', async (req, res, next) => {
           }
         }
         const docUrl = [doc?.remoteUrl, doc?.url].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
-        if (docUrl) {
-          return res.redirect(302, docUrl);
-        }
+        if (docUrl && await serveOrMigrateRemoteUrl(docUrl)) return;
       }
     } catch { }
+
+    const hosted = await readHosted();
+    const remoteUrl = hosted.uploads?.[filename] || hosted.models?.[filename];
+    if (remoteUrl && await serveOrMigrateRemoteUrl(remoteUrl)) return;
   } catch { }
   if (req.path && /\.(png|jpe?g|webp|svg)$/i.test(req.path)) {
     return res.status(404).json({ error: 'asset_not_found', path: req.path });
