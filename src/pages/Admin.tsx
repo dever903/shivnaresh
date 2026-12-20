@@ -184,7 +184,7 @@ export default function Admin() {
   const cursorPreviewTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (activeTab === 'cursor') {
+    if (activeTab === 'cursor' || activeTab === 'settings') {
       api.getCursorSettings().then((cs) => {
         if (cs && typeof cs === 'object') setCursorDraft(cs);
       }).catch(() => { });
@@ -716,7 +716,7 @@ export default function Admin() {
     setGenerationMode(s.generationMode === 'fast' ? 'balanced' : (s.generationMode || 'balanced'));
     setGoogleClientId(s.googleClientId);
     setCloudinaryCloudName(s.cloudinaryCloudName || '');
-    setResendFromEmail(s.resendFromEmail || 'Shutterbug AI Studio <onboarding@resend.dev>');
+    setResendFromEmail(s.resendFromEmail || 'PixelJadu AI Studio <onboarding@resend.dev>');
     setAdmin2faEnabled(Boolean(s.admin2faEnabled));
     setDeveloperImageUrl(s.developerImageUrl || '');
     if ((s as any).descriptionPrompt) setDescriptionPrompt((s as any).descriptionPrompt);
@@ -1610,7 +1610,7 @@ export default function Admin() {
   /* Problem Logs Handlers */
   function copyProblemForAi(log: SystemLog) {
     const text = `
-=== SHUTTERBUG AI STUDIO TECHNICAL PROBLEM REPORT ===
+=== PIXELJADU AI STUDIO TECHNICAL PROBLEM REPORT ===
 Problem ID: ${log.id}
 Time: ${log.isoTime} (${new Date(log.timestamp).toLocaleString()})
 Module: [${log.module}]
@@ -2230,11 +2230,11 @@ ${log.stack || 'None'}
           <div className="flex items-center gap-3 shrink-0">
             <a href="/"className="flex items-center gap-2.5 text-xs font-semibold tracking-[0.2em]">
               <img
-                src="/shutterbug-logo.png"
-                alt="Shutterbug"
-                className="h-8 w-auto object-contain rounded-sm"
+                src="/pixeljadu-logo.png"
+                alt="PixelJadu"
+                className="h-8 w-8 object-contain rounded-lg bg-white p-0.5"
               />
-              <span className={isLight ? 'text-gray-900 font-bold' : 'text-white'}>SHUTTERBUG</span>
+              <span className={isLight ? 'text-gray-900 font-bold' : 'text-white'}>PIXELJADU</span>
             </a>
             <span className="hidden sm:inline-block rounded-md border border-[#e5373f]/40 bg-[#e5373f]/10 px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.2em] text-[#e5373f]">
               ATELIER ENTERPRISE ADMIN
@@ -4702,6 +4702,109 @@ ${log.stack || 'None'}
       {renderPlanPricingCard()}
 
       <div className="grid gap-6 md:grid-cols-2">
+        {/* Global Bird Cursor Settings inside System Config */}
+        <section className={`${cardClass} md:col-span-2`}>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider opacity-75 flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[#2563EB]" />
+                <span>Global Bird Cursor Control (All Users)</span>
+              </h3>
+              <p className="text-[11px] opacity-60 mt-0.5">
+                Saved settings apply to all users, including new visitors.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {cursorStatus && (
+                <span className={`text-xs font-semibold ${cursorStatus.ok ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {cursorStatus.text}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setCursorDraft({ cursorSize: 96, followSpeed: 0.18, enabled: true });
+                  setCursorStatus(null);
+                }}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${isLight ? 'border-gray-300 bg-white hover:bg-gray-50 text-slate-800' : 'border-white/15 bg-white/5 hover:bg-white/10 text-white'}`}
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                disabled={cursorSaving}
+                onClick={async () => {
+                  setCursorSaving(true);
+                  setCursorStatus(null);
+                  try {
+                    const saved = await api.updateCursorSettings(cursorDraft);
+                    setCursorDraft(saved);
+                    setCursorStatus({ ok: true, text: '✓ Cursor settings saved for all users' });
+                  } catch (err: any) {
+                    setCursorStatus({ ok: false, text: err?.message || 'Failed to save cursor settings' });
+                  } finally {
+                    setCursorSaving(false);
+                  }
+                }}
+                className="rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-3.5 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                {cursorSaving ? 'Saving…' : 'Save Cursor'}
+              </button>
+            </div>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3 items-center">
+            <div className="flex items-center justify-between rounded-xl border border-white/10 px-3.5 py-2.5">
+              <span className="text-xs font-semibold">Enable Bird Cursor</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cursorDraft.enabled}
+                onClick={() => setCursorDraft((p) => ({ ...p, enabled: !p.enabled }))}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${cursorDraft.enabled ? 'bg-[#2563EB]' : isLight ? 'bg-gray-300' : 'bg-white/20'}`}
+              >
+                <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${cursorDraft.enabled ? 'translate-x-6' : 'translate-x-1'}`} />
+              </button>
+            </div>
+            <div className="rounded-xl border border-white/10 px-3.5 py-2">
+              <div className="flex items-center justify-between text-xs font-semibold mb-1">
+                <span>Size ({cursorDraft.cursorSize} px)</span>
+                <input
+                  type="number"
+                  min={32}
+                  max={256}
+                  value={cursorDraft.cursorSize}
+                  onChange={(e) => setCursorDraft((p) => ({ ...p, cursorSize: Math.min(256, Math.max(32, Number(e.target.value) || 32)) }))}
+                  className={`w-16 rounded border px-1.5 py-0.5 text-xs font-mono text-right ${isLight ? 'border-gray-300 bg-white text-slate-900' : 'border-white/15 bg-black/50 text-white'}`}
+                />
+              </div>
+              <input
+                type="range"
+                min={32}
+                max={256}
+                step={2}
+                value={cursorDraft.cursorSize}
+                onChange={(e) => setCursorDraft((p) => ({ ...p, cursorSize: Number(e.target.value) }))}
+                className="w-full accent-[#2563EB] cursor-pointer"
+              />
+            </div>
+            <div className="rounded-xl border border-white/10 px-3.5 py-2">
+              <div className="flex items-center justify-between text-xs font-semibold mb-1">
+                <span>Movement Speed</span>
+                <span className="font-mono">{cursorDraft.followSpeed.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={0.5}
+                step={0.01}
+                value={cursorDraft.followSpeed}
+                onChange={(e) => setCursorDraft((p) => ({ ...p, followSpeed: Number(e.target.value) }))}
+                className="w-full accent-[#2563EB] cursor-pointer"
+              />
+            </div>
+          </div>
+        </section>
+
         {/* Render Provider Key */}
         <section className={cardClass}>
           <div className="flex items-center justify-between">
@@ -4731,7 +4834,7 @@ ${log.stack || 'None'}
           <input
             value={cloudinaryCloudName}
             onChange={(e) => setCloudinaryCloudName(e.target.value)}
-            placeholder="Cloud Name (e.g. shutterbug)"
+            placeholder="Cloud Name (e.g. pixeljadu)"
             autoComplete="off"
             className={inputClass}
           />
@@ -4901,7 +5004,7 @@ ${log.stack || 'None'}
               type="text"
               value={resendFromEmail}
               onChange={(e) => setResendFromEmail(e.target.value)}
-              placeholder="e.g. Shutterbug AI Studio <support@yourdomain.com>"
+              placeholder="e.g. PixelJadu AI Studio <support@yourdomain.com>"
               autoComplete="off"
               className={`${inputClass} mt-1`}
             />
@@ -5720,7 +5823,7 @@ ${log.stack || 'None'}
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-semibold">Enable Bird Cursor</p>
-              <p className="text-[11px] opacity-60">Show animated Shutterbug bird cursor on desktop devices.</p>
+              <p className="text-[11px] opacity-60">Show animated PixelJadu bird cursor on desktop devices.</p>
             </div>
             <button
               type="button"
@@ -7097,7 +7200,7 @@ ${log.stack || 'None'}
                   onClick={() => {
                     const dlUrl = previewGenItem.outputUrl || previewGenItem.url;
                     if (dlUrl) {
-                      void downloadDirectFile(resolveImageUrl(dlUrl), `shutterbug-admin-output-${previewGenItem.id || Date.now()}.png`);
+                      void downloadDirectFile(resolveImageUrl(dlUrl), `pixeljadu-admin-output-${previewGenItem.id || Date.now()}.png`);
                     }
                   }}
                   className="rounded-full bg-[#e5373f] hover:bg-[#d42d35] text-white px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition cursor-pointer"
@@ -8295,7 +8398,7 @@ ${log.stack || 'None'}
                             </button>
                             <button
                               type="button"
-                              onClick={() => void downloadDirectFile(targetUrl, `shutterbug-${g.id}.png`)}
+                              onClick={() => void downloadDirectFile(targetUrl, `pixeljadu-${g.id}.png`)}
                               className="p-1 rounded-lg border border-white/15 bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
                               title="Download render"
                             >

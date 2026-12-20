@@ -27,10 +27,10 @@ type SharePayload = {
 };
 
 function sanitizeFilename(name: string, index: number, url: string): string {
-  const base = (name || `shutterbug-${index + 1}`)
+  const base = (name || `pixeljadu-${index + 1}`)
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '') || `shutterbug-${index + 1}`;
+    .replace(/^-+|-+$/g, '') || `pixeljadu-${index + 1}`;
   if (/\.(png|jpe?g|webp|gif|avif)$/i.test(base)) return base;
   const match = url.split('?')[0].match(/\.(png|jpe?g|webp|gif|avif)$/i);
   return `${base}${match ? match[0].toLowerCase() : '.png'}`;
@@ -200,11 +200,11 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
             className="flex items-center gap-2.5 min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
           >
             <img
-              src="/shutterbug-logo.png"
-              alt="Shutterbug"
+              src="/pixeljadu-logo.png"
+              alt="PixelJadu"
               className="h-8 w-auto shrink-0 object-contain rounded-sm"
             />
-            <span className="truncate text-sm font-semibold tracking-wider">Shutterbug</span>
+            <span className="truncate text-sm font-semibold tracking-wider">PixelJadu</span>
             <span
               className={`hidden sm:inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                 isLight
@@ -265,7 +265,7 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
               href="/"
               className="inline-flex items-center justify-center rounded-lg bg-[var(--accent,#C9A468)] px-4 py-2 text-xs font-semibold text-[var(--accent-ink,#1A1408)] transition-opacity hover:opacity-90"
             >
-              Go to Shutterbug
+              Go to PixelJadu
             </a>
           </div>
         )}
@@ -280,7 +280,7 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
                     : `${items.length} Shared Images`}
                 </h1>
                 <p className="mt-1 text-xs opacity-70">
-                  Shared via Shutterbug{createdLabel ? ` · ${createdLabel}` : ''}
+                  Shared via PixelJadu{createdLabel ? ` · ${createdLabel}` : ''}
                 </p>
               </div>
             </div>
@@ -368,7 +368,7 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
           isLight ? 'border-[#C9A468]/25' : 'border-white/10'
         }`}
       >
-        &copy; {new Date().getFullYear()} Shutterbug Studio
+        &copy; {new Date().getFullYear()} PixelJadu Studio
       </footer>
 
       {activeItem && lightboxIdx !== null && (

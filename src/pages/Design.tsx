@@ -281,7 +281,7 @@ function sendDesktopNotification(title: string, body: string, icon?: string) {
 export const BRAND_COLOR_PRESETS = [
   { name: 'Pure White', hex: '#ffffff' },
   { name: 'Jet Black', hex: '#111111' },
-  { name: 'Shutterbug Red', hex: '#e5373f' },
+  { name: 'PixelJadu Red', hex: '#e5373f' },
   { name: 'Athletic Gold', hex: '#f59e0b' },
   { name: 'Cyan Blue', hex: '#00d2ff' },
   { name: 'Royal Blue', hex: '#2563eb' },
@@ -654,7 +654,7 @@ function ImageConfirmPopup({
 
 export function safeOpenMediaInNewTab(
   mediaUrl: string,
-  title = 'Shutterbug Media Preview',
+  title = 'PixelJadu Media Preview',
   targetWin?: Window | null
 ) {
   if (!mediaUrl) return;
@@ -705,7 +705,7 @@ export function safeOpenMediaInNewTab(
     </div>
   ` : `
     <div id="topBar">
-      <span class="brand">Shutterbug</span>
+      <span class="brand">PixelJadu</span>
       <button class="btn"id="btnZoomOut"title="Zoom Out (–)">–</button>
       <span id="zoomVal">100%</span>
       <button class="btn"id="btnZoomIn"title="Zoom In (+)">+</button>
@@ -3861,7 +3861,7 @@ function MySetsPanel({
                               onDoubleClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                safeOpenMediaInNewTab(primary, gen.prompt || 'Shutterbug Render');
+                                safeOpenMediaInNewTab(primary, gen.prompt || 'PixelJadu Render');
                               }}
                               title="Click to select · Double-click to open full image in new tab"
                               onError={(e) => {
@@ -4028,7 +4028,7 @@ function MySetsPanel({
                             type="button"
                             onClick={() => onAddLogo(gen)}
                             className="w-full rounded-lg bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white border border-emerald-500/30 py-1.5 px-1 text-[10px] font-bold transition cursor-pointer flex items-center justify-center gap-1 shadow-xs"
-                            title="Add official HD Vector Shutterbug branding to this image in Studio"
+                            title="Add official HD Vector PixelJadu branding to this image in Studio"
                           >
                             <Sparkles className="h-3 w-3 shrink-0 text-amber-300" />
                             <span className="whitespace-nowrap">HD Logo</span>
@@ -4085,7 +4085,7 @@ function MySetsPanel({
                           type="button"
                           onClick={() => {
                             const primary = getBestGenUrl(gen);
-                            if (primary) safeOpenMediaInNewTab(primary, gen.prompt || 'Shutterbug Render');
+                            if (primary) safeOpenMediaInNewTab(primary, gen.prompt || 'PixelJadu Render');
                           }}
                           className={`w-full rounded-lg border py-1 px-1 text-[10px] font-semibold transition cursor-pointer flex items-center justify-center gap-1 ${isLight
                             ? 'border-gray-200 text-slate-700 hover:bg-gray-100'
@@ -4829,7 +4829,7 @@ function MySetsPanel({
               type="text"
               value={batchRenameText}
               onChange={(e) => setBatchRenameText(e.target.value)}
-              placeholder="e.g. Shutterbug Pro Tracksuit Navy Blue"
+              placeholder="e.g. PixelJadu Pro Tracksuit Navy Blue"
               className={`w-full rounded-xl border px-3.5 py-2.5 text-xs font-medium focus:outline-none focus:border-[#e5373f] ${isLight ? 'border-gray-300 bg-gray-50 text-gray-900' : 'border-white/15 bg-black/50 text-white'
                 }`}
               autoFocus
@@ -6121,7 +6121,7 @@ function CustomRequestsPanel({
                             )}
                           </div>
                           <p className={`text-[10px] ${isLight ? 'text-gray-500' : 'opacity-60'}`}>
-                            Sent by Shutterbug Studio &middot;{' '}
+                            Sent by PixelJadu Studio &middot;{' '}
                             {new Date(delivery.createdAt).toLocaleDateString('en-IN', {
                               day: 'numeric',
                               month: 'short',
@@ -6884,7 +6884,7 @@ function VideoStudioPanel({
           </h1>
           <p className={`mt-3 text-xs leading-relaxed sm:text-sm ${isLight ? 'text-gray-600' : 'text-white/70'}`}>
             Generate cinematic motion videos in <strong>5-second</strong> or <strong>10-second</strong> durations with smooth 60fps runway physics.
-            Branding and athletic typography (such as Shutterbug) are automatically preserved with high clarity.
+            Branding and athletic typography (such as PixelJadu) are automatically preserved with high clarity.
           </p>
         </div>
       </div>
@@ -7108,7 +7108,7 @@ function VideoStudioPanel({
                 2 &middot; Runway Motion Instructions (Prompt)
               </label>
               <span className={`text-[10px] ${isLight ? 'text-gray-400' : 'text-white/30'}`}>
-                Shutterbug branding auto-preserved
+                PixelJadu branding auto-preserved
               </span>
             </div>
             <textarea
@@ -11597,7 +11597,7 @@ const [batchBrandProgress, setBatchBrandProgress] = useState<{ current: number; 
 async function handleBatchAddLogo(targetGens: UserGeneration[]) {
   if (!targetGens || targetGens.length === 0) return;
   const ok = window.confirm(
-    `Apply crisp HD Vector Shutterbug branding to ${targetGens.length} image${targetGens.length > 1 ? 's' : ''} in high resolution (1807×3000)?\n\nBranded images will be permanently saved to My Sets with the EDITED badge.`
+    `Apply crisp HD Vector PixelJadu branding to ${targetGens.length} image${targetGens.length > 1 ? 's' : ''} in high resolution (1807×3000)?\n\nBranded images will be permanently saved to My Sets with the EDITED badge.`
   );
   if (!ok) return;
 
@@ -12994,7 +12994,7 @@ return (
               )}
               <div className="flex justify-between text-white/60">
                 <span>Engine Pipeline:</span>
-                <span className="font-semibold text-emerald-400">Shutterbug Studio</span>
+                <span className="font-semibold text-emerald-400">PixelJadu Studio</span>
               </div>
             </div>
           </div>
@@ -13038,8 +13038,8 @@ return (
       <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5 sm:px-8">
         <div className="flex items-center gap-3">
           <a href="/" className={`flex items-center gap-2 text-xs font-semibold tracking-[0.2em] ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>
-            <img src="/shutterbug-logo.png" alt="Shutterbug" className="h-7 w-auto object-contain rounded-sm" />
-            Shutterbug
+            <img src="/pixeljadu-logo.png" alt="PixelJadu" className="h-7 w-auto object-contain rounded-sm" />
+            PixelJadu
           </a>
           <span className={`hidden sm:inline-block rounded-full px-2.5 py-0.5 text-[9px] font-semibold uppercase tracking-widest ${isLight ? 'bg-[#263B32] text-[#E7CFA4] border border-[#C9A468]/30' : 'bg-white/5 text-white/50'
             }`}>
@@ -13783,13 +13783,13 @@ return (
             </div>
           </div>
 
-          {/* Official Shutterbug HD Vector Branding Engine Setup Card */}
+          {/* Official PixelJadu HD Vector Branding Engine Setup Card */}
           <div id="branding-engine-selector" className={`rounded-2xl border p-4 ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-emerald-500/20 bg-emerald-950/10'}`}>
             <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-500 flex items-center gap-1.5">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Shutterbug HD Logo Studio</span>
+                  <span>PixelJadu HD Logo Studio</span>
                 </span>
                 <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold border ${activeRenderOption
                     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
@@ -17741,7 +17741,7 @@ return (
                           ? 'bg-emerald-600 text-white shadow-xs'
                           : 'text-white/60 hover:text-white'
                         }`}
-                      title="Crisp official vector Shutterbug logos applied at exact coordinates"
+                      title="Crisp official vector PixelJadu logos applied at exact coordinates"
                     >
                       🅱️ Option B (HD Vector Brand)
                     </button>
@@ -17756,7 +17756,7 @@ return (
                         const win = window.open('', '_blank');
                         if (win) {
                           try {
-                            win.document.write('<!DOCTYPE html><html><head><title>Loading Shutterbug Preview…</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f17;color:#94a3b8;font-family:sans-serif;font-size:14px;}</style></head><body>Preparing live edited preview…</body></html>');
+                            win.document.write('<!DOCTYPE html><html><head><title>Loading PixelJadu Preview…</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f17;color:#94a3b8;font-family:sans-serif;font-size:14px;}</style></head><body>Preparing live edited preview…</body></html>');
                           } catch { }
                         }
                         let viewTarget = baseToUse;
@@ -17767,7 +17767,7 @@ return (
                         } else if (result) {
                           viewTarget = result;
                         }
-                        safeOpenMediaInNewTab(viewTarget, `Shutterbug Live Preview (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
+                        safeOpenMediaInNewTab(viewTarget, `PixelJadu Live Preview (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
                       }}
                       className={`rounded-full border px-3 py-1 text-xs transition-colors font-semibold cursor-pointer inline-flex items-center gap-1 ${isLight
                         ? 'border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
@@ -17909,7 +17909,7 @@ return (
                           const win = window.open('', '_blank');
                           if (win) {
                             try {
-                              win.document.write('<!DOCTYPE html><html><head><title>Loading Shutterbug Preview…</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f17;color:#94a3b8;font-family:sans-serif;font-size:14px;}</style></head><body>Preparing high-resolution render preview…</body></html>');
+                              win.document.write('<!DOCTYPE html><html><head><title>Loading PixelJadu Preview…</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f17;color:#94a3b8;font-family:sans-serif;font-size:14px;}</style></head><body>Preparing high-resolution render preview…</body></html>');
                             } catch { }
                           }
                           let viewTarget = baseToUse;
@@ -17918,7 +17918,7 @@ return (
                               viewTarget = await stampHdLogoOntoImage(baseToUse, { targetWidth: 1807, targetHeight: 3000 }) || baseToUse;
                             } catch { viewTarget = baseToUse; }
                           }
-                          safeOpenMediaInNewTab(viewTarget, `Shutterbug Render 1807×3000 (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
+                          safeOpenMediaInNewTab(viewTarget, `PixelJadu Render 1807×3000 (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
                         }}
                         className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${isLight
                             ? 'border-gray-300 text-gray-700 hover:bg-gray-100'

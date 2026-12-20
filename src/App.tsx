@@ -8,7 +8,6 @@ const Contact = lazy(() => import('./pages/Contact'));
 const Terms = lazy(() => import('./pages/Terms'));
 const ShareView = lazy(() => import('./pages/ShareView'));
 import SiteFooter from './components/SiteFooter';
-import { CustomCursor } from './components/CustomCursor';
 import { useTheme, ThemeToggle } from './lib/theme';
 import { api } from './lib/api';
 
@@ -22,7 +21,7 @@ import { api } from './lib/api';
 const BG_IMAGE_1 = "url('/hero-base.jpg')";
 const BG_IMAGE_2 = "url('/hero-reveal.jpg')";
 
-const BRAND_MARK = '/shutterbug-logo.png';
+const BRAND_MARK = '/pixeljadu-logo.png';
 
 const NAV_LINKS = [
   { key: 'home', label: 'Home', href: '/' },
@@ -54,12 +53,12 @@ const STAGE: CSSProperties = {
 /* Brand                                                              */
 /* ------------------------------------------------------------------ */
 function Brand({ size = 'md' }: { size?: 'sm' | 'md' }) {
-  const mark = size === 'sm' ? 'h-[13px]' : 'h-[16px]';
+  const mark = size === 'sm' ? 'h-[18px]' : 'h-[22px]';
   const label = size === 'sm' ? 'text-[10px]' : 'text-[11px]';
   return (
     <span className="flex items-center gap-2">
-      <img src={BRAND_MARK} alt="" className={`${mark} w-auto`} draggable={false} />
-      <span className={`${label} font-semibold tracking-[0.2em] text-white`}>SHUTTERBUG</span>
+      <img src={BRAND_MARK} alt="PixelJadu" className={`${mark} w-auto rounded bg-white p-0.5`} draggable={false} />
+      <span className={`${label} font-semibold tracking-[0.2em] text-white`}>PIXELJADU</span>
     </span>
   );
 }
@@ -387,7 +386,7 @@ function ChestBadge() {
               className="font-medium leading-none text-[clamp(7px,0.82vw,11px)] tracking-wider drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
               style={{ paddingRight: '0.1em' }}
             >
-              Shutterbug
+              PixelJadu
             </span>
           </div>
           <div className="mt-[5px] h-px w-full bg-white/20" />
@@ -766,7 +765,7 @@ function Hero() {
             Design your kit
           </a>
           <a
-            href="/about"
+            href="#home-about-background"
             className="inline-flex items-center justify-center rounded-full border border-white/30 bg-black/45 px-5 py-3 text-sm font-medium text-[#F5F0E7] backdrop-blur-sm transition-colors hover:border-[#C9A468] hover:text-[#E7CFA4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
           >
             About &amp; Background
@@ -830,6 +829,63 @@ export default function App() {
         <NavBar />
         <main className="flex-1">
           <Hero />
+          <section
+            id="home-about-background"
+            className={`border-t px-6 py-16 sm:py-20 ${theme === 'light'
+              ? 'border-[#C9A468]/25 bg-[#66564B] text-[#F5F0E7]'
+              : 'border-white/10 bg-[#101214] text-[#F5F2EC]'
+              }`}
+          >
+            <div className="mx-auto max-w-6xl grid gap-10 lg:grid-cols-12 items-start">
+              <div className="lg:col-span-7 space-y-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#E7CFA4]">
+                  About &amp; Background
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-medium tracking-tight">
+                  PixelJadu Virtual Try-On &amp; Squad Kit Studio
+                </h2>
+                <p className="text-sm leading-relaxed opacity-85">
+                  PixelJadu was engineered for athletic apparel brands, club kit makers, and sportswear teams to preview sublimated jerseys, tracksuits, and custom branding on studio models before a single garment is cut.
+                </p>
+                <p className="text-sm leading-relaxed opacity-80">
+                  Every asset pipeline combines 1807×3000 studio-grade garment rendering, high-definition vector logo placement, color-swap fabric tinting, and instant public DropLinks with zero quality loss.
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <a
+                    href="/about#background"
+                    className="inline-flex items-center justify-center rounded-full bg-[#F5F2EC] text-[#0C0C0E] px-5 py-2.5 text-xs font-semibold transition hover:opacity-90"
+                  >
+                    Read Full About &amp; Background
+                  </a>
+                  <a
+                    href="/design"
+                    className="inline-flex items-center justify-center rounded-full border border-white/25 bg-black/25 px-5 py-2.5 text-xs font-semibold text-[#F5F0E7] transition hover:border-[#C9A468]"
+                  >
+                    Launch PixelJadu Studio
+                  </a>
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 rounded-2xl border border-white/15 bg-black/25 p-6 space-y-4">
+                <div className="flex items-center gap-3">
+                  <img
+                    src="/pixeljadu-logo.png"
+                    alt="PixelJadu"
+                    className="h-12 w-12 rounded-xl bg-white p-1 object-contain"
+                  />
+                  <div>
+                    <h3 className="text-sm font-semibold">Engineering &amp; Developer</h3>
+                    <p className="text-xs opacity-75">Pawan Kumar &middot; ARSD College, University of Delhi</p>
+                  </div>
+                </div>
+                <div className="space-y-2 border-t border-white/10 pt-4 text-xs opacity-85">
+                  <p><strong>Degree:</strong> B.Sc. Computer Science (3rd Year)</p>
+                  <p><strong>Focus:</strong> Full-stack React + Node.js, Neural Garment Try-On, &amp; Vector Branding</p>
+                  <p><strong>Contact:</strong> +91 6398743132 &middot; lpawankumar015221684@gmail.com</p>
+                </div>
+              </div>
+            </div>
+          </section>
         </main>
         <SiteFooter />
       </div>
@@ -838,7 +894,6 @@ export default function App() {
 
   return (
     <>
-      <CustomCursor />
       <div className="grain-overlay" aria-hidden="true" />
       <Suspense fallback={<div className="min-h-screen bg-[#0C0C0E]" />}>
         {renderPage()}

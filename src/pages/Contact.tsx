@@ -71,7 +71,7 @@ export default function Contact() {
     })();
   }, []);
 
-  const waText = `Hello Shutterbug Support,
+  const waText = `Hello PixelJadu Support,
 
 Name: ${name || 'Customer'}
 Email: ${email || 'Not specified'}
@@ -108,7 +108,7 @@ Message: ${message}`;
               SB
             </span>
             <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
-              Shutterbug
+              PixelJadu
             </span>
             <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium border ${
               isLight ? 'text-[#E7CFA4] bg-[#263B32] border-[#C9A468]/30' : 'text-[var(--accent,#C9A468)] bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25'
@@ -169,7 +169,7 @@ Message: ${message}`;
                 Send your payment confirmation or 12-digit transaction ID directly to our desk for immediate verification.
               </p>
               <a
-                href={`https://api.whatsapp.com/send/?phone=91${profile.mobile}&text=${encodeURIComponent('Hello Shutterbug Admin, I need support with AI Studio.')}`}
+                href={`https://api.whatsapp.com/send/?phone=91${profile.mobile}&text=${encodeURIComponent('Hello PixelJadu Admin, I need support with AI Studio.')}`}
                 target="_blank"
                 rel="noreferrer"
                 data-cursor="OPEN"
