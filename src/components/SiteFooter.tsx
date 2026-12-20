@@ -162,7 +162,7 @@ export default function SiteFooter() {
                 <TextSwapLink href="/design"label="Virtual try-on" />
               </li>
               <li>
-                <TextSwapLink href="/design?tab=5pose"label="5-Pose sequence" />
+                <TextSwapLink href="/design?tab=my-sets"label="My Sets &amp; Ready to Use" />
               </li>
               <li>
                 <TextSwapLink href="/pricing"label="Pricing & plans" />

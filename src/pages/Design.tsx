@@ -3846,7 +3846,7 @@ function MySetsPanel({
                           }
                           return (
                             <img
-                              src={/ibb\.co|imgbb\.com/i.test(primary) ? getProxiedImageUrl(primary) : getThumbnailUrl(primary, 480)}
+                              src={getThumbnailUrl(primary, 900)}
                               alt=""
                               loading="lazy"
                               decoding="async"
@@ -13395,7 +13395,7 @@ return (
         generations={userGenerations}
         loadingGenerations={loadingGenerations}
         uploads={uploads}
-        featureControls={(settings as any)?.featureControls}
+        featureControls={(user as any)?.featureControls || (settings as any)?.featureControls}
         onDeleteUpload={async (id, permanent = false) => {
           setUploads((prev) => prev.filter((u) => u.id !== id));
           try {
@@ -14634,7 +14634,7 @@ return (
                       </div>
 
                       {/* Angle Memory (honors featureControls) */}
-                      {settings?.featureControls?.features?.angleMemory !== false && (
+                      {((user as any)?.featureControls?.features?.angleMemory ?? settings?.featureControls?.features?.angleMemory) !== false && (
                         <div className={`p-2 rounded-xl border space-y-1.5 ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-black/30'}`}>
                           <div className="flex items-center justify-between gap-2 flex-wrap">
                             <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>

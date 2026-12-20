@@ -23,6 +23,7 @@ import {
   type StorageUploadItem,
   type SystemLog,
   type User,
+  type CursorSettings,
   type FashnCredits,
   type GatewayOrder,
   type UploadSet,
@@ -149,7 +150,7 @@ export default function Admin() {
 
   /* Tab Navigation */
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'requests' | 'user-sets' | 'photoshoots' | 'users' | 'generations' | 'gateway' | 'storage' | 'features' | 'settings' | 'models' | 'problems'
+    'overview' | 'requests' | 'user-sets' | 'photoshoots' | 'users' | 'generations' | 'gateway' | 'storage' | 'features' | 'cursor' | 'settings' | 'models' | 'problems'
   >('overview');
 
   /* Photoshoot Quota Offer & Query State */
@@ -166,12 +167,29 @@ export default function Admin() {
   const [categorySeasonMap, setCategorySeasonMap] = useState<Record<string, string>>({});
   const [savingCategorySeason, setSavingCategorySeason] = useState<string | null>(null);
   const [globalAllowedTabs, setGlobalAllowedTabs] = useState<string[]>([
-    'studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'compare',
+    'studio', 'color-swap', 'my-sets', 'description',
   ]);
   const [savingGlobalTabs, setSavingGlobalTabs] = useState(false);
   const [featureControls, setFeatureControls] = useState<FeatureControls>(DEFAULT_FEATURE_CONTROLS);
+  const [selectedFeatureTarget, setSelectedFeatureTarget] = useState<string>('global');
   const [savingFeatureControls, setSavingFeatureControls] = useState(false);
   const [featureControlsStatus, setFeatureControlsStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  /* Cursor Settings Tab State */
+  const [cursorDraft, setCursorDraft] = useState<CursorSettings>({ cursorSize: 96, followSpeed: 0.18, enabled: true });
+  const [cursorSaving, setCursorSaving] = useState(false);
+  const [cursorStatus, setCursorStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cursorPreviewPos, setCursorPreviewPos] = useState<{ x: number; y: number; tilt: number }>({ x: 140, y: 90, tilt: 0 });
+  const [cursorPreviewClick, setCursorPreviewClick] = useState(false);
+  const cursorPreviewTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (activeTab === 'cursor') {
+      api.getCursorSettings().then((cs) => {
+        if (cs && typeof cs === 'object') setCursorDraft(cs);
+      }).catch(() => { });
+    }
+  }, [activeTab]);
 
   /* Storage Tab State */
   const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
@@ -2345,6 +2363,7 @@ ${log.stack || 'None'}
                   badge: binCount > 0 ? binCount : undefined,
                 },
                 { id: 'features', label: 'Feature Control', icon: SlidersHorizontal },
+                { id: 'cursor', label: 'Cursor Settings', icon: Sparkles },
                 {
                   id: 'problems',
                   label: 'Diagnostics',
@@ -4540,63 +4559,6 @@ ${log.stack || 'None'}
                             >
                               All Assets {currentFeatures.canViewAllAssets ? 'On' : 'Off'}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = { ...currentFeatures, fivePose: !currentFeatures.fivePose };
-                                setUserRowEdits((prev) => ({
-                                  ...prev,
-                                  [user.id]: { ...(prev[user.id] || {}), features: next },
-                                }));
-                              }}
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase transition ${currentFeatures.fivePose
-                                ? 'bg-rose-500/20 text-rose-500 border border-rose-500/40'
-                                : isLight
-                                  ? 'bg-[#2563EB]/20 text-white border border-[#2563EB]/60 hover:bg-[#1D4ED8]'
-                                  : 'bg-white/5 text-white/60 border border-white/10'
-                                }`}
-                              title="Toggle 5-Pose Sequence"
-                            >
-                              5-Pose {currentFeatures.fivePose ? 'On' : 'Off'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = { ...currentFeatures, video: !currentFeatures.video };
-                                setUserRowEdits((prev) => ({
-                                  ...prev,
-                                  [user.id]: { ...(prev[user.id] || {}), features: next },
-                                }));
-                              }}
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase transition ${currentFeatures.video
-                                ? 'bg-[#C9A468]/15 text-[#E7CFA4] border border-[#C9A468]/40'
-                                : isLight
-                                  ? 'bg-[#2563EB]/20 text-white border border-[#2563EB]/60 hover:bg-[#1D4ED8]'
-                                  : 'bg-white/5 text-white/60 border border-white/10'
-                                }`}
-                              title="Toggle Runway Video"
-                            >
-                              Video {currentFeatures.video ? 'On' : 'Off'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = { ...currentFeatures, customRequests: !currentFeatures.customRequests };
-                                setUserRowEdits((prev) => ({
-                                  ...prev,
-                                  [user.id]: { ...(prev[user.id] || {}), features: next },
-                                }));
-                              }}
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase transition ${currentFeatures.customRequests
-                                ? 'bg-cyan-500/20 text-cyan-600 border border-cyan-500/40'
-                                : isLight
-                                  ? 'bg-[#2563EB]/20 text-white border border-[#2563EB]/60 hover:bg-[#1D4ED8]'
-                                  : 'bg-white/5 text-white/60 border border-white/10'
-                                }`}
-                              title="Toggle Bespoke Custom Requests"
-                            >
-                              Custom {currentFeatures.customRequests ? 'On' : 'Off'}
-                            </button>
                           </div>
                         );
                       })()}
@@ -4605,7 +4567,7 @@ ${log.stack || 'None'}
                     {/* Tabs Access Control (User Panel) */}
                     <td className="py-4 px-3">
                       {(() => {
-                        const allTabKeys = ['studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'compare'];
+                        const allTabKeys = ['studio', 'color-swap', 'my-sets', 'description'];
                         const currentAllowed = edits.allowedTabs !== undefined
                           ? edits.allowedTabs
                           : (Array.isArray(user.allowedTabs) ? user.allowedTabs : allTabKeys);
@@ -4615,10 +4577,6 @@ ${log.stack || 'None'}
                           { id: 'color-swap', label: 'ColorSwap' },
                           { id: 'my-sets', label: 'My Sets' },
                           { id: 'description', label: 'Description' },
-                          { id: 'custom-requests', label: 'Send Req' },
-                          { id: 'deliveries', label: 'Deliveries' },
-                          { id: 'video', label: 'Video' },
-                          { id: 'compare', label: 'Compare' },
                         ];
 
                         return (
@@ -5408,7 +5366,12 @@ ${log.stack || 'None'}
   );
 
   /* ---------------------------------------------------- TAB: FEATURE CONTROL */
-  const renderFeatureControls = () => (
+  const renderFeatureControls = () => {
+    const selectedUser = selectedFeatureTarget !== 'global'
+      ? usersList.find((u) => u.id === selectedFeatureTarget) || null
+      : null;
+
+    return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -5417,18 +5380,74 @@ ${log.stack || 'None'}
             <span>Feature Control</span>
           </h2>
           <p className="text-xs opacity-60">
-            Centralized toggles for all existing and upcoming users across Studio tabs, My Set sub-tabs, and studio tools.
+            Control Studio tabs, My Set sub-tabs, and studio tools globally for all users or per individual user.
           </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-[11px] font-semibold opacity-70">Target:</label>
+          <select
+            value={selectedFeatureTarget}
+            onChange={(e) => {
+              const target = e.target.value;
+              setSelectedFeatureTarget(target);
+              setFeatureControlsStatus(null);
+              if (target === 'global') {
+                setFeatureControls((settings?.featureControls as FeatureControls) || DEFAULT_FEATURE_CONTROLS);
+                setGlobalAllowedTabs(['studio', 'color-swap', 'my-sets', 'description']);
+              } else {
+                const u = usersList.find((x) => x.id === target);
+                if (u) {
+                  setFeatureControls((u as any).featureControls || (settings?.featureControls as FeatureControls) || DEFAULT_FEATURE_CONTROLS);
+                  setGlobalAllowedTabs(Array.isArray(u.allowedTabs) ? u.allowedTabs : ['studio', 'color-swap', 'my-sets', 'description']);
+                }
+              }
+            }}
+            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold ${isLight ? 'border-gray-300 bg-white text-slate-900' : 'border-white/15 bg-black/50 text-white'}`}
+          >
+            <option value="global">Global (All Existing &amp; Upcoming Users)</option>
+            {usersList.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.email} ({u.name || 'User'})
+              </option>
+            ))}
+          </select>
+          {selectedUser && (
+            <button
+              type="button"
+              disabled={savingFeatureControls}
+              onClick={async () => {
+                setSavingFeatureControls(true);
+                setFeatureControlsStatus(null);
+                try {
+                  await api.adminSaveUser(selectedUser.id, { featureControls: null });
+                  setUsersList((prev) => prev.map((u) => (u.id === selectedUser.id ? { ...u, featureControls: null } : u)));
+                  setFeatureControls((settings?.featureControls as FeatureControls) || DEFAULT_FEATURE_CONTROLS);
+                  setFeatureControlsStatus({ ok: true, text: '✓ Reset to global defaults' });
+                } catch (err: any) {
+                  setFeatureControlsStatus({ ok: false, text: err?.message || 'Reset failed' });
+                } finally {
+                  setSavingFeatureControls(false);
+                }
+              }}
+              className="rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer"
+            >
+              Reset User to Global
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Global Tab Visibility for All Existing & Upcoming Users */}
+      {/* Tab Visibility (Global or Selected User) */}
       <section className={cardClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider opacity-60">Global User Tab Visibility</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wider opacity-60">
+              {selectedUser ? `Tab Visibility for ${selectedUser.email}` : 'Global User Tab Visibility'}
+            </h3>
             <p className="text-[11px] opacity-55 mt-0.5">
-              Choose which Studio tabs are visible to all existing and upcoming users.
+              {selectedUser
+                ? 'Choose which Studio tabs are visible for this specific user.'
+                : 'Choose which Studio tabs are visible to all existing and upcoming users.'}
             </p>
           </div>
           <button
@@ -5437,9 +5456,15 @@ ${log.stack || 'None'}
             onClick={async () => {
               setSavingGlobalTabs(true);
               try {
-                await api.adminSaveTabVisibility(globalAllowedTabs, true);
-                setUsersList((prev) => prev.map((u) => ({ ...u, allowedTabs: globalAllowedTabs })));
-                alert('Global tab visibility saved and applied to all existing & upcoming users!');
+                if (selectedUser) {
+                  await api.adminSaveUser(selectedUser.id, { allowedTabs: globalAllowedTabs });
+                  setUsersList((prev) => prev.map((u) => (u.id === selectedUser.id ? { ...u, allowedTabs: globalAllowedTabs } : u)));
+                  alert(`Tab visibility saved for ${selectedUser.email}!`);
+                } else {
+                  await api.adminSaveTabVisibility(globalAllowedTabs, true);
+                  setUsersList((prev) => prev.map((u) => ({ ...u, allowedTabs: globalAllowedTabs })));
+                  alert('Global tab visibility saved and applied to all existing & upcoming users!');
+                }
               } catch (err: any) {
                 alert(err?.message || 'Failed to save tab visibility.');
               } finally {
@@ -5448,7 +5473,7 @@ ${log.stack || 'None'}
             }}
             className="rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50"
           >
-            {savingGlobalTabs ? 'Applying…' : 'Apply to All Users'}
+            {savingGlobalTabs ? 'Applying…' : selectedUser ? 'Save for User' : 'Apply to All Users'}
           </button>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
@@ -5457,10 +5482,6 @@ ${log.stack || 'None'}
             { id: 'color-swap', label: 'Color Swap' },
             { id: 'my-sets', label: 'My Sets' },
             { id: 'description', label: 'AI Description' },
-            { id: 'custom-requests', label: 'Send Request' },
-            { id: 'deliveries', label: 'Receive Deliveries' },
-            { id: 'video', label: 'Video Studio' },
-            { id: 'compare', label: 'Split Compare' },
           ].map((t) => {
             const active = globalAllowedTabs.includes(t.id);
             return (
@@ -5508,8 +5529,14 @@ ${log.stack || 'None'}
                 setSavingFeatureControls(true);
                 setFeatureControlsStatus(null);
                 try {
-                  await api.saveAdminSettings({ featureControls });
-                  setFeatureControlsStatus({ ok: true, text: '✓ Controls saved' });
+                  if (selectedUser) {
+                    await api.adminSaveUser(selectedUser.id, { featureControls });
+                    setUsersList((prev) => prev.map((u) => (u.id === selectedUser.id ? { ...u, featureControls } : u)));
+                    setFeatureControlsStatus({ ok: true, text: `✓ Saved for ${selectedUser.email}` });
+                  } else {
+                    await api.saveAdminSettings({ featureControls });
+                    setFeatureControlsStatus({ ok: true, text: '✓ Global controls saved' });
+                  }
                   setTimeout(() => setFeatureControlsStatus(null), 3500);
                 } catch (err: any) {
                   setFeatureControlsStatus({ ok: false, text: err?.message || 'Failed to save controls' });
@@ -5519,7 +5546,7 @@ ${log.stack || 'None'}
               }}
               className="rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50"
             >
-              {savingFeatureControls ? 'Saving…' : 'Save Controls'}
+              {savingFeatureControls ? 'Saving…' : selectedUser ? 'Save for User' : 'Save Global Controls'}
             </button>
           </div>
         </div>
@@ -5569,11 +5596,9 @@ ${log.stack || 'None'}
           </div>
 
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">Studio Features (9)</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">Studio Features (7)</p>
             <div className="space-y-2">
               {([
-                { key: 'video', label: 'Video Studio' },
-                { key: 'customRequests', label: 'Custom Requests' },
                 { key: 'hdLogo', label: 'HD Logo Studio' },
                 { key: 'eraser', label: 'Magic Eraser' },
                 { key: 'aiDesc', label: 'AI Description' },
@@ -5634,6 +5659,167 @@ ${log.stack || 'None'}
           </button>
         </div>
       </section>
+    </div>
+    );
+  };
+
+  /* ---------------------------------------------------- TAB: CURSOR SETTINGS */
+  const renderCursorSettings = () => (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold tracking-tight flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-[#2563EB]" />
+            <span>Cursor Settings</span>
+          </h2>
+          <p className="text-xs opacity-65 mt-0.5">
+            Saved settings apply to all users, including new visitors.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {cursorStatus && (
+            <span className={`text-xs font-semibold ${cursorStatus.ok ? 'text-emerald-400' : 'text-red-400'}`}>
+              {cursorStatus.text}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setCursorDraft({ cursorSize: 96, followSpeed: 0.18, enabled: true });
+              setCursorStatus(null);
+            }}
+            className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${isLight ? 'border-gray-300 bg-white hover:bg-gray-50 text-slate-800' : 'border-white/15 bg-white/5 hover:bg-white/10 text-white'}`}
+          >
+            Reset to Defaults
+          </button>
+          <button
+            type="button"
+            disabled={cursorSaving}
+            onClick={async () => {
+              setCursorSaving(true);
+              setCursorStatus(null);
+              try {
+                const saved = await api.updateCursorSettings(cursorDraft);
+                setCursorDraft(saved);
+                setCursorStatus({ ok: true, text: '✓ Cursor settings saved for all users' });
+              } catch (err: any) {
+                setCursorStatus({ ok: false, text: err?.message || 'Failed to save cursor settings' });
+              } finally {
+                setCursorSaving(false);
+              }
+            }}
+            className="rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+          >
+            {cursorSaving ? 'Saving…' : 'Save Cursor Settings'}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className={`${cardClass} space-y-5`}>
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-semibold">Enable Bird Cursor</p>
+              <p className="text-[11px] opacity-60">Show animated Shutterbug bird cursor on desktop devices.</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={cursorDraft.enabled}
+              onClick={() => setCursorDraft((p) => ({ ...p, enabled: !p.enabled }))}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${cursorDraft.enabled ? 'bg-[#2563EB]' : isLight ? 'bg-gray-300' : 'bg-white/20'}`}
+            >
+              <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${cursorDraft.enabled ? 'translate-x-6' : 'translate-x-1'}`} />
+            </button>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-semibold">Cursor Size (32 – 256 px)</label>
+              <input
+                type="number"
+                min={32}
+                max={256}
+                value={cursorDraft.cursorSize}
+                onChange={(e) => setCursorDraft((p) => ({ ...p, cursorSize: Math.min(256, Math.max(32, Number(e.target.value) || 32)) }))}
+                className={`w-20 rounded-lg border px-2 py-1 text-xs font-mono text-right ${isLight ? 'border-gray-300 bg-white text-slate-900' : 'border-white/15 bg-black/50 text-white'}`}
+              />
+            </div>
+            <input
+              type="range"
+              min={32}
+              max={256}
+              step={2}
+              value={cursorDraft.cursorSize}
+              onChange={(e) => setCursorDraft((p) => ({ ...p, cursorSize: Number(e.target.value) }))}
+              className="w-full accent-[#2563EB] cursor-pointer"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-semibold">Movement Speed (Slow → Fast)</label>
+              <span className="text-xs font-mono opacity-80">{cursorDraft.followSpeed.toFixed(2)}</span>
+            </div>
+            <input
+              type="range"
+              min={0.05}
+              max={0.5}
+              step={0.01}
+              value={cursorDraft.followSpeed}
+              onChange={(e) => setCursorDraft((p) => ({ ...p, followSpeed: Number(e.target.value) }))}
+              className="w-full accent-[#2563EB] cursor-pointer"
+            />
+            <div className="flex justify-between text-[10px] opacity-55 mt-1">
+              <span>Slow (0.05)</span>
+              <span>Default (0.18)</span>
+              <span>Fast (0.50)</span>
+            </div>
+          </div>
+        </section>
+
+        <section className={cardClass}>
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider opacity-60">Live Preview (Unsaved Values)</h3>
+            <span className="text-[11px] opacity-60">Move or click inside box</span>
+          </div>
+          <div
+            onMouseMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const nx = e.clientX - rect.left;
+              const ny = e.clientY - rect.top;
+              setCursorPreviewPos((prev) => ({
+                x: prev.x + (nx - prev.x) * cursorDraft.followSpeed,
+                y: prev.y + (ny - prev.y) * cursorDraft.followSpeed,
+                tilt: Math.max(-22, Math.min(22, (nx - prev.x) * 0.45)),
+              }));
+            }}
+            onMouseDown={() => {
+              if (cursorPreviewTimerRef.current) window.clearTimeout(cursorPreviewTimerRef.current);
+              setCursorPreviewClick(true);
+              cursorPreviewTimerRef.current = window.setTimeout(() => setCursorPreviewClick(false), 3000);
+            }}
+            className="relative h-64 w-full overflow-hidden rounded-xl border border-white/15 bg-black/40 select-none cursor-crosshair"
+          >
+            {cursorDraft.enabled ? (
+              <img
+                src={cursorPreviewClick ? `/assets/click.webp?t=${cursorPreviewPos.x.toFixed(0)}` : '/assets/idle.webp'}
+                alt="Bird cursor preview"
+                style={{
+                  width: `${cursorDraft.cursorSize}px`,
+                  height: `${cursorDraft.cursorSize}px`,
+                  transform: `translate3d(${cursorPreviewPos.x - cursorDraft.cursorSize / 2}px, ${cursorPreviewPos.y - cursorDraft.cursorSize / 2}px, 0) rotate(${cursorPreviewPos.tilt.toFixed(1)}deg)`,
+                }}
+                className="pointer-events-none absolute top-0 left-0 object-contain"
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center text-xs opacity-60">
+                Cursor disabled — standard OS cursor active
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
     </div>
   );
 
@@ -9460,6 +9646,7 @@ ${log.stack || 'None'}
       {activeTab === 'generations' && renderGenerations()}
       {activeTab === 'storage' && renderStorage()}
       {activeTab === 'features' && renderFeatureControls()}
+      {activeTab === 'cursor' && renderCursorSettings()}
       {activeTab === 'settings' && renderSettings()}
       {activeTab === 'models' && renderModels()}
       {activeTab === 'photoshoots' && renderPhotoshootsTab()}

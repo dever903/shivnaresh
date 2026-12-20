@@ -496,6 +496,7 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
         admin2fa: Boolean(user.admin2fa),
         watermarkAccess: user.watermarkAccess !== false,
         allowedTabs: Array.isArray(user.allowedTabs) ? user.allowedTabs : null,
+        featureControls: user.featureControls && typeof user.featureControls === 'object' ? user.featureControls : null,
         notifyEmail: user.notifyEmail || '',
         features: {
           hd2k: Boolean(user.features?.hd2k || user.tier === 'ultra'),

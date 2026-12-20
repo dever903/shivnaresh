@@ -2659,6 +2659,64 @@ async function handleUpdateAdminSettings(req, res) {
 app.put('/api/admin/settings', requireAdmin, handleUpdateAdminSettings);
 app.patch('/api/admin/settings', requireAdmin, handleUpdateAdminSettings);
 
+const CURSOR_SETTINGS_FILE = path.join(ROOT, 'data', 'cursor-settings.json');
+const DEFAULT_CURSOR_SETTINGS = { cursorSize: 96, followSpeed: 0.18, enabled: true };
+
+async function readCursorSettings() {
+  try {
+    const raw = await fs.readFile(CURSOR_SETTINGS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return {
+      cursorSize: Math.min(256, Math.max(32, Number(parsed.cursorSize) || 96)),
+      followSpeed: Math.min(0.5, Math.max(0.05, Number(parsed.followSpeed) || 0.18)),
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+    };
+  } catch {
+    const s = await readState().catch(() => ({}));
+    if (s?.cursorSettings && typeof s.cursorSettings === 'object') {
+      return {
+        cursorSize: Math.min(256, Math.max(32, Number(s.cursorSettings.cursorSize) || 96)),
+        followSpeed: Math.min(0.5, Math.max(0.05, Number(s.cursorSettings.followSpeed) || 0.18)),
+        enabled: typeof s.cursorSettings.enabled === 'boolean' ? s.cursorSettings.enabled : true,
+      };
+    }
+    return { ...DEFAULT_CURSOR_SETTINGS };
+  }
+}
+
+app.get('/api/cursor-settings', async (_req, res) => {
+  try {
+    const settings = await readCursorSettings();
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json(settings);
+  } catch {
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json({ ...DEFAULT_CURSOR_SETTINGS });
+  }
+});
+
+app.put('/api/cursor-settings', requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const sizeNum = Number(body.cursorSize);
+    const speedNum = Number(body.followSpeed);
+    if (!Number.isFinite(sizeNum) || !Number.isFinite(speedNum) || typeof body.enabled !== 'boolean') {
+      return res.status(400).json({ error: 'invalid_cursor_settings', message: 'cursorSize (32-256), followSpeed (0.05-0.5), and enabled (boolean) are required.' });
+    }
+    const next = {
+      cursorSize: Math.round(Math.min(256, Math.max(32, sizeNum))),
+      followSpeed: Number(Math.min(0.5, Math.max(0.05, speedNum)).toFixed(3)),
+      enabled: body.enabled,
+    };
+    await fs.mkdir(path.dirname(CURSOR_SETTINGS_FILE), { recursive: true }).catch(() => { });
+    await fs.writeFile(CURSOR_SETTINGS_FILE, JSON.stringify(next, null, 2), 'utf8').catch(() => { });
+    await patchState({ cursorSettings: next }).catch(() => { });
+    res.json(next);
+  } catch (err) {
+    res.status(500).json({ error: 'cursor_settings_save_failed', message: err.message });
+  }
+});
+
 /* ---------------------------------------------------- AI Product Description Studio */
 app.post('/api/gemini-relay', async (req, res) => {
   try {
@@ -6794,11 +6852,18 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
           resolvedRemoteUrl = cdn.secure_url;
           if (cdn.viaImgbbCutoff) cutoffDiverted = true;
         } else {
-          const localUrl = await saveLocalAsset(finalUrl, 'sets', `${req.user._id}-gen`);
-          if (localUrl) {
-            finalUrl = localUrl;
-            finalHighRes = localUrl;
-            resolvedRemoteUrl = localUrl;
+          const imgbbUrl = await uploadBufferToImgbbFallback(finalUrl, 'edited').catch(() => null);
+          if (imgbbUrl?.secure_url) {
+            finalUrl = imgbbUrl.secure_url;
+            finalHighRes = imgbbUrl.secure_url;
+            resolvedRemoteUrl = imgbbUrl.secure_url;
+          } else {
+            const localUrl = await saveLocalAsset(finalUrl, 'sets', `${req.user._id}-gen`);
+            if (localUrl) {
+              finalUrl = localUrl;
+              finalHighRes = localUrl;
+              resolvedRemoteUrl = localUrl;
+            }
           }
         }
       } catch (uploadErr) {
@@ -9774,6 +9839,11 @@ app.put('/api/admin/users/:id', requireAdmin, async (req, res) => {
     if (typeof body.creditsLocked === 'boolean') patch.creditsLocked = body.creditsLocked;
     if (typeof body.watermarkAccess === 'boolean') patch.watermarkAccess = body.watermarkAccess;
     if (Array.isArray(body.allowedTabs)) patch.allowedTabs = body.allowedTabs;
+    if (body.featureControls === null) {
+      patch.featureControls = null;
+    } else if (body.featureControls && typeof body.featureControls === 'object') {
+      patch.featureControls = normalizeFeatureControls(body.featureControls);
+    }
     if (typeof body.planExpiresAt === 'number') patch.planExpiresAt = body.planExpiresAt;
     if (typeof body.creditOwnerId === 'string') {
       const targetOwnerId = body.creditOwnerId.trim();
@@ -10334,6 +10404,8 @@ const indexPath = path.join(dist, 'index.html');
 if (!fsSync.existsSync(indexPath)) {
   console.warn('[boot] dist/index.html not found — serving fallback boot page. Ensure build command includes `npm run build`.');
 }
+
+app.use(express.static(PUBLIC_DIR, { maxAge: '7d' }));
 
 app.use(express.static(dist, {
   maxAge: '1d',

@@ -133,7 +133,7 @@ export default function About() {
       {/* Main Content */}
       <main className="mx-auto max-w-5xl px-4 sm:px-6 py-12 sm:py-16">
         {/* Hero Section */}
-        <div className="stagger-item text-center space-y-3">
+        <div id="background" className="stagger-item text-center space-y-3 scroll-mt-24">
           <p className={`text-xs font-semibold ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
             Engineering & background
           </p>

@@ -183,6 +183,12 @@ export type PhotoshootOffer = {
   queriedAt?: number;
 };
 
+export type CursorSettings = {
+  cursorSize: number;
+  followSpeed: number;
+  enabled: boolean;
+};
+
 export type User = {
   id: string;
   email: string;
@@ -210,6 +216,7 @@ export type User = {
   photoshootOffer?: PhotoshootOffer | null;
   watermarkAccess?: boolean;
   allowedTabs?: string[];
+  featureControls?: FeatureControls | null;
   notifyEmail?: string;
   features?: {
     hd2k?: boolean;
@@ -386,6 +393,7 @@ export type AdminUser = {
   photoshootOffer?: PhotoshootOffer | null;
   watermarkAccess?: boolean;
   allowedTabs?: string[];
+  featureControls?: FeatureControls | null;
   notifyEmail?: string;
   features?: {
     hd2k?: boolean;
@@ -929,10 +937,15 @@ export const api = {
       json({ ids, folder })
     ),
 
+  /* cursor settings */
+  getCursorSettings: () => request<CursorSettings>('/api/cursor-settings'),
+  updateCursorSettings: (body: CursorSettings) =>
+    request<CursorSettings>('/api/cursor-settings', { ...json(body), method: 'PUT' }),
+
   /* admin user management */
   adminUsers: () => request<{ items: AdminUser[]; total: number }>('/api/admin/users'),
-  adminSaveUser: (id: string, body: Partial<AdminUser>) =>
-    request<{ ok: boolean; user: AdminUser }>(`/api/admin/users/${id}`, json(body)),
+  adminSaveUser: (id: string, body: Partial<AdminUser> & { featureControls?: FeatureControls | null }) =>
+    request<{ ok: boolean; user: AdminUser }>(`/api/admin/users/${id}`, { ...json(body), method: 'PUT' }),
   updateUserCredits: (id: string, credits: number) =>
     request<{ ok: boolean; id: string; credits: number }>(`/api/admin/users/${id}/credits`, json({ credits })),
   toggleUserLock: (id: string) =>
