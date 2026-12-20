@@ -582,8 +582,9 @@ async function request<T>(url: string, init?: RequestInit, retries = 4): Promise
   const method = (init?.method || 'GET').toUpperCase();
   const isHeavyEndpoint = url.includes('/generate') || url.includes('/generations') || url.includes('/upload') || url.includes('/job');
   const timeoutMs = isHeavyEndpoint ? 90000 : 35000;
-  // Never auto-retry non-idempotent mutations (POST/PUT/PATCH/DELETE)
-  const effectiveRetries = method !== 'GET' && method !== 'HEAD' ? 0 : retries;
+  // Never auto-retry non-idempotent mutations (POST/PUT/PATCH/DELETE), except idempotent auth login during Render wake-up
+  const isRetryableAuth = url.includes('/api/auth/login') || url.includes('/api/auth/me');
+  const effectiveRetries = method !== 'GET' && method !== 'HEAD' ? (isRetryableAuth ? 2 : 0) : retries;
 
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= effectiveRetries; attempt++) {

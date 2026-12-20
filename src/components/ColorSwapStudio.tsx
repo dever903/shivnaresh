@@ -404,8 +404,8 @@ export default function ColorSwapStudio({
   onRefreshGenerations,
   setError,
 }: ColorSwapStudioProps) {
-  // Navigation sub-tabs: Swap vs Canva Paint Studio vs Palette/Eyedropper
-  const [subTab, setSubTab] = useState<'swap' | 'paint' | 'palette'>('swap');
+  // Default straight to Canva Paint & Clone Studio (Color Swap & Palette tabs removed)
+  const [subTab, setSubTab] = useState<'swap' | 'paint' | 'palette'>('paint');
 
   // Source selection filter
   const [filterFolder, setFilterFolder] = useState<'all' | 'ready' | 'edited' | 'generated' | 'uploads'>('all');
@@ -1857,70 +1857,21 @@ export default function ColorSwapStudio({
           </div>
         </div>
 
-        {/* Sub-Tabs: Swap vs Paint vs Palette */}
+        {/* Canva Paint & Clone Studio */}
         <div className={`inline-flex rounded-xl p-1.5 border flex-wrap gap-1.5 ${isLight ? 'border-[#C9A468]/35 bg-[#263B32] shadow-sm' : 'border-zinc-800 bg-zinc-900/80'}`}>
-          <button
-            type="button"
-            onClick={() => setSubTab('swap')}
-            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${subTab === 'swap'
-              ? isLight
-                ? 'border-[#C9A468] bg-[#1E3028] text-[#F5F0E7] font-bold shadow-sm'
-                : 'border-[#e5373f] bg-[#e5373f] text-white font-bold shadow-md'
-              : isLight
-                ? 'border-[#C9A468]/25 bg-transparent text-[#D5CFC4] hover:border-[#C9A468]/60 hover:bg-[#1E3028]/60 hover:text-[#F5F0E7]'
-                : 'border-white/10 text-zinc-400 hover:border-white/25 hover:text-white'
-              }`}
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span> Color Swap</span>
-          </button>
           <button
             type="button"
             onClick={() => {
               setSubTab('paint');
-              const hasValidRecolor = previewCanvasRef.current && hasRecoloredPreview && previewCanvasRef.current.width > 300;
-              if (hasValidRecolor) {
-                try {
-                  handleOpenInPaintStudio(previewCanvasRef.current!.toDataURL('image/png'), activeImage?.title || 'Studio Garment');
-                } catch {
-                  if (activeImage) handleOpenInPaintStudio(resolveImageUrl(activeImage.url), activeImage.title);
-                }
-              } else if (activeImage) {
-                handleOpenInPaintStudio(resolveImageUrl(activeImage.url), activeImage.title);
-              }
+              if (activeImage) handleOpenInPaintStudio(resolveImageUrl(activeImage.url), activeImage.title);
             }}
-            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${subTab === 'paint'
-              ? isLight
-                ? 'border-[#C9A468] bg-[#1E3028] text-[#F5F0E7] font-bold shadow-sm'
-                : 'border-[#e5373f] bg-[#e5373f] text-white font-bold shadow-md'
-              : isLight
-                ? 'border-[#C9A468]/25 bg-transparent text-[#D5CFC4] hover:border-[#C9A468]/60 hover:bg-[#1E3028]/60 hover:text-[#F5F0E7]'
-                : 'border-white/10 text-zinc-400 hover:border-white/25 hover:text-white'
+            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${isLight
+              ? 'border-[#C9A468] bg-[#1E3028] text-[#F5F0E7] font-bold shadow-sm'
+              : 'border-[#2563EB] bg-[#2563EB] text-white font-bold shadow-md'
               }`}
           >
             <Paintbrush className="w-3.5 h-3.5" />
-            <span> Canva Paint & Clone Studio</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSubTab('palette');
-              if (!fabricRefImage && activeImage) {
-                setFabricRefImage(resolveImageUrl(activeImage.url));
-                setFabricRefTitle(activeImage.title || 'Studio Garment');
-              }
-            }}
-            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${subTab === 'palette'
-              ? isLight
-                ? 'border-[#C9A468] bg-[#1E3028] text-[#F5F0E7] font-bold shadow-sm'
-                : 'border-[#e5373f] bg-[#e5373f] text-white font-bold shadow-md'
-              : isLight
-                ? 'border-[#C9A468]/25 bg-transparent text-[#D5CFC4] hover:border-[#C9A468]/60 hover:bg-[#1E3028]/60 hover:text-[#F5F0E7]'
-                : 'border-white/10 text-zinc-400 hover:border-white/25 hover:text-white'
-              }`}
-          >
-            <Pipette className="w-3.5 h-3.5" />
-            <span> Canva Eyedropper & Palette</span>
+            <span>Canva Paint &amp; Clone Studio</span>
           </button>
         </div>
       </div>

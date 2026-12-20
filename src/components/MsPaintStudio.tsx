@@ -1604,6 +1604,54 @@ export const MsPaintStudio: React.FC<MsPaintStudioProps> = ({
               <Pipette className="w-4 h-4" />
               <span className="text-[9px]">Color Picker</span>
             </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                if (typeof window !== 'undefined' && 'EyeDropper' in window) {
+                  try {
+                    const res = await new (window as any).EyeDropper().open();
+                    if (res?.sRGBHex) setColor1(res.sRGBHex);
+                  } catch { /* user cancelled */ }
+                } else {
+                  setActiveTool('eyedropper');
+                }
+              }}
+              className={`p-2 rounded-lg text-xs font-semibold flex flex-col items-center gap-0.5 transition cursor-pointer ${isLight ? 'bg-gray-100 hover:bg-gray-200 text-gray-800' : 'bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300'}`}
+              title="Desktop Eyedropper: Pick any color from screen (scroll wheel zooms while Color Picker is active)."
+            >
+              <Pipette className="w-4 h-4 text-sky-400" />
+              <span className="text-[9px]">Desktop</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const canvas = baseCanvasRef.current;
+                if (!canvas) return;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                if (!ctx) return;
+                try {
+                  const cx = Math.floor(canvas.width / 2);
+                  const cy = Math.floor(canvas.height / 2);
+                  const r = Math.max(8, Math.floor(Math.min(canvas.width, canvas.height) * 0.08));
+                  const data = ctx.getImageData(Math.max(0, cx - r), Math.max(0, cy - r), Math.min(canvas.width, r * 2), Math.min(canvas.height, r * 2)).data;
+                  let rs = 0, gs = 0, bs = 0, n = 0;
+                  for (let i = 0; i < data.length; i += 16) {
+                    if (data[i + 3] > 200) { rs += data[i]; gs += data[i + 1]; bs += data[i + 2]; n++; }
+                  }
+                  if (n > 0) {
+                    const hex = '#' + [rs / n, gs / n, bs / n].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+                    setColor1(hex);
+                  }
+                } catch { /* tainted canvas */ }
+              }}
+              className={`p-2 rounded-lg text-xs font-semibold flex flex-col items-center gap-0.5 transition cursor-pointer ${isLight ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900' : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300'}`}
+              title="Auto Detect garment color from center of active image"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span className="text-[9px]">Auto Detect</span>
+            </button>
           </div>
 
           {/* 2. BRUSHES DROPDOWN (3x3 Grid of 9 Brushes with Classic Icons) */}
@@ -2081,7 +2129,7 @@ export const MsPaintStudio: React.FC<MsPaintStudioProps> = ({
         <div
           ref={canvasContainerRef}
           onWheel={(e) => {
-            if (e.ctrlKey || e.metaKey) {
+            if (e.ctrlKey || e.metaKey || activeTool === 'eyedropper') {
               e.preventDefault();
               const delta = e.deltaY < 0 ? 0.08 : -0.08;
               setZoomLevel((z) => Math.min(4, Math.max(0.15, Number((z + delta).toFixed(2)))));
