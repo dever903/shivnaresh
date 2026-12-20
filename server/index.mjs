@@ -1,5 +1,5 @@
 /**
- * Shiv-Naresh · studio backend
+ * Shutterbug · studio backend
  * - accounts (email + password / Google) backed by MongoDB, file store fallback
  * - keeps the render provider's API key server-side (never shipped to the browser)
  * - receives uploads, forwards jobs upstream and caches finished outputs locally
@@ -172,7 +172,7 @@ const SEED_STATE = {
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || '',
   resendApiKey: process.env.RESEND_API_KEY || '',
-  resendFromEmail: process.env.RESEND_FROM_EMAIL || 'Shiv-Naresh AI Studio <onboarding@resend.dev>',
+  resendFromEmail: process.env.RESEND_FROM_EMAIL || 'Shutterbug AI Studio <onboarding@resend.dev>',
   admin2faEnabled: false,
   developerImageUrl: '',
   seasons: ['Summer', 'Winter'],
@@ -265,13 +265,33 @@ const DEFAULTS = {
   cloudinaryApiSecret: '',
   /* resend email service */
   resendApiKey: '',
-  resendFromEmail: 'Shiv-Naresh AI Studio <onboarding@resend.dev>',
+  resendFromEmail: 'Shutterbug AI Studio <onboarding@resend.dev>',
   /* admin 2FA toggle (disabled by default) */
   admin2faEnabled: false,
   /* about section developer profile image */
   developerImageUrl: '',
   /* studio model category display order */
   categoryOrder: [],
+  /* feature & My Set sub-tab visibility controls */
+  featureControls: {
+    mySetTabs: {
+      generated: true,
+      edited: true,
+      ready: true,
+      sets: true,
+      tempUploads: true,
+      bin: true,
+    },
+    features: {
+      hdLogo: true,
+      eraser: true,
+      aiDesc: true,
+      crop: true,
+      dropLink: true,
+      colorSwap: true,
+      angleMemory: true,
+    },
+  },
 };
 
 const readJson = async (file, fallback) => {
@@ -2025,6 +2045,44 @@ const normalizeHeaderLinks = (raw) => {
   return out;
 };
 
+const DEFAULT_FEATURE_CONTROLS = {
+  mySetTabs: {
+    generated: true,
+    edited: true,
+    ready: true,
+    sets: true,
+    tempUploads: true,
+    bin: true,
+  },
+  features: {
+    hdLogo: true,
+    eraser: true,
+    aiDesc: true,
+    crop: true,
+    dropLink: true,
+    colorSwap: true,
+    angleMemory: true,
+  },
+};
+
+const normalizeFeatureControls = (raw, fallback = DEFAULT_FEATURE_CONTROLS) => {
+  const baseTabs = { ...DEFAULT_FEATURE_CONTROLS.mySetTabs, ...(fallback?.mySetTabs || {}) };
+  const baseFeatures = { ...DEFAULT_FEATURE_CONTROLS.features, ...(fallback?.features || {}) };
+  if (raw && typeof raw === 'object') {
+    if (raw.mySetTabs && typeof raw.mySetTabs === 'object') {
+      for (const k of Object.keys(DEFAULT_FEATURE_CONTROLS.mySetTabs)) {
+        if (k in raw.mySetTabs) baseTabs[k] = Boolean(raw.mySetTabs[k]);
+      }
+    }
+    if (raw.features && typeof raw.features === 'object') {
+      for (const k of Object.keys(DEFAULT_FEATURE_CONTROLS.features)) {
+        if (k in raw.features) baseFeatures[k] = Boolean(raw.features[k]);
+      }
+    }
+  }
+  return { mySetTabs: baseTabs, features: baseFeatures };
+};
+
 app.get('/api/studio', async (_req, res) => {
   const s = await readState();
   res.json({
@@ -2035,6 +2093,7 @@ app.get('/api/studio', async (_req, res) => {
     generationMode: s.generationMode,
     defaultMode: s.defaultMode,
     headerLinks: normalizeHeaderLinks(s.headerLinks),
+    featureControls: normalizeFeatureControls(s.featureControls),
   });
 });
 
@@ -2185,12 +2244,13 @@ app.get('/api/admin/settings', requireAdmin, async (_req, res) => {
     cloudinaryApiSecretSet: Boolean(s.cloudinaryApiSecret || process.env.CLOUDINARY_API_SECRET),
     resendApiKeySet: Boolean(s.resendApiKey || process.env.RESEND_API_KEY || RESEND_DEFAULT_KEY),
     resendApiKeyMasked: mask(s.resendApiKey || process.env.RESEND_API_KEY || RESEND_DEFAULT_KEY),
-    resendFromEmail: s.resendFromEmail || process.env.RESEND_FROM || 'Shiv-Naresh AI Studio <onboarding@resend.dev>',
+    resendFromEmail: s.resendFromEmail || process.env.RESEND_FROM || 'Shutterbug AI Studio <onboarding@resend.dev>',
     brevoApiKeySet: Boolean(s.brevoApiKey || process.env.BREVO_API_KEY || getDefaultBrevoKey()),
     brevoApiKeyMasked: mask(s.brevoApiKey || process.env.BREVO_API_KEY || getDefaultBrevoKey()),
     admin2faEnabled: Boolean(s.admin2faEnabled),
     developerImageUrl: s.developerImageUrl || '',
     headerLinks: normalizeHeaderLinks(s.headerLinks),
+    featureControls: normalizeFeatureControls(s.featureControls),
     plans: { ...DEFAULT_PLANS, ...(s.plans || {}) },
   });
 });
@@ -2238,7 +2298,7 @@ app.post('/api/admin/test-email', auth.attachUser, auth.requireUser, async (req,
     email: 'jaatshab11223315@gmail.com',
     otp: testOtp,
     title: 'Brevo Delivery Test OTP',
-    purpose: 'This is a live test email dispatched directly from your Shiv-Naresh AI Studio to verify deliverability.',
+    purpose: 'This is a live test email dispatched directly from your Shutterbug AI Studio to verify deliverability.',
   });
   res.json({
     ok: sendRes.ok,
@@ -2262,7 +2322,7 @@ app.get('/api/developer-profile', async (_req, res) => {
     email: dp.email || 'lpawankumar015221684@gmail.com',
     mobile: dp.mobile || '6398743132',
     avatar: dp.avatar || s.developerImageUrl || '',
-    bio: dp.bio || 'Pawan Kumar is a software engineer and AI researcher currently in his 3rd year studying B.Sc. Computer Science at ARSD College, University of Delhi. He conceptualized and engineered the Shiv-Naresh AI Virtual Try-On Studio to pioneer next-generation athletic e-commerce in India.',
+    bio: dp.bio || 'Pawan Kumar is a software engineer and AI researcher currently in his 3rd year studying B.Sc. Computer Science at ARSD College, University of Delhi. He conceptualized and engineered the Shutterbug AI Virtual Try-On Studio to pioneer next-generation athletic e-commerce in India.',
   });
 });
 
@@ -2315,7 +2375,7 @@ app.put('/api/admin/developer-profile', requireAdmin, async (req, res) => {
   res.json({ ok: true, profile: updatedProfile });
 });
 
-app.put('/api/admin/settings', requireAdmin, async (req, res) => {
+async function handleUpdateAdminSettings(req, res) {
   const body = req.body || {};
   const patch = {
     ...('defaultPrompt' in body ? { defaultPrompt: String(body.defaultPrompt) } : {}),
@@ -2329,6 +2389,10 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     ...('descriptionPrompt' in body ? { descriptionPrompt: String(body.descriptionPrompt) } : {}),
     ...(body.headerLinks && typeof body.headerLinks === 'object' ? { headerLinks: normalizeHeaderLinks(body.headerLinks) } : {}),
   };
+  if (body.featureControls && typeof body.featureControls === 'object') {
+    const cur = await readState();
+    patch.featureControls = normalizeFeatureControls(body.featureControls, cur.featureControls);
+  }
   if (typeof body.googleApiKey === 'string' && body.googleApiKey.trim() && !body.googleApiKey.includes('•')) {
     patch.googleApiKey = body.googleApiKey.trim();
   }
@@ -2400,8 +2464,12 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     mongoSet: Boolean(next.mongoUri || process.env.MONGODB_URI),
     mongoMasked: maskUri(next.mongoUri),
     storage: (await auth.storage()) ? 'mongodb' : 'local',
+    featureControls: normalizeFeatureControls(next.featureControls),
   });
-});
+}
+
+app.put('/api/admin/settings', requireAdmin, handleUpdateAdminSettings);
+app.patch('/api/admin/settings', requireAdmin, handleUpdateAdminSettings);
 
 /* ---------------------------------------------------- AI Product Description Studio */
 app.post('/api/gemini-relay', async (req, res) => {
@@ -2733,7 +2801,7 @@ const AI_ASSIST_SYSTEM_PROMPTS = {
   'b2b-pitch': `You are a sportswear B2B sales director for team kits & institutional orders. Write a persuasive, ready-to-send B2B WhatsApp/Email quotation pitch highlighting customization, sublimation durability, bulk sizing (S-3XL), and turnaround readiness. Keep it crisp and professional.`,
   'outfit-stylist': `You are a professional sportswear stylist. Based on the uploaded garment/notes, suggest 3 complete kit combinations (top, bottom, socks/footwear, and accent color hex codes) plus camera/lighting directions for a high-converting catalog photoshoot.`,
   'social-copy': `You are a D2C sportswear growth marketer. Create: 1) Three punchy Instagram Reels hooks, 2) Two high-converting ad captions with CTA, and 3) 12 targeted sportswear hashtags. Keep it clean and directly usable.`,
-  'custom': `You are a versatile, intelligent AI assistant built into Shiv-Naresh Studio. You can answer ANY question on any topic (live sports scores, current news, coding, business, math, writing, or general knowledge) as well as Shiv-Naresh sportswear, custom team kits, fabric specs, and studio workflows. Never refuse a general question or claim you only answer sportswear questions.`,
+  'custom': `You are a versatile, intelligent AI assistant built into Shutterbug Studio. You can answer ANY question on any topic (live sports scores, current news, coding, business, math, writing, or general knowledge) as well as sportswear, custom team kits, fabric specs, and studio workflows. Never refuse a general question or claim you only answer sportswear questions.`,
 };
 
 app.post('/api/ai/assist', auth.requireUser, async (req, res) => {
@@ -4133,52 +4201,200 @@ app.get('/api/uploads', async (req, res) => {
   }
 });
 
-app.delete('/api/uploads/:id', auth.requireUser, async (req, res) => {
-  try {
-    let file = String(req.params.id || '').trim();
-    try { file = decodeURIComponent(file).trim(); } catch { }
-    if (!file || file.includes('..')) {
-      return res.status(400).json({ error: 'bad_id', message: 'Invalid file name.' });
-    }
-    const isSafeFilename = !file.includes('/') && !file.includes('\\');
-    const now = Date.now();
-    const deletedBy = req.user?.email || String(req.user?._id || 'user');
-    const db = await getMongoDb().catch(() => null);
-    if (db) {
-      const orFilters = [{ id: file }, { url: file }, { remoteUrl: file }];
-      if (/^[0-9a-fA-F]{24}$/.test(file)) {
-        try {
-          const { ObjectId } = await import('mongodb');
-          orFilters.push({ _id: new ObjectId(file) });
-        } catch { }
-      }
-      const resUpd = await db.collection('user_uploads').updateMany(
-        { $or: orFilters },
-        { $set: { deleted: true, deletedAt: now, deletedBy } }
-      );
-      if (resUpd.matchedCount === 0 && isSafeFilename) {
+async function findUploadFilter(rawId) {
+  let file = String(rawId || '').trim();
+  try { file = decodeURIComponent(file).trim(); } catch { }
+  if (!file || file.includes('..')) return { file: '', orFilters: [], isSafeFilename: false };
+  const isSafeFilename = !file.includes('/') && !file.includes('\\');
+  const orFilters = [{ id: file }, { url: file }, { remoteUrl: file }];
+  if (/^[0-9a-fA-F]{24}$/.test(file)) {
+    try { orFilters.push({ _id: new ObjectId(file) }); } catch { }
+  }
+  return { file, orFilters, isSafeFilename };
+}
+
+function userOwnsUpload(doc, reqUser, admin) {
+  if (admin) return true;
+  if (!doc || !reqUser) return false;
+  const uid = String(reqUser._id || reqUser.id || '');
+  const uEmail = String(reqUser.email || '').toLowerCase().trim();
+  const docUid = String(doc.userId || '');
+  const docEmail = String(doc.userEmail || '').toLowerCase().trim();
+  return Boolean((uid && docUid && docUid === uid) || (uEmail && docEmail && docEmail === uEmail));
+}
+
+async function deleteUploadById(rawId, { db, reqUser, admin, permanent = false }) {
+  const { file, orFilters, isSafeFilename } = await findUploadFilter(rawId);
+  if (!file) return { status: 400, error: 'bad_id', message: 'Invalid file name.' };
+
+  const now = Date.now();
+  const deletedBy = reqUser?.email || String(reqUser?._id || 'user');
+  if (db) {
+    const docs = await db.collection('user_uploads').find({ $or: orFilters }).toArray().catch(() => []);
+    if (docs.length === 0) {
+      if (!admin) return { status: 404, error: 'not_found', message: 'Upload not found.' };
+      if (!permanent && isSafeFilename) {
         await db.collection('user_uploads').updateOne(
           { id: file },
           { $set: { id: file, deleted: true, deletedAt: now, deletedBy } },
           { upsert: true }
         );
       }
-    }
-    if (isSafeFilename) {
-      const target = path.join(UPLOADS, file);
-      await fs.unlink(target).catch(() => { });
-    }
-    /* also remove from hosted.json */
-    try {
-      const hosted = await readHosted();
-      if (hosted.uploads?.[file]) {
-        delete hosted.uploads[file];
-        await saveHosted(hosted);
+    } else {
+      for (const d of docs) {
+        if (!userOwnsUpload(d, reqUser, admin)) {
+          return { status: 403, error: 'forbidden', message: 'You do not have permission to delete this upload.' };
+        }
       }
-    } catch { /* non-fatal */ }
-    res.json({ ok: true, deleted: file, inBin: true });
+      if (permanent) {
+        await Promise.allSettled(docs.map((d) => (d.remoteUrl ? destroyCloudinaryByUrl(d.remoteUrl) : Promise.resolve())));
+        await db.collection('user_uploads').deleteMany({ _id: { $in: docs.map((d) => d._id) } });
+      } else {
+        await db.collection('user_uploads').updateMany(
+          { _id: { $in: docs.map((d) => d._id) } },
+          { $set: { deleted: true, deletedAt: now, deletedBy } }
+        );
+      }
+    }
+  } else if (!admin) {
+    return { status: 503, error: 'db_unavailable', message: 'Database unavailable.' };
+  }
+
+  if (isSafeFilename) {
+    await fs.unlink(path.join(UPLOADS, file)).catch(() => { });
+  }
+  try {
+    const hosted = await readHosted();
+    if (hosted.uploads?.[file]) {
+      delete hosted.uploads[file];
+      await saveHosted(hosted);
+    }
+  } catch { /* non-fatal */ }
+  return { status: 200, ok: true, deleted: file, permanent, inBin: !permanent };
+}
+
+app.delete('/api/uploads/:id', auth.requireUser, async (req, res) => {
+  try {
+    const admin = (await isAdmin(req)) || req.user?.isAdmin || req.user?.role === 'admin';
+    const permanent = req.query?.permanent === 'true' || req.body?.permanent === true;
+    const db = await getMongoDb().catch(() => null);
+    const result = await deleteUploadById(req.params.id, { db, reqUser: req.user, admin, permanent });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, message: result.message });
+    }
+    res.json({ ok: true, deleted: result.deleted, permanent: result.permanent, inBin: result.inBin });
   } catch (error) {
     res.status(500).json({ error: 'delete_failed', message: String(error.message || error) });
+  }
+});
+
+app.post('/api/uploads/batch-delete', auth.requireUser, async (req, res) => {
+  try {
+    const { ids, permanent = false } = req.body || {};
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50) {
+      return res.status(400).json({ error: 'invalid_ids', message: 'ids must be an array of 1 to 50 items.' });
+    }
+    const admin = (await isAdmin(req)) || req.user?.isAdmin || req.user?.role === 'admin';
+    const db = await getMongoDb().catch(() => null);
+    const deleted = [];
+    const failed = [];
+    for (const id of ids) {
+      const r = await deleteUploadById(id, { db, reqUser: req.user, admin, permanent: Boolean(permanent) });
+      if (r.ok) deleted.push(r.deleted);
+      else failed.push({ id, error: r.error, message: r.message });
+    }
+    res.json({ ok: true, deleted, failed, count: deleted.length, permanent: Boolean(permanent) });
+  } catch (error) {
+    res.status(500).json({ error: 'batch_delete_failed', message: String(error.message || error) });
+  }
+});
+
+/* ---------------------------------------------------- Public Drop Link API */
+app.post('/api/share-links', auth.requireUser, async (req, res) => {
+  try {
+    const rawItems = req.body?.items;
+    if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 50) {
+      return res.status(400).json({ error: 'invalid_items', message: 'items must be an array of 1 to 50 entries.' });
+    }
+    const items = [];
+    for (const it of rawItems) {
+      if (!it || typeof it !== 'object') {
+        return res.status(400).json({ error: 'invalid_item', message: 'Each item must be an object with a valid url.' });
+      }
+      const url = String(it.url || '').trim();
+      if (!url || !(/^(https?:\/\/|\/)/i.test(url))) {
+        return res.status(400).json({ error: 'invalid_url', message: 'Each item url must start with http://, https://, or /.' });
+      }
+      items.push({
+        url,
+        ...(it.title !== undefined ? { title: String(it.title).slice(0, 200) } : {}),
+        ...(it.id !== undefined ? { id: String(it.id).slice(0, 120) } : {}),
+      });
+    }
+    const db = await getMongoDb();
+    if (!db) {
+      return res.status(503).json({ error: 'db_unavailable', message: 'Database unavailable.' });
+    }
+    const token = crypto.randomBytes(16).toString('hex');
+    const ownerId = String(req.user._id || req.user.id || '');
+    const ownerEmail = String(req.user.email || '').toLowerCase().trim();
+    const createdAt = Date.now();
+    await db.collection('share_links').insertOne({ token, items, ownerId, ownerEmail, createdAt });
+    res.json({ ok: true, token, sharePath: '/share/' + token, items });
+  } catch (err) {
+    res.status(500).json({ error: 'share_create_failed', message: err.message });
+  }
+});
+
+app.get('/api/share-links/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!/^[a-f0-9]{16,64}$/i.test(token)) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+    const db = await getMongoDb();
+    if (!db) {
+      return res.status(503).json({ error: 'db_unavailable' });
+    }
+    const doc = await db.collection('share_links').findOne(
+      { token },
+      { projection: { _id: 0, token: 1, items: 1, createdAt: 1 } }
+    );
+    if (!doc) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json({ token: doc.token, items: doc.items || [], createdAt: doc.createdAt });
+  } catch (err) {
+    res.status(500).json({ error: 'share_fetch_failed', message: err.message });
+  }
+});
+
+app.delete('/api/share-links/:token', auth.requireUser, async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!/^[a-f0-9]{16,64}$/i.test(token)) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+    const db = await getMongoDb();
+    if (!db) {
+      return res.status(503).json({ error: 'db_unavailable' });
+    }
+    const doc = await db.collection('share_links').findOne({ token });
+    if (!doc) {
+      return res.status(404).json({ error: 'not_found' });
+    }
+    const admin = (await isAdmin(req)) || req.user?.isAdmin || req.user?.role === 'admin';
+    const uid = String(req.user._id || req.user.id || '');
+    const uEmail = String(req.user.email || '').toLowerCase().trim();
+    const isOwner = Boolean((uid && doc.ownerId === uid) || (uEmail && doc.ownerEmail === uEmail));
+    if (!isOwner && !admin) {
+      return res.status(403).json({ error: 'forbidden', message: 'You do not have permission to delete this share link.' });
+    }
+    await db.collection('share_links').deleteOne({ token });
+    res.json({ ok: true, deleted: token });
+  } catch (err) {
+    res.status(500).json({ error: 'share_delete_failed', message: err.message });
   }
 });
 
@@ -4918,10 +5134,15 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
 const recentUserGenerations = new Map();
 
 async function deductUserCredits(user, creditsNeeded, dailyModels = 0) {
-  const userCredits = typeof user?.credits === 'number' ? user.credits : 10;
+  const parentId = user?.creditOwnerId ? String(user.creditOwnerId).trim() : '';
+  const billingUser = (parentId && parentId !== String(user?._id || ''))
+    ? (await auth.findUserById(parentId).catch(() => null)) || user
+    : user;
+  const billingId = billingUser?._id || user?._id;
+  const userCredits = typeof billingUser?.credits === 'number' ? billingUser.credits : 10;
   const db = await getMongoDb().catch(() => null);
-  if (db && user?._id) {
-    const rawId = String(user._id).trim();
+  if (db && billingId) {
+    const rawId = String(billingId).trim();
     const idClauses = [{ _id: rawId }, { id: rawId }];
     if (/^[0-9a-fA-F]{24}$/.test(rawId)) {
       try { idClauses.push({ _id: new ObjectId(rawId) }); } catch { }
@@ -4936,9 +5157,9 @@ async function deductUserCredits(user, creditsNeeded, dailyModels = 0) {
       return { ok: false, remainingCredits: userCredits };
     }
     const remainingCredits = typeof updated.credits === 'number' ? updated.credits : Math.max(0, userCredits - creditsNeeded);
-    const nextModelsGenerated = typeof updated.modelsGenerated === 'number' ? updated.modelsGenerated : (Number(user.modelsGenerated) || 0) + 1;
+    const nextModelsGenerated = typeof updated.modelsGenerated === 'number' ? updated.modelsGenerated : (Number(billingUser.modelsGenerated) || 0) + 1;
     const nextDailyModels = typeof updated.dailyModelsUsed === 'number' ? updated.dailyModelsUsed : dailyModels + 1;
-    await auth.patchUser(user._id, {
+    await auth.patchUser(billingId, {
       credits: remainingCredits,
       modelsGenerated: nextModelsGenerated,
       dailyModelsUsed: nextDailyModels,
@@ -4949,10 +5170,10 @@ async function deductUserCredits(user, creditsNeeded, dailyModels = 0) {
     return { ok: false, remainingCredits: userCredits };
   }
   const remainingCredits = Math.max(0, userCredits - creditsNeeded);
-  const nextModelsGenerated = (Number(user?.modelsGenerated) || 0) + 1;
+  const nextModelsGenerated = (Number(billingUser?.modelsGenerated) || 0) + 1;
   const nextDailyModels = dailyModels + 1;
-  if (user?._id) {
-    await auth.patchUser(user._id, {
+  if (billingId) {
+    await auth.patchUser(billingId, {
       credits: remainingCredits,
       modelsGenerated: nextModelsGenerated,
       dailyModelsUsed: nextDailyModels,
@@ -7382,7 +7603,7 @@ app.get('/api/admin/custom-requests/:id/download-zip', requireAdmin, async (req,
     // 1. All text content in one text file
     const textSummary = [
       '================================================================================',
-      'SHIV-NARESH ATELIER - BESPOKE CUSTOM ORDER DETAILS',
+      'SHUTTERBUG ATELIER - BESPOKE CUSTOM ORDER DETAILS',
       '================================================================================',
       `Order ID:          ${reqItem.id}`,
       `Client Email:      ${reqItem.userEmail || 'N/A'}`,
@@ -8037,68 +8258,180 @@ app.get('/api/admin/bin', requireAdmin, async (_req, res) => {
   }
 });
 
+async function restoreBinItem(db, type, id) {
+  if (!id || typeof id !== 'string') return { ok: false, error: 'invalid_id' };
+  if (type === 'request' || type === 'custom_request') {
+    const all = await readCustomRequests();
+    const item = all.find((r) => r.id === id);
+    if (item) {
+      item.deleted = false;
+      delete item.deletedAt;
+      delete item.deletedBy;
+      await writeCustomRequests(all);
+    }
+    if (db) {
+      await db.collection('custom_requests').updateOne({ id }, { $unset: { deleted: '', deletedAt: '', deletedBy: '' } });
+    }
+    cachedCustomRequests = { items: null, time: 0 };
+    return { ok: true, type, id };
+  } else if (type === 'delivery') {
+    const all = await readAdminDeliveries();
+    const item = all.find((d) => d.id === id);
+    if (item) {
+      item.deleted = false;
+      delete item.deletedAt;
+      delete item.deletedBy;
+      await writeAdminDeliveries(all);
+    }
+    if (db) {
+      await db.collection('admin_deliveries').updateOne({ id }, { $unset: { deleted: '', deletedAt: '', deletedBy: '' } });
+    }
+    cachedAdminDeliveries = { items: null, time: 0 };
+    return { ok: true, type, id };
+  } else if (type === 'generation' || type === 'image') {
+    const all = await readGenerations();
+    const item = all.find((g) => g.id === id);
+    if (item) {
+      item.deleted = false;
+      item.isDeleted = false;
+      delete item.deletedAt;
+      delete item.deletedBy;
+      await writeGenerations(all);
+    }
+    if (db) {
+      await db.collection('generations').updateOne(
+        { id },
+        { $unset: { deleted: '', isDeleted: '', deletedAt: '', deletedBy: '' } }
+      );
+    }
+    cachedGenerations = { items: null, time: 0 };
+    return { ok: true, type, id };
+  } else if (type === 'upload' || type === 'user_upload') {
+    if (db) {
+      await db.collection('user_uploads').updateOne(
+        { id },
+        { $unset: { deleted: '', deletedAt: '', deletedBy: '' } }
+      );
+    }
+    return { ok: true, type, id };
+  }
+  return { ok: false, error: 'invalid_type' };
+}
+
+async function deleteBinItemPermanently(db, type, id) {
+  if (!id || typeof id !== 'string') return { ok: false, error: 'invalid_id' };
+  if (type === 'request' || type === 'custom_request') {
+    const all = await readCustomRequests();
+    const target = all.find((r) => r.id === id);
+    if (target?.remoteUrl) await destroyCloudinaryByUrl(target.remoteUrl);
+    if (target?.deliveredImageUrl) await destroyCloudinaryByUrl(target.deliveredImageUrl);
+    const filtered = all.filter((r) => r.id !== id);
+    await writeJson(CUSTOM_REQUESTS_FILE, filtered).catch(() => { });
+    if (db) {
+      const doc = await db.collection('custom_requests').findOne({ id }).catch(() => null);
+      if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
+      if (doc?.deliveredImageUrl) await destroyCloudinaryByUrl(doc.deliveredImageUrl);
+      await db.collection('custom_requests').deleteOne({ id });
+    }
+    cachedCustomRequests = { items: null, time: 0 };
+    return { ok: true, type, id, message: 'Custom request permanently deleted from bin.' };
+  } else if (type === 'delivery') {
+    const all = await readAdminDeliveries();
+    const target = all.find((d) => d.id === id);
+    if (target?.remoteUrl) await destroyCloudinaryByUrl(target.remoteUrl);
+    const filtered = all.filter((d) => d.id !== id);
+    await writeJson(ADMIN_DELIVERIES_FILE, filtered).catch(() => { });
+    if (db) {
+      const doc = await db.collection('admin_deliveries').findOne({ id }).catch(() => null);
+      if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
+      await db.collection('admin_deliveries').deleteOne({ id });
+    }
+    cachedAdminDeliveries = { items: null, time: 0 };
+    return { ok: true, type, id, message: 'Delivery permanently deleted from bin.' };
+  } else if (type === 'generation' || type === 'image') {
+    const idFilter = buildGenerationIdFilter(id);
+    const all = await readGenerations();
+    const target = all.find((g) => g.id === id || g.jobId === id);
+    if (target) await cleanupGenerationMedia(target, db);
+    const filtered = all.filter((g) => g.id !== id && g.jobId !== id);
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => { });
+    if (db) {
+      const doc = await db.collection('generations').findOne(idFilter).catch(() => null);
+      if (doc) await cleanupGenerationMedia(doc, db);
+      await db.collection('generations').deleteOne(idFilter);
+    }
+    cachedGenerations = { items: null, time: 0 };
+    return { ok: true, type, id, message: 'Generation permanently deleted from bin.' };
+  } else if (type === 'upload' || type === 'user_upload') {
+    if (db) {
+      const doc = await db.collection('user_uploads').findOne({ id }).catch(() => null);
+      if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
+      await db.collection('user_uploads').deleteOne({ id });
+    }
+    if (id && !id.includes('..') && !id.includes('/') && !id.includes('\\')) {
+      await fs.unlink(path.join(UPLOADS, id)).catch(() => { });
+    }
+    try {
+      const hosted = await readHosted();
+      if (hosted.uploads?.[id]) {
+        delete hosted.uploads[id];
+        await saveHosted(hosted);
+      }
+    } catch { }
+    return { ok: true, type, id, message: 'Upload permanently deleted from bin.' };
+  }
+  return { ok: false, error: 'invalid_type' };
+}
+
 app.post('/api/admin/bin/restore', requireAdmin, async (req, res) => {
   try {
     const { type, id } = req.body || {};
     const db = await getMongoDb();
-    if (type === 'request' || type === 'custom_request') {
-      const all = await readCustomRequests();
-      const item = all.find((r) => r.id === id);
-      if (item) {
-        item.deleted = false;
-        delete item.deletedAt;
-        delete item.deletedBy;
-        await writeCustomRequests(all);
-      }
-      if (db) {
-        await db.collection('custom_requests').updateOne({ id }, { $unset: { deleted: '', deletedAt: '', deletedBy: '' } });
-      }
-      cachedCustomRequests = { items: null, time: 0 };
-      return res.json({ ok: true, id });
-    } else if (type === 'delivery') {
-      const all = await readAdminDeliveries();
-      const item = all.find((d) => d.id === id);
-      if (item) {
-        item.deleted = false;
-        delete item.deletedAt;
-        delete item.deletedBy;
-        await writeAdminDeliveries(all);
-      }
-      if (db) {
-        await db.collection('admin_deliveries').updateOne({ id }, { $unset: { deleted: '', deletedAt: '', deletedBy: '' } });
-      }
-      cachedAdminDeliveries = { items: null, time: 0 };
-      return res.json({ ok: true, id });
-    } else if (type === 'generation' || type === 'image') {
-      const all = await readGenerations();
-      const item = all.find((g) => g.id === id);
-      if (item) {
-        item.deleted = false;
-        item.isDeleted = false;
-        delete item.deletedAt;
-        delete item.deletedBy;
-        await writeGenerations(all);
-      }
-      if (db) {
-        await db.collection('generations').updateOne(
-          { id },
-          { $unset: { deleted: '', isDeleted: '', deletedAt: '', deletedBy: '' } }
-        );
-      }
-      cachedGenerations = { items: null, time: 0 };
-      return res.json({ ok: true, id });
-    } else if (type === 'upload' || type === 'user_upload') {
-      if (db) {
-        await db.collection('user_uploads').updateOne(
-          { id },
-          { $unset: { deleted: '', deletedAt: '', deletedBy: '' } }
-        );
-      }
-      return res.json({ ok: true, id });
-    }
-    res.status(400).json({ error: 'invalid_type' });
+    const r = await restoreBinItem(db, type, id);
+    if (!r.ok) return res.status(400).json({ error: r.error });
+    res.json({ ok: true, id });
   } catch (err) {
     res.status(500).json({ error: 'restore_failed', message: err.message });
+  }
+});
+
+app.post('/api/admin/bin/batch-restore', requireAdmin, async (req, res) => {
+  try {
+    const { items } = req.body || {};
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      return res.status(400).json({ error: 'invalid_items', message: 'items must be an array of 1 to 50 { type, id } entries.' });
+    }
+    const db = await getMongoDb();
+    const restored = [];
+    const failed = [];
+    for (const it of items) {
+      const r = await restoreBinItem(db, it?.type, it?.id);
+      if (r.ok) restored.push({ type: it.type, id: it.id });
+      else failed.push({ type: it?.type, id: it?.id, error: r.error });
+    }
+    res.json({ ok: true, restored, failed, count: restored.length });
+  } catch (err) {
+    res.status(500).json({ error: 'batch_restore_failed', message: err.message });
+  }
+});
+
+app.post('/api/admin/bin/batch-delete', requireAdmin, async (req, res) => {
+  try {
+    const { items } = req.body || {};
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      return res.status(400).json({ error: 'invalid_items', message: 'items must be an array of 1 to 50 { type, id } entries.' });
+    }
+    const db = await getMongoDb();
+    const deleted = [];
+    const failed = [];
+    for (const it of items) {
+      const r = await deleteBinItemPermanently(db, it?.type, it?.id);
+      if (r.ok) deleted.push({ type: it.type, id: it.id });
+      else failed.push({ type: it?.type, id: it?.id, error: r.error });
+    }
+    res.json({ ok: true, deleted, failed, count: deleted.length });
+  } catch (err) {
+    res.status(500).json({ error: 'batch_delete_failed', message: err.message });
   }
 });
 
@@ -8106,69 +8439,140 @@ app.delete('/api/admin/bin/:type/:id', requireAdmin, async (req, res) => {
   try {
     const { type, id } = req.params;
     const db = await getMongoDb();
-    if (type === 'request' || type === 'custom_request') {
-      const all = await readCustomRequests();
-      const target = all.find((r) => r.id === id);
-      if (target?.remoteUrl) await destroyCloudinaryByUrl(target.remoteUrl);
-      if (target?.deliveredImageUrl) await destroyCloudinaryByUrl(target.deliveredImageUrl);
-      const filtered = all.filter((r) => r.id !== id);
-      await writeJson(CUSTOM_REQUESTS_FILE, filtered).catch(() => { });
-      if (db) {
-        const doc = await db.collection('custom_requests').findOne({ id }).catch(() => null);
-        if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
-        if (doc?.deliveredImageUrl) await destroyCloudinaryByUrl(doc.deliveredImageUrl);
-        await db.collection('custom_requests').deleteOne({ id });
-      }
-      cachedCustomRequests = { items: null, time: 0 };
-      return res.json({ ok: true, message: 'Custom request permanently deleted from bin.' });
-    } else if (type === 'delivery') {
-      const all = await readAdminDeliveries();
-      const target = all.find((d) => d.id === id);
-      if (target?.remoteUrl) await destroyCloudinaryByUrl(target.remoteUrl);
-      const filtered = all.filter((d) => d.id !== id);
-      await writeJson(ADMIN_DELIVERIES_FILE, filtered).catch(() => { });
-      if (db) {
-        const doc = await db.collection('admin_deliveries').findOne({ id }).catch(() => null);
-        if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
-        await db.collection('admin_deliveries').deleteOne({ id });
-      }
-      cachedAdminDeliveries = { items: null, time: 0 };
-      return res.json({ ok: true, message: 'Delivery permanently deleted from bin.' });
-    } else if (type === 'generation' || type === 'image') {
-      const idFilter = buildGenerationIdFilter(id);
-      const all = await readGenerations();
-      const target = all.find((g) => g.id === id || g.jobId === id);
-      if (target) await cleanupGenerationMedia(target, db);
-      const filtered = all.filter((g) => g.id !== id && g.jobId !== id);
-      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => { });
-      if (db) {
-        const doc = await db.collection('generations').findOne(idFilter).catch(() => null);
-        if (doc) await cleanupGenerationMedia(doc, db);
-        await db.collection('generations').deleteOne(idFilter);
-      }
-      cachedGenerations = { items: null, time: 0 };
-      return res.json({ ok: true, message: 'Generation permanently deleted from bin.' });
-    } else if (type === 'upload' || type === 'user_upload') {
-      if (db) {
-        const doc = await db.collection('user_uploads').findOne({ id }).catch(() => null);
-        if (doc?.remoteUrl) await destroyCloudinaryByUrl(doc.remoteUrl);
-        await db.collection('user_uploads').deleteOne({ id });
-      }
-      if (id && !id.includes('..') && !id.includes('/') && !id.includes('\\')) {
-        await fs.unlink(path.join(UPLOADS, id)).catch(() => { });
-      }
-      try {
-        const hosted = await readHosted();
-        if (hosted.uploads?.[id]) {
-          delete hosted.uploads[id];
-          await saveHosted(hosted);
-        }
-      } catch { }
-      return res.json({ ok: true, message: 'Upload permanently deleted from bin.' });
-    }
-    res.status(400).json({ error: 'invalid_type' });
+    const r = await deleteBinItemPermanently(db, type, id);
+    if (!r.ok) return res.status(400).json({ error: r.error });
+    res.json({ ok: true, message: r.message });
   } catch (err) {
     res.status(500).json({ error: 'permanent_delete_failed', message: err.message });
+  }
+});
+
+/* ---------------------------------------------------- Admin Storage Tab APIs */
+app.get('/api/admin/storage-stats', requireAdmin, async (_req, res) => {
+  try {
+    const LIMIT_MB = 512;
+    const targetCollections = ['generations', 'user_uploads', 'hosted_assets', 'studio_models', 'custom_requests', 'users'];
+    const db = await getMongoDb();
+    if (!db) {
+      return res.json({
+        ok: true,
+        dbConnected: false,
+        limitMB: LIMIT_MB,
+        totalBytes: 0,
+        totalMB: 0,
+        remainingMB: LIMIT_MB,
+        collections: {},
+      });
+    }
+    const collections = {};
+    let totalBytes = 0;
+    for (const name of targetCollections) {
+      try {
+        const stats = await db.command({ collStats: name });
+        const sizeBytes = Number(stats.size || 0);
+        const storageBytes = Number(stats.storageSize || 0);
+        const count = Number(stats.count || 0);
+        collections[name] = { count, sizeBytes, storageBytes, sizeMB: Number((storageBytes / (1024 * 1024)).toFixed(2)) };
+        totalBytes += storageBytes;
+      } catch {
+        const count = await db.collection(name).countDocuments().catch(() => 0);
+        collections[name] = { count, sizeBytes: 0, storageBytes: 0, sizeMB: 0 };
+      }
+    }
+    const totalMB = Number((totalBytes / (1024 * 1024)).toFixed(2));
+    const remainingMB = Number(Math.max(0, LIMIT_MB - totalMB).toFixed(2));
+    const usedPercent = Number(Math.min(100, (totalMB / LIMIT_MB) * 100).toFixed(1));
+
+    let cloudinary = { configured: false };
+    try {
+      const cdnCfg = await getCloudinaryConfig();
+      if (cdnCfg.configured) {
+        const authHeader = 'Basic ' + Buffer.from(`${cdnCfg.apiKey}:${cdnCfg.apiSecret}`).toString('base64');
+        const uRes = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cdnCfg.cloudName)}/usage`, {
+          headers: { Authorization: authHeader },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (uRes.ok) {
+          const u = await uRes.json().catch(() => ({}));
+          const creditsUsed = Number(u.credits?.usage ?? 0);
+          const creditsLimit = Number(u.credits?.limit ?? 25);
+          const storageMB = Number(((u.storage?.usage ?? 0) / (1024 * 1024)).toFixed(2));
+          const bandwidthMB = Number(((u.bandwidth?.usage ?? 0) / (1024 * 1024)).toFixed(2));
+          const transformations = Number(u.transformations?.usage ?? 0);
+          cloudinary = {
+            configured: true,
+            cloudName: cdnCfg.cloudName,
+            plan: u.plan || 'Free',
+            creditsUsed: Number(creditsUsed.toFixed(2)),
+            creditsLimit,
+            creditsPercent: creditsLimit > 0 ? Number(Math.min(100, (creditsUsed / creditsLimit) * 100).toFixed(1)) : 0,
+            storageMB,
+            bandwidthMB,
+            transformations,
+          };
+        } else {
+          cloudinary = { configured: true, cloudName: cdnCfg.cloudName, error: `HTTP ${uRes.status}` };
+        }
+      }
+    } catch (cErr) {
+      cloudinary = { configured: true, error: String(cErr?.message || 'Usage fetch failed') };
+    }
+
+    res.json({
+      ok: true,
+      dbConnected: true,
+      limitMB: LIMIT_MB,
+      totalBytes,
+      totalMB,
+      totalUsedMB: totalMB,
+      usedPercent,
+      remainingMB,
+      collections,
+      cloudinary,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'storage_stats_failed', message: err.message });
+  }
+});
+
+app.get('/api/admin/storage/uploads', requireAdmin, async (_req, res) => {
+  try {
+    const db = await getMongoDb();
+    if (!db) {
+      return res.json({ ok: true, items: [], total: 0 });
+    }
+    const docs = await db.collection('user_uploads')
+      .find({}, { projection: { dataUrl: 0 } })
+      .sort({ createdAt: 1 })
+      .toArray();
+    const items = docs.map((d) => {
+      const clean = { ...d };
+      delete clean._id;
+      return clean;
+    });
+    res.json({ ok: true, items, total: items.length });
+  } catch (err) {
+    res.status(500).json({ error: 'storage_uploads_failed', message: err.message });
+  }
+});
+
+app.post('/api/admin/uploads/batch-delete', requireAdmin, async (req, res) => {
+  try {
+    const { ids, permanent = false } = req.body || {};
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50) {
+      return res.status(400).json({ error: 'invalid_ids', message: 'ids must be an array of 1 to 50 strings.' });
+    }
+    const db = await getMongoDb().catch(() => null);
+    const deleted = [];
+    const failed = [];
+    for (const id of ids) {
+      const r = await deleteUploadById(id, { db, reqUser: req.user, admin: true, permanent: Boolean(permanent) });
+      if (r.ok) deleted.push(r.deleted);
+      else failed.push({ id, error: r.error, message: r.message });
+    }
+    res.json({ ok: true, deleted, failed, count: deleted.length, permanent: Boolean(permanent) });
+  } catch (err) {
+    res.status(500).json({ error: 'admin_uploads_batch_delete_failed', message: err.message });
   }
 });
 
@@ -8422,23 +8826,23 @@ app.post('/api/admin/users/:id/photoshoots-progress', requireAdmin, async (req, 
         const rawBrevoKey = s.brevoApiKey || process.env.BREVO_API_KEY || '';
         const brevoKey = String(rawBrevoKey).split(/[\r\n]/)[0].trim();
         const brevoSenderEmail = String(s.brevoSenderEmail || process.env.BREVO_SENDER_EMAIL || PRIMARY_ADMIN_EMAIL).split(/[\r\n]/)[0].trim();
-        const brevoSenderName = String(s.brevoSenderName || process.env.BREVO_SENDER_NAME || 'Shiv-Naresh AI Studio').split(/[\r\n]/)[0].trim();
+        const brevoSenderName = String(s.brevoSenderName || process.env.BREVO_SENDER_NAME || 'Shutterbug AI Studio').split(/[\r\n]/)[0].trim();
 
         const rawResendKey = s.resendApiKey || process.env.RESEND_API_KEY || RESEND_DEFAULT_KEY || '';
         const apiKey = String(rawResendKey).split(/[\r\n]/)[0].trim();
-        const rawFromEmail = s.resendFromEmail || process.env.RESEND_FROM_EMAIL || 'Shiv-Naresh AI Studio <onboarding@resend.dev>';
+        const rawFromEmail = s.resendFromEmail || process.env.RESEND_FROM_EMAIL || 'Shutterbug AI Studio <onboarding@resend.dev>';
         const fromEmail = String(rawFromEmail).split(/[\r\n]/)[0].trim();
 
         const subject = (typeof emailSubject === 'string' && emailSubject.trim())
           ? emailSubject.trim()
-          : `Shiv-Naresh AI Studio: Quota Updated (${left} Photoshoots · ${vLeft} Videos Left)`;
+          : `Shutterbug AI Studio: Quota Updated (${left} Photoshoots · ${vLeft} Videos Left)`;
         const customNoteHtml = (typeof emailBody === 'string' && emailBody.trim())
           ? `<div style="margin:16px 0;padding:14px 16px;border-left:3px solid #e5373f;background:#16161b;border-radius:8px;color:#e5e7eb;font-size:14px;white-space:pre-line;">${emailBody.trim().replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`
           : '';
         const html = `
             <div style="font-family:Arial,Helvetica,sans-serif;max-width:580px;margin:0 auto;background:#0a0a0d;color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #26262e;">
               <div style="background:linear-gradient(135deg,#e5373f,#9e1b22);padding:26px 30px;">
-                <h1 style="margin:0;font-size:20px;font-weight:800;letter-spacing:0.5px;color:#ffffff;">SHIV-NARESH AI STUDIO</h1>
+                <h1 style="margin:0;font-size:20px;font-weight:800;letter-spacing:0.5px;color:#ffffff;">SHUTTERBUG AI STUDIO</h1>
                 <p style="margin:6px 0 0;font-size:13px;color:rgba(255,255,255,0.88);">Photoshoot &amp; Video Quota Update</p>
               </div>
               <div style="padding:28px 30px;line-height:1.65;">
@@ -8459,7 +8863,7 @@ app.post('/api/admin/users/:id/photoshoots-progress', requireAdmin, async (req, 
                 </table>
                 <a href="https://shivnaresh.vercel.app/design" style="display:inline-block;padding:12px 26px;background:#e5373f;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:700;font-size:14px;margin-top:8px;">Open AI Studio →</a>
               </div>
-              <div style="padding:14px 30px;font-size:11px;color:#6b7280;border-top:1px solid #1f1f27;">Shiv-Naresh AI Studio · Automated Quota Notification</div>
+              <div style="padding:14px 30px;font-size:11px;color:#6b7280;border-top:1px solid #1f1f27;">Shutterbug AI Studio · Automated Quota Notification</div>
             </div>`;
 
         if (brevoKey) {
@@ -8468,7 +8872,7 @@ app.post('/api/admin/users/:id/photoshoots-progress', requireAdmin, async (req, 
             headers: { accept: 'application/json', 'api-key': brevoKey, 'content-type': 'application/json' },
             body: JSON.stringify({
               sender: { name: brevoSenderName, email: brevoSenderEmail },
-              replyTo: { name: 'Shiv-Naresh Support', email: PRIMARY_ADMIN_EMAIL },
+              replyTo: { name: 'Shutterbug Support', email: PRIMARY_ADMIN_EMAIL },
               to: [{ email: recipientEmail }],
               subject,
               htmlContent: html,
@@ -8836,6 +9240,25 @@ app.put('/api/admin/users/:id', requireAdmin, async (req, res) => {
     if (typeof body.watermarkAccess === 'boolean') patch.watermarkAccess = body.watermarkAccess;
     if (Array.isArray(body.allowedTabs)) patch.allowedTabs = body.allowedTabs;
     if (typeof body.planExpiresAt === 'number') patch.planExpiresAt = body.planExpiresAt;
+    if (typeof body.creditOwnerId === 'string') {
+      const targetOwnerId = body.creditOwnerId.trim();
+      if (!targetOwnerId) {
+        patch.creditOwnerId = '';
+        patch.creditOwnerEmail = '';
+      } else if (targetOwnerId === String(user._id)) {
+        return res.status(400).json({ error: 'self_link', message: 'Cannot link an account to itself.' });
+      } else {
+        const parentUser = await auth.findUserById(targetOwnerId).catch(() => null);
+        if (!parentUser) {
+          return res.status(404).json({ error: 'parent_not_found', message: 'Selected main account not found.' });
+        }
+        if (parentUser.creditOwnerId) {
+          return res.status(400).json({ error: 'nested_link', message: 'Cannot link to an account that already shares another account\'s credits.' });
+        }
+        patch.creditOwnerId = String(parentUser._id);
+        patch.creditOwnerEmail = parentUser.email || '';
+      }
+    }
 
     const targetTier = patch.tier || user.tier || 'free';
     const isPaid = ['ondemand', 'pro', 'ultra'].includes(targetTier);

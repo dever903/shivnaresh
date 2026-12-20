@@ -6,6 +6,7 @@ const Pricing = lazy(() => import('./pages/Pricing'));
 const About = lazy(() => import('./pages/About'));
 const Contact = lazy(() => import('./pages/Contact'));
 const Terms = lazy(() => import('./pages/Terms'));
+const ShareView = lazy(() => import('./pages/ShareView'));
 import SiteFooter from './components/SiteFooter';
 import { CustomCursor } from './components/CustomCursor';
 import { useTheme, ThemeToggle } from './lib/theme';
@@ -21,7 +22,7 @@ import { api } from './lib/api';
 const BG_IMAGE_1 = "url('/hero-base.jpg')";
 const BG_IMAGE_2 = "url('/hero-reveal.jpg')";
 
-const BRAND_MARK = '/brand-mark-white.png';
+const BRAND_MARK = '/shutterbug-logo.png';
 
 const NAV_LINKS = [
   { key: 'home', label: 'Home', href: '/' },
@@ -57,7 +58,7 @@ function Brand({ size = 'md' }: { size?: 'sm' | 'md' }) {
   return (
     <span className="flex items-center gap-2">
       <img src={BRAND_MARK} alt="" className={`${mark} w-auto`} draggable={false} />
-      <span className={`${label} font-semibold tracking-[0.2em] text-white`}>SHIV-NARESH</span>
+      <span className={`${label} font-semibold tracking-[0.2em] text-white`}>SHUTTERBUG</span>
     </span>
   );
 }
@@ -385,7 +386,7 @@ function ChestBadge() {
               className="font-medium leading-none text-[clamp(7px,0.82vw,11px)] tracking-wider drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
               style={{ paddingRight: '0.1em' }}
             >
-              Shiv-Naresh
+              Shutterbug
             </span>
           </div>
           <div className="mt-[5px] h-px w-full bg-white/20" />
@@ -809,6 +810,10 @@ export default function App() {
     if (path === "/about" || path.startsWith("/about/")) return <About />;
     if (path === "/contact" || path.startsWith("/contact/")) return <Contact />;
     if (path === "/terms" || path.startsWith("/terms/")) return <Terms />;
+    if (path.startsWith("/share/")) {
+      const shareToken = decodeURIComponent(path.slice("/share/".length).split("/")[0] || "");
+      return <ShareView token={shareToken} />;
+    }
 
     return (
       <div

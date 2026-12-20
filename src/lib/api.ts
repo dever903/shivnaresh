@@ -9,6 +9,76 @@ export type ModelItem = {
 
 export type ModelCategory = { category: string; items: ModelItem[] };
 
+export type FeatureControls = {
+  mySetTabs: {
+    generated: boolean;
+    edited: boolean;
+    ready: boolean;
+    sets: boolean;
+    tempUploads: boolean;
+    bin: boolean;
+  };
+  features: {
+    hdLogo: boolean;
+    eraser: boolean;
+    aiDesc: boolean;
+    crop: boolean;
+    dropLink: boolean;
+    colorSwap: boolean;
+    angleMemory: boolean;
+  };
+};
+
+export type StorageCollectionStat = {
+  name: string;
+  count: number;
+  sizeBytes?: number;
+  sizeMB?: number;
+};
+
+export type AdminStorageStats = {
+  ok?: boolean;
+  totalUsedMB?: number;
+  totalMB?: number;
+  limitMB: number;
+  remainingMB: number;
+  usedPercent?: number;
+  collections: Record<string, { count: number; sizeBytes?: number; sizeMB?: number }> | StorageCollectionStat[];
+  cloudinary?: {
+    configured: boolean;
+    cloudName?: string;
+    plan?: string;
+    creditsUsed?: number;
+    creditsLimit?: number;
+    creditsPercent?: number;
+    storageMB?: number;
+    bandwidthMB?: number;
+    transformations?: number;
+    error?: string;
+  };
+};
+
+export type StorageUploadItem = {
+  id: string;
+  userId?: string;
+  userEmail?: string;
+  url: string;
+  remoteUrl?: string;
+  name?: string;
+  kind?: string;
+  createdAt?: number;
+  at?: number;
+  deleted?: boolean;
+  deletedAt?: number;
+  deletedBy?: string;
+};
+
+export type ShareLinkItem = {
+  url: string;
+  title?: string;
+  id?: string;
+};
+
 /** Everything the customer-facing studio is allowed to know. */
 export type Studio = {
   ready: boolean;
@@ -18,6 +88,7 @@ export type Studio = {
   generationMode: string;
   defaultMode: string;
   headerLinks?: Record<string, boolean>;
+  featureControls?: FeatureControls;
 };
 
 export type PlanConfig = {
@@ -64,6 +135,7 @@ export type AdminSettings = {
   admin2faEnabled?: boolean;
   developerImageUrl?: string;
   headerLinks?: Record<string, boolean>;
+  featureControls?: FeatureControls;
   defaultPrompt: string;
   defaultModel: string;
   resolution: string;
@@ -679,6 +751,16 @@ export const api = {
     ),
   unlockUser: () => request<{ ok: boolean }>('/api/user/unlock', { method: 'POST' }),
   deleteUpload: (id: string) => deleteRequest<{ ok: boolean; deleted: string }>(`/api/uploads/${encodeURIComponent(id)}`),
+  deleteUserUpload: (id: string, permanent = false) =>
+    deleteRequest<{ ok: boolean; deleted: string }>(`/api/uploads/${encodeURIComponent(id)}${permanent ? '?permanent=true' : ''}`),
+  batchDeleteUserUploads: (ids: string[], permanent = false) =>
+    request<{ ok: boolean; deletedCount?: number }>('/api/uploads/batch-delete', json({ ids, permanent })),
+  createShareLink: (items: ShareLinkItem[]) =>
+    request<{ ok: boolean; token: string; sharePath: string; items: ShareLinkItem[] }>('/api/share-links', json({ items })),
+  getShareLink: (token: string) =>
+    request<{ token: string; items: ShareLinkItem[]; createdAt: number }>(`/api/share-links/${encodeURIComponent(token)}`),
+  deleteShareLink: (token: string) =>
+    deleteRequest<{ ok: boolean }>(`/api/share-links/${encodeURIComponent(token)}`),
   collections: () => request<{ items: Collection[] }>('/api/collections'),
   createCollection: (name: string) => request<Collection>('/api/collections', json({ name })),
   addToCollection: (id: string, url: string, label = '') =>
@@ -756,6 +838,16 @@ export const api = {
     deleteRequest<{ ok: boolean; message: string }>(`/api/admin/bin/${encodeURIComponent(type)}/${encodeURIComponent(id)}`),
   emptyAdminBin: () =>
     request<{ ok: boolean; purged: number }>('/api/admin/bin/empty', { method: 'POST' }),
+  adminBinBatchRestore: (items: { type: 'request' | 'delivery' | 'generation' | 'upload'; id: string }[]) =>
+    request<{ ok: boolean; restoredCount?: number; restored?: number }>('/api/admin/bin/batch-restore', json({ items })),
+  adminBinBatchDelete: (items: { type: 'request' | 'delivery' | 'generation' | 'upload'; id: string }[]) =>
+    request<{ ok: boolean; deletedCount?: number; deleted?: number }>('/api/admin/bin/batch-delete', json({ items })),
+  adminStorageStats: () =>
+    request<AdminStorageStats>('/api/admin/storage-stats'),
+  adminStorageUploads: () =>
+    request<{ items: StorageUploadItem[]; total?: number }>('/api/admin/storage/uploads'),
+  adminUploadsBatchDelete: (ids: string[], permanent = false) =>
+    request<{ ok: boolean; deletedCount?: number; deleted?: number }>('/api/admin/uploads/batch-delete', json({ ids, permanent })),
 
   /* developer profile */
   developerProfile: () =>

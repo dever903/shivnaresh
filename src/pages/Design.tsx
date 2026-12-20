@@ -1,6 +1,10 @@
 import { type ClipboardEvent, lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { SeasonDockFilter } from '../components/SeasonDockFilter';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Bell,
   Bookmark,
   Camera,
@@ -20,9 +24,11 @@ import {
   Folder,
   Inbox,
   Layers,
+  Link2,
   Lock,
   Maximize2,
   MessageSquare,
+  Minus,
   Move,
   Paintbrush,
   Paperclip,
@@ -80,6 +86,50 @@ function handlePlainTextCopy(e: ClipboardEvent<HTMLElement>): void {
   e.preventDefault();
   e.clipboardData.setData('text/plain', selectedText);
 }
+
+const clampFinite = (val: unknown, min: number, max: number, fallback: number): number => {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+};
+
+const normalizeAngle180 = (deg: unknown, fallback = 0): number => {
+  const n = typeof deg === 'number' ? deg : Number(deg);
+  if (!Number.isFinite(n)) return fallback;
+  let r = ((n + 180) % 360 + 360) % 360 - 180;
+  if (r === -180 && n > 0) r = 180;
+  return Math.round(r * 10) / 10;
+};
+
+const normalizeHexColor = (raw: string): string | null => {
+  const s = (raw || '').trim();
+  const m3 = /^#?([0-9a-f]{3})$/i.exec(s);
+  if (m3) {
+    const [r, g, b] = m3[1].split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  const m6 = /^#?([0-9a-f]{6})$/i.exec(s);
+  if (m6) return `#${m6[1]}`.toLowerCase();
+  return null;
+};
+
+const DEFAULT_SLOT_CONFIG: Record<LogoTarget, { x: number; y: number; scale: number; angle: number; style: LogoStyle }> = {
+  chest: { x: 43.5, y: 20.5, scale: 48, angle: -2, style: 'classic' },
+  pant: { x: 63, y: 61, scale: 36, angle: -1, style: 'modern' },
+  back: { x: 50, y: 26, scale: 56, angle: 0, style: 'embroidered' },
+  extra: { x: 20, y: 26, scale: 34, angle: 0, style: 'modern' },
+};
+
+const formatLogoPreviewTransform = (angleDeg: number, turn: number, tilt: number): string => {
+  const safeAngle = normalizeAngle180(angleDeg, 0);
+  const safeTurn = clampFinite(turn, -1, 1, 0);
+  const safeTilt = clampFinite(tilt, -1, 1, 0);
+  const rotY = Math.round(safeTurn * 58 * 10) / 10;
+  const rotX = Math.round(-safeTilt * 58 * 10) / 10;
+  const scaleX = Math.max(0.35, Math.cos(safeTurn * 0.9)).toFixed(3);
+  const scaleY = Math.max(0.35, Math.cos(safeTilt * 0.9)).toFixed(3);
+  return `translate(-50%, -50%) perspective(420px) rotate(${safeAngle}deg) rotateY(${rotY}deg) rotateX(${rotX}deg) scale(${scaleX}, ${scaleY})`;
+};
 
 function isTransientLocalAssetUrl(url: string): boolean {
   return (
@@ -231,7 +281,7 @@ function sendDesktopNotification(title: string, body: string, icon?: string) {
 export const BRAND_COLOR_PRESETS = [
   { name: 'Pure White', hex: '#ffffff' },
   { name: 'Jet Black', hex: '#111111' },
-  { name: 'Shiv-Naresh Red', hex: '#e5373f' },
+  { name: 'Shutterbug Red', hex: '#e5373f' },
   { name: 'Athletic Gold', hex: '#f59e0b' },
   { name: 'Cyan Blue', hex: '#00d2ff' },
   { name: 'Royal Blue', hex: '#2563eb' },
@@ -604,7 +654,7 @@ function ImageConfirmPopup({
 
 export function safeOpenMediaInNewTab(
   mediaUrl: string,
-  title = 'SHIV-NARESH Media Preview',
+  title = 'Shutterbug Media Preview',
   targetWin?: Window | null
 ) {
   if (!mediaUrl) return;
@@ -655,7 +705,7 @@ export function safeOpenMediaInNewTab(
     </div>
   ` : `
     <div id="topBar">
-      <span class="brand">Shiv-Naresh</span>
+      <span class="brand">Shutterbug</span>
       <button class="btn"id="btnZoomOut"title="Zoom Out (–)">–</button>
       <span id="zoomVal">100%</span>
       <button class="btn"id="btnZoomIn"title="Zoom In (+)">+</button>
@@ -2457,6 +2507,12 @@ function MySetsPanel({
   loadingSets,
   generations,
   loadingGenerations,
+  uploads = [],
+  onDeleteUpload,
+  onBatchDeleteUploads,
+  onSendUploadToStudio,
+  onMoveUploadToReady,
+  featureControls,
   setError,
   onUseSet,
   onDeleteSet,
@@ -2483,6 +2539,15 @@ function MySetsPanel({
   loadingSets: boolean;
   generations: UserGeneration[];
   loadingGenerations: boolean;
+  uploads?: Array<{ id: string; name: string; url: string; kind?: string; at?: number }>;
+  onDeleteUpload?: (id: string, permanent?: boolean) => Promise<void> | void;
+  onBatchDeleteUploads?: (ids: string[], permanent?: boolean) => Promise<void> | void;
+  onSendUploadToStudio?: (item: { id: string; name: string; url: string; kind?: string; at?: number }) => void;
+  onMoveUploadToReady?: (item: { id: string; name: string; url: string; kind?: string; at?: number }) => Promise<void> | void;
+  featureControls?: {
+    mySetTabs?: Partial<Record<'generated' | 'edited' | 'ready' | 'sets' | 'tempUploads' | 'bin', boolean>>;
+    features?: Partial<Record<'hdLogo' | 'eraser' | 'aiDesc' | 'crop' | 'dropLink' | 'colorSwap' | 'angleMemory', boolean>>;
+  };
   setError: (msg: string) => void;
   onUseSet: (set: UploadSet) => void;
   onDeleteSet?: (id: string) => void;
@@ -2505,7 +2570,82 @@ function MySetsPanel({
   batchBrandProgress?: { current: number; total: number } | null;
   isLight: boolean;
 }) {
-  const [filter, setFilter] = useState<'ready' | 'edited' | 'generated' | 'all' | 'videos' | 'sets' | 'bin'>('ready');
+  const fcTabs = featureControls?.mySetTabs || {};
+  const fcFeat = featureControls?.features || {};
+  const isTabAllowed = (id: 'ready' | 'edited' | 'generated' | 'all' | 'videos' | 'sets' | 'tempUploads' | 'bin') => {
+    if (id === 'all' || id === 'videos') return true;
+    return fcTabs[id] !== false;
+  };
+  const [filter, setFilter] = useState<'ready' | 'edited' | 'generated' | 'all' | 'videos' | 'sets' | 'tempUploads' | 'bin'>('ready');
+  const [sharingGenId, setSharingGenId] = useState('');
+  const [selectedUploadIds, setSelectedUploadIds] = useState<string[]>([]);
+  const [deletingUploadId, setDeletingUploadId] = useState('');
+  const [batchUploadDeleting, setBatchUploadDeleting] = useState(false);
+  const [movingUploadId, setMovingUploadId] = useState('');
+  const [dragOverGenId, setDragOverGenId] = useState<string | null>(null);
+  const dragOverGenIdRef = useRef<string | null>(null);
+  const dragScrollRafRef = useRef<number | null>(null);
+  const dragPointerYRef = useRef<number>(0);
+
+  const stopDragAutoScroll = useCallback(() => {
+    if (dragScrollRafRef.current !== null) {
+      cancelAnimationFrame(dragScrollRafRef.current);
+      dragScrollRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => stopDragAutoScroll(), [stopDragAutoScroll]);
+
+  const kickDragAutoScroll = useCallback((clientY: number) => {
+    dragPointerYRef.current = clientY;
+    if (dragScrollRafRef.current !== null) return;
+    const step = () => {
+      const y = dragPointerYRef.current;
+      const edge = 110;
+      if (y > 0 && y < edge) {
+        window.scrollBy(0, -Math.max(4, Math.round((edge - y) * 0.22)));
+        dragScrollRafRef.current = requestAnimationFrame(step);
+      } else if (y > window.innerHeight - edge) {
+        window.scrollBy(0, Math.max(4, Math.round((y - (window.innerHeight - edge)) * 0.22)));
+        dragScrollRafRef.current = requestAnimationFrame(step);
+      } else {
+        dragScrollRafRef.current = null;
+      }
+    };
+    dragScrollRafRef.current = requestAnimationFrame(step);
+  }, []);
+
+  // Keep filter valid when Admin disables a sub-tab
+  useEffect(() => {
+    if (!isTabAllowed(filter)) {
+      const fallback = (['ready', 'edited', 'generated', 'all', 'sets', 'tempUploads', 'bin'] as const).find(isTabAllowed) || 'all';
+      setFilter(fallback);
+    }
+  }, [filter, featureControls]);
+
+  const handleShareGen = async (gen: UserGeneration) => {
+    const url = getBestGenUrl(gen);
+    if (!url) return;
+    setSharingGenId(gen.id);
+    try {
+      const res = await api.createShareLink([
+        { id: gen.id, url, title: gen.title || gen.prompt || `Render #${gen.id.slice(0, 6)}` },
+      ]);
+      const shareUrl = `${window.location.origin}${res?.sharePath || `/share/${res?.token}`}`;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        setFolderActionNotice('Share link copied to clipboard');
+      } catch {
+        window.prompt('Copy this share link:', shareUrl);
+        setFolderActionNotice('Share link created');
+      }
+      setTimeout(() => setFolderActionNotice(''), 3000);
+    } catch (e: any) {
+      setError(e?.message || 'Could not create share link');
+    } finally {
+      setSharingGenId('');
+    }
+  };
   const [visibleImageCount, setVisibleImageCount] = useState(48);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   const [binGenerations, setBinGenerations] = useState<UserGeneration[]>([]);
@@ -2948,6 +3088,23 @@ function MySetsPanel({
     void api.reorderUserGenerations(merged).catch(() => { });
   };
 
+  // Prevent stale IDs from causing accidental Select All state flips on refresh/move/delete
+  useEffect(() => {
+    const valid = new Set(displayedImages.map((g) => g.id));
+    setSelectedGenIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [generations, filter]);
+
+  useEffect(() => {
+    const valid = new Set(uploads.map((u) => u.id));
+    setSelectedUploadIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [uploads]);
+
   function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>, kind: 'cloth' | 'model') {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -3092,8 +3249,8 @@ function MySetsPanel({
     <div
       onDragOver={(e) => {
         if (draggedGenId) {
-          if (e.clientY < 110) window.scrollBy(0, -18);
-          else if (e.clientY > window.innerHeight - 110) window.scrollBy(0, 18);
+          e.preventDefault();
+          kickDragAutoScroll(e.clientY);
           return;
         }
         if (!e.dataTransfer?.types?.includes('Files')) return;
@@ -3109,6 +3266,7 @@ function MySetsPanel({
       }}
       onDrop={(e) => {
         if (draggedGenId || !e.dataTransfer?.files?.length) {
+          stopDragAutoScroll();
           setIsDragOverMySets(false);
           return;
         }
@@ -3223,33 +3381,37 @@ function MySetsPanel({
 
       {/* Filter Tabs */}
       <div className={`mt-6 flex flex-wrap items-center gap-2 border-b pb-4 ${isLight ? 'border-[#C9A468]/30' : 'border-white/10'}`}>
-        {[
-          { id: 'ready', label: `⭐ 1. Ready to Use (${readyGenerations.length})` },
+        {([
+          { id: 'ready', label: `1. Ready to Use (${readyGenerations.length})` },
           { id: 'edited', label: `2. Edited (${editedGenerations.length})` },
           { id: 'generated', label: `3. Generated (${generatedGenerations.length})` },
           { id: 'all', label: `All Archive (${totalCount})` },
           { id: 'videos', label: `Videos (${videoGenerations.length})` },
           { id: 'sets', label: `Saved Outfits (${uploadSets.length})` },
+          { id: 'tempUploads', label: `Temporary Uploads (${uploads.length})` },
           { id: 'bin', label: binGenerations.length > 0 ? `Recycle Bin (${binGenerations.length})` : 'Recycle Bin' },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => {
-              setFilter(tab.id as typeof filter);
-              setSelectedGenIds([]);
-              setVisibleImageCount(48);
-            }}
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors ${filter === tab.id
-              ? 'bg-[#e5373f] text-white shadow-md'
-              : isLight
-                ? 'bg-[#5E4F45] text-[#F5F0E7]/85 hover:bg-[#4e4139] border border-[#C9A468]/25'
-                : 'bg-white/5 text-white/50 hover:bg-white/10 hover:text-white'
-              }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+        ] as const)
+          .filter((tab) => isTabAllowed(tab.id))
+          .map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setFilter(tab.id);
+                setSelectedGenIds([]);
+                setSelectedUploadIds([]);
+                setVisibleImageCount(48);
+              }}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors ${filter === tab.id
+                ? 'bg-[#e5373f] text-white shadow-md'
+                : isLight
+                  ? 'bg-[#5E4F45] text-[#F5F0E7]/85 hover:bg-[#4e4139] border border-[#C9A468]/25'
+                  : 'bg-white/5 text-white/50 hover:bg-white/10 hover:text-white'
+                }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         {(loadingSets || loadingGenerations) && (uploadSets.length > 0 || generations.length > 0) && (
           <span className="text-[10px] opacity-70 flex items-center gap-1.5 ml-auto font-medium">
             <RefreshCw className="h-3 w-3 animate-spin text-[#e5373f]" />
@@ -3427,14 +3589,14 @@ function MySetsPanel({
           )}
 
           {/* Section B: Generated Images (Sub-tabs: Ready to Use, Edited, Generated, All) */}
-          {filter !== 'videos' && filter !== 'sets' && filter !== 'bin' && displayedImages.length > 0 && (
+          {filter !== 'videos' && filter !== 'sets' && filter !== 'tempUploads' && filter !== 'bin' && displayedImages.length > 0 && (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
                   <Camera className="h-4 w-4 text-current/70" />
                   <h3 className="text-xs font-semibold uppercase tracking-wider">
                     {filter === 'ready'
-                      ? `⭐ Ready to Use studio images (${readyGenerations.length})`
+                      ? `Ready to Use studio images (${readyGenerations.length})`
                       : filter === 'edited'
                         ? `Edited studio images (${editedGenerations.length})`
                         : filter === 'generated'
@@ -3446,7 +3608,7 @@ function MySetsPanel({
                   <button
                     type="button"
                     onClick={() => {
-                      if (selectedGenIds.length === displayedImages.length) {
+                      if (displayedImages.length > 0 && selectedGenIds.length === displayedImages.length) {
                         setSelectedGenIds([]);
                       } else {
                         setSelectedGenIds(displayedImages.map((g) => g.id));
@@ -3455,11 +3617,11 @@ function MySetsPanel({
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4e4139]' : 'border-white/10 bg-black/40 hover:bg-white/10'
                       }`}
                   >
-                    {selectedGenIds.length === displayedImages.length ? 'Deselect All' : 'Select All'}
+                    {displayedImages.length > 0 && selectedGenIds.length === displayedImages.length ? 'Deselect All' : 'Select All'}
                   </button>
 
                   {/* Batch Add HD Logo Action */}
-                  {onBatchAddLogo && (
+                  {onBatchAddLogo && fcFeat.hdLogo !== false && (
                     <button
                       type="button"
                       onClick={() => {
@@ -3470,7 +3632,7 @@ function MySetsPanel({
                       }}
                       disabled={isBatchBranding || displayedImages.length === 0}
                       className="rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] hover:from-amber-400 hover:to-amber-500 text-black px-3 py-1 text-[11px] font-bold shadow transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="Automatically stamp official HD vector Shiv-Naresh logo onto all generated images or selected images"
+                      title="Automatically stamp official HD vector Shutterbug logo onto all generated images or selected images"
                     >
                       <Sparkles className="h-3.5 w-3.5 shrink-0" />
                       <span>
@@ -3572,29 +3734,61 @@ function MySetsPanel({
                 </div>
               </div>
               <div className="grid gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-                {displayedImages.slice(0, visibleImageCount).map((gen) => (
+                {displayedImages.slice(0, visibleImageCount).map((gen) => {
+                  const isSelected = selectedGenIds.includes(gen.id);
+                  const isDropTarget = dragOverGenId === gen.id && draggedGenId !== gen.id;
+                  return (
                   <div
                     key={gen.id}
                     draggable
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedGenIds((prev) =>
+                          prev.includes(gen.id) ? prev.filter((id) => id !== gen.id) : [...prev, gen.id]
+                        );
+                      }
+                    }}
                     onDragStart={(e) => {
                       setDraggedGenId(gen.id);
+                      dragOverGenIdRef.current = null;
                       e.dataTransfer.effectAllowed = 'move';
                     }}
                     onDragOver={(e) => {
                       if (draggedGenId && draggedGenId !== gen.id) {
                         e.preventDefault();
+                        kickDragAutoScroll(e.clientY);
+                        if (dragOverGenIdRef.current !== gen.id) {
+                          dragOverGenIdRef.current = gen.id;
+                          setDragOverGenId(gen.id);
+                        }
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverGenIdRef.current === gen.id) {
+                        dragOverGenIdRef.current = null;
+                        setDragOverGenId(null);
                       }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
+                      stopDragAutoScroll();
                       if (draggedGenId && draggedGenId !== gen.id) {
                         handleReorderGenCard(draggedGenId, gen.id);
                       }
+                      dragOverGenIdRef.current = null;
+                      setDragOverGenId(null);
                       setDraggedGenId(null);
                     }}
-                    onDragEnd={() => setDraggedGenId(null)}
-                    title="Drag & drop to reorder image position"
-                    className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm transition-colors cursor-grab active:cursor-grabbing ${draggedGenId === gen.id ? 'opacity-50 ring-2 ring-[#C9A468]' : ''
+                    onDragEnd={() => {
+                      stopDragAutoScroll();
+                      dragOverGenIdRef.current = null;
+                      setDragOverGenId(null);
+                      setDraggedGenId(null);
+                    }}
+                    title="Drag to reorder · Ctrl+Click to multi-select"
+                    className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm transition-shadow cursor-grab active:cursor-grabbing ${draggedGenId === gen.id ? 'opacity-45 ring-2 ring-[#C9A468]' : isDropTarget ? 'ring-2 ring-emerald-400 border-emerald-400' : isSelected ? 'ring-2 ring-[#e5373f]' : ''
                       } ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#F5F0E7]' : 'edge-light border-[var(--line-1)] bg-[var(--ink-1)]'
                       }`}
                   >
@@ -3621,7 +3815,17 @@ function MySetsPanel({
                               loading="lazy"
                               decoding="async"
                               className="h-full w-full object-contain bg-black/25"
-                              onClick={() => safeOpenMediaInNewTab(primary, gen.prompt || 'Shiv-Naresh Render')}
+                              onClick={(e) => {
+                                if (e.ctrlKey || e.metaKey) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setSelectedGenIds((prev) =>
+                                    prev.includes(gen.id) ? prev.filter((id) => id !== gen.id) : [...prev, gen.id]
+                                  );
+                                  return;
+                                }
+                                safeOpenMediaInNewTab(primary, gen.prompt || 'Shutterbug Render');
+                              }}
                               onError={(e) => {
                                 const el = e.currentTarget;
                                 const curSrc = el.src || '';
@@ -3779,31 +3983,31 @@ function MySetsPanel({
                         <span>Download 1807 × 3000 px</span>
                       </button>
 
-                      {/* Studio Tools: 3 prominent columns (HD Logo, Eraser, AI Desc) */}
+                      {/* Studio Tools: HD Logo, Eraser, AI Desc (honors featureControls) */}
                       <div className="grid grid-cols-3 gap-1.5">
-                        {onAddLogo && (
+                        {onAddLogo && fcFeat.hdLogo !== false && (
                           <button
                             type="button"
                             onClick={() => onAddLogo(gen)}
                             className="w-full rounded-lg bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white border border-emerald-500/30 py-1.5 px-1 text-[10px] font-bold transition cursor-pointer flex items-center justify-center gap-1 shadow-xs"
-                            title="Add official HD Vector Shiv-Naresh branding to this image in Studio"
+                            title="Add official HD Vector Shutterbug branding to this image in Studio"
                           >
                             <Sparkles className="h-3 w-3 shrink-0 text-amber-300" />
                             <span className="whitespace-nowrap">HD Logo</span>
                           </button>
                         )}
-                        {onEditLogo && (
+                        {onEditLogo && fcFeat.eraser !== false && (
                           <button
                             type="button"
                             onClick={() => onEditLogo(gen)}
                             className="w-full rounded-lg bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-black border border-amber-500/30 py-1.5 px-1 text-[10px] font-bold transition cursor-pointer flex items-center justify-center gap-1 shadow-xs"
-                            title="Open in Logo Eraser Studio to erase unwanted AI logos or select Canva area"
+                            title="Open in Logo Eraser Studio to erase unwanted AI logos"
                           >
                             <Eraser className="h-3 w-3 shrink-0" />
                             <span className="whitespace-nowrap">Eraser</span>
                           </button>
                         )}
-                        {onSendToDescription && (
+                        {onSendToDescription && fcFeat.aiDesc !== false && (
                           <button
                             type="button"
                             onClick={() => onSendToDescription([gen])}
@@ -3819,9 +4023,9 @@ function MySetsPanel({
                         )}
                       </div>
 
-                      {/* Utilities Bar: 3 columns (Crop, View, Delete) */}
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {onZoomCrop && (
+                      {/* Utilities Bar: Crop, View, Share, Delete (honors featureControls) */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {onZoomCrop && fcFeat.crop !== false && (
                           <button
                             type="button"
                             onClick={() => {
@@ -3833,7 +4037,7 @@ function MySetsPanel({
                               ? 'border-gray-200 text-slate-700 hover:bg-gray-100'
                               : 'border-white/10 text-white/70 hover:bg-white/10 hover:text-white'
                               }`}
-                            title="Crop & Zoom this image (1807×3000 px) and save to Ready to Use or Edited"
+                            title="Crop & Zoom this image (1807×3000 px)"
                           >
                             <Crop className="h-3 w-3 text-sky-400 shrink-0" />
                             <span className="whitespace-nowrap">Crop</span>
@@ -3843,23 +4047,38 @@ function MySetsPanel({
                           type="button"
                           onClick={() => {
                             const primary = getBestGenUrl(gen);
-                            if (primary) safeOpenMediaInNewTab(primary, gen.prompt || 'Shiv-Naresh Render');
+                            if (primary) safeOpenMediaInNewTab(primary, gen.prompt || 'Shutterbug Render');
                           }}
                           className={`w-full rounded-lg border py-1 px-1 text-[10px] font-semibold transition cursor-pointer flex items-center justify-center gap-1 ${isLight
                             ? 'border-gray-200 text-slate-700 hover:bg-gray-100'
                             : 'border-white/10 text-white/70 hover:bg-white/10 hover:text-white'
                             }`}
-                          title="Open full image in new tab with interactive pan & zoom"
+                          title="Open full image in new tab"
                         >
                           <ExternalLink className="h-3 w-3 text-sky-400 shrink-0" />
                           <span className="whitespace-nowrap">View</span>
                         </button>
+                        {fcFeat.dropLink !== false && (
+                          <button
+                            type="button"
+                            disabled={sharingGenId === gen.id}
+                            onClick={() => void handleShareGen(gen)}
+                            className={`w-full rounded-lg border py-1 px-1 text-[10px] font-semibold transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1 ${isLight
+                              ? 'border-gray-200 text-emerald-700 hover:bg-emerald-50'
+                              : 'border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/15 hover:text-white'
+                              }`}
+                            title="Create & copy public Drop Link (/share/<token>)"
+                          >
+                            <Link2 className="h-3 w-3 shrink-0" />
+                            <span className="whitespace-nowrap">{sharingGenId === gen.id ? '…' : 'Share'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleDeleteGen(gen.id)}
                           disabled={deletingGenId === gen.id}
                           className="w-full rounded-lg border border-red-500/20 py-1 px-1 text-[10px] font-semibold text-red-400 hover:bg-red-500/10 hover:border-red-500/40 transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1"
-                          title="Delete image from My Sets (moves safely to Admin Recycle Bin)"
+                          title="Delete image from My Sets (moves to Recycle Bin)"
                         >
                           <Trash2 className="h-3 w-3 text-red-400 shrink-0" />
                           <span className="whitespace-nowrap">{deletingGenId === gen.id ? '…' : 'Delete'}</span>
@@ -3932,7 +4151,8 @@ function MySetsPanel({
                       })()}
                     </div>
                   </div>
-                ))}
+                );
+                })}
               </div>
               {displayedImages.length > visibleImageCount && (
                 <div className="mt-6 flex justify-center">
@@ -4286,8 +4506,225 @@ function MySetsPanel({
             </div>
           )}
 
+          {/* Temporary Uploads Sub-Tab */}
+          {filter === 'tempUploads' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Upload className="h-4 w-4 text-current/70" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider">
+                    Temporary Uploads ({uploads.length})
+                  </h3>
+                </div>
+                {uploads.length > 0 && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedUploadIds.length === uploads.length) setSelectedUploadIds([]);
+                        else setSelectedUploadIds(uploads.map((u) => u.id));
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4e4139]' : 'border-white/10 bg-black/40 hover:bg-white/10'}`}
+                    >
+                      {selectedUploadIds.length === uploads.length ? 'Deselect All' : 'Select All'}
+                    </button>
+                    {selectedUploadIds.length > 0 && onBatchDeleteUploads && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={batchUploadDeleting}
+                          onClick={async () => {
+                            if (!window.confirm(`Delete ${selectedUploadIds.length} selected upload(s)?`)) return;
+                            setBatchUploadDeleting(true);
+                            try {
+                              await onBatchDeleteUploads([...selectedUploadIds], false);
+                              setSelectedUploadIds([]);
+                            } finally {
+                              setBatchUploadDeleting(false);
+                            }
+                          }}
+                          className="rounded-lg bg-amber-600 hover:bg-amber-500 text-white px-3 py-1 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {batchUploadDeleting ? 'Deleting…' : `Delete (${selectedUploadIds.length})`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={batchUploadDeleting}
+                          onClick={async () => {
+                            if (!window.confirm(`Permanently delete ${selectedUploadIds.length} selected upload(s)? This removes the files permanently.`)) return;
+                            setBatchUploadDeleting(true);
+                            try {
+                              await onBatchDeleteUploads([...selectedUploadIds], true);
+                              setSelectedUploadIds([]);
+                            } finally {
+                              setBatchUploadDeleting(false);
+                            }
+                          }}
+                          className="rounded-lg bg-red-600 hover:bg-red-500 text-white px-3 py-1 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          Complete Delete ({selectedUploadIds.length})
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {uploads.length === 0 ? (
+                <div className={`rounded-2xl border p-12 text-center ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-white/[0.01]'}`}>
+                  <Upload className="h-8 w-8 mx-auto mb-2 text-current/30" />
+                  <p className="text-sm font-semibold">No temporary uploads yet.</p>
+                  <p className="text-xs opacity-50 mt-1 max-w-sm mx-auto">
+                    Garment and model images you upload in the Studio appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+                  {uploads.map((item) => {
+                    const resolved = resolveImageUrl(item.url);
+                    const isSelected = selectedUploadIds.includes(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={(e) => {
+                          if (e.ctrlKey || e.metaKey) {
+                            e.preventDefault();
+                            setSelectedUploadIds((prev) =>
+                              prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]
+                            );
+                          }
+                        }}
+                        className={`flex flex-col justify-between rounded-2xl border p-3.5 shadow-sm transition-shadow ${isSelected ? 'ring-2 ring-[#e5373f]' : ''} ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#F5F0E7]' : 'border-[var(--line-1)] bg-[var(--ink-1)]'}`}
+                        title="Ctrl+Click to multi-select"
+                      >
+                        <div>
+                          <div className="relative rounded-xl overflow-hidden bg-black/60 aspect-[4/5] cursor-pointer">
+                            <img
+                              src={getThumbnailUrl(resolved, 420)}
+                              alt={item.name || 'Uploaded asset'}
+                              loading="lazy"
+                              className="h-full w-full object-contain bg-black/25"
+                              onClick={(e) => {
+                                if (e.ctrlKey || e.metaKey) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setSelectedUploadIds((prev) =>
+                                    prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]
+                                  );
+                                  return;
+                                }
+                                safeOpenMediaInNewTab(resolved, item.name || 'Temporary Upload');
+                              }}
+                            />
+                            <label
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute top-2 left-2 z-10 flex items-center justify-center h-5 w-5 rounded bg-black/70 border border-white/40 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={(e) =>
+                                  setSelectedUploadIds((prev) =>
+                                    e.target.checked ? [...prev, item.id] : prev.filter((id) => id !== item.id)
+                                  )
+                                }
+                                className="h-3 w-3 accent-[#e5373f] cursor-pointer"
+                              />
+                            </label>
+                            {item.kind && (
+                              <span className="absolute top-2 right-2 rounded bg-black/75 border border-white/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white/90">
+                                {item.kind}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-2 text-xs font-bold truncate" title={item.name}>
+                            {item.name || 'Uploaded Image'}
+                          </p>
+                          {item.at && (
+                            <p className="text-[10px] opacity-60 font-mono">
+                              {new Date(item.at).toLocaleDateString()}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="mt-3 pt-2.5 border-t border-white/10 space-y-1.5">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {onSendUploadToStudio && (
+                              <button
+                                type="button"
+                                onClick={() => onSendUploadToStudio(item)}
+                                className="w-full rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 py-1.5 px-1.5 text-[10px] font-bold transition cursor-pointer"
+                              >
+                                Edit / Studio
+                              </button>
+                            )}
+                            {onMoveUploadToReady && (
+                              <button
+                                type="button"
+                                disabled={movingUploadId === item.id}
+                                onClick={async () => {
+                                  setMovingUploadId(item.id);
+                                  try {
+                                    await onMoveUploadToReady(item);
+                                    setFolderActionNotice('Moved upload to Ready to Use');
+                                    setTimeout(() => setFolderActionNotice(''), 3000);
+                                  } finally {
+                                    setMovingUploadId('');
+                                  }
+                                }}
+                                className="w-full rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-black border border-amber-500/30 py-1.5 px-1.5 text-[10px] font-bold transition cursor-pointer disabled:opacity-50"
+                              >
+                                {movingUploadId === item.id ? 'Moving…' : 'Move to Ready'}
+                              </button>
+                            )}
+                          </div>
+                          {onDeleteUpload && (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                disabled={deletingUploadId === item.id}
+                                onClick={async () => {
+                                  if (!window.confirm('Delete this temporary upload?')) return;
+                                  setDeletingUploadId(item.id);
+                                  try {
+                                    await onDeleteUpload(item.id, false);
+                                  } finally {
+                                    setDeletingUploadId('');
+                                  }
+                                }}
+                                className="w-full rounded-lg border border-amber-500/30 text-amber-300 hover:bg-amber-500/15 py-1 px-1.5 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingUploadId === item.id}
+                                onClick={async () => {
+                                  if (!window.confirm('Permanently delete this upload and its stored file?')) return;
+                                  setDeletingUploadId(item.id);
+                                  try {
+                                    await onDeleteUpload(item.id, true);
+                                  } finally {
+                                    setDeletingUploadId('');
+                                  }
+                                }}
+                                className="w-full rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/15 py-1 px-1.5 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Complete Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Per-tab empty states */}
-          {filter !== 'videos' && filter !== 'sets' && filter !== 'bin' && displayedImages.length === 0 && totalCount > 0 && (
+          {filter !== 'videos' && filter !== 'sets' && filter !== 'tempUploads' && filter !== 'bin' && displayedImages.length === 0 && totalCount > 0 && (
             <div className={`rounded-2xl border p-12 text-center ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-white/[0.01]'}`}>
               <Camera className="h-8 w-8 mx-auto mb-2 text-current/30" />
               <p className="text-sm font-semibold">
@@ -4354,7 +4791,7 @@ function MySetsPanel({
               type="text"
               value={batchRenameText}
               onChange={(e) => setBatchRenameText(e.target.value)}
-              placeholder="e.g. Shiv-Naresh Pro Tracksuit Navy Blue"
+              placeholder="e.g. Shutterbug Pro Tracksuit Navy Blue"
               className={`w-full rounded-xl border px-3.5 py-2.5 text-xs font-medium focus:outline-none focus:border-[#e5373f] ${isLight ? 'border-gray-300 bg-gray-50 text-gray-900' : 'border-white/15 bg-black/50 text-white'
                 }`}
               autoFocus
@@ -5646,7 +6083,7 @@ function CustomRequestsPanel({
                             )}
                           </div>
                           <p className={`text-[10px] ${isLight ? 'text-gray-500' : 'opacity-60'}`}>
-                            Sent by Shiv-Naresh Tailoring Studio &middot;{' '}
+                            Sent by Shutterbug Studio &middot;{' '}
                             {new Date(delivery.createdAt).toLocaleDateString('en-IN', {
                               day: 'numeric',
                               month: 'short',
@@ -6409,7 +6846,7 @@ function VideoStudioPanel({
           </h1>
           <p className={`mt-3 text-xs leading-relaxed sm:text-sm ${isLight ? 'text-gray-600' : 'text-white/70'}`}>
             Generate cinematic motion videos in <strong>5-second</strong> or <strong>10-second</strong> durations with smooth 60fps runway physics.
-            Branding and athletic typography (such as SHIV-NARESH) are automatically preserved with high clarity.
+            Branding and athletic typography (such as Shutterbug) are automatically preserved with high clarity.
           </p>
         </div>
       </div>
@@ -6633,7 +7070,7 @@ function VideoStudioPanel({
                 2 &middot; Runway Motion Instructions (Prompt)
               </label>
               <span className={`text-[10px] ${isLight ? 'text-gray-400' : 'text-white/30'}`}>
-                Shiv-Naresh branding auto-preserved
+                Shutterbug branding auto-preserved
               </span>
             </div>
             <textarea
@@ -8186,6 +8623,32 @@ const [activeRenderOption, setActiveRenderOption] = useState<'a' | 'b' | null>(n
 const [activeLogoTarget, setActiveLogoTarget] = useState<LogoTarget>('chest');
 const [hdLogoColor, setHdLogoColor] = useState<string>('#ffffff');
 const [isOptionBDirty, setIsOptionBDirty] = useState(false);
+const [showAdvancedLogo, setShowAdvancedLogo] = useState(false);
+const [logoHexDraft, setLogoHexDraft] = useState('#ffffff');
+const [logoHexError, setLogoHexError] = useState(false);
+const holdDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+const stopHoldRepeat = useCallback(() => {
+  if (holdDelayTimerRef.current) {
+    clearTimeout(holdDelayTimerRef.current);
+    holdDelayTimerRef.current = null;
+  }
+  if (holdIntervalRef.current) {
+    clearInterval(holdIntervalRef.current);
+    holdIntervalRef.current = null;
+  }
+}, []);
+
+useEffect(() => () => stopHoldRepeat(), [stopHoldRepeat]);
+
+const startHoldRepeat = useCallback((action: () => void) => {
+  stopHoldRepeat();
+  action();
+  holdDelayTimerRef.current = setTimeout(() => {
+    holdIntervalRef.current = setInterval(action, 70);
+  }, 300);
+}, [stopHoldRepeat]);
 
 // Independent styles per logo slot
 const [chestLogoStyle, setChestLogoStyle] = useState<LogoStyle>(() => {
@@ -8289,8 +8752,8 @@ const [backLogoY, setBackLogoY] = useState<number>(() => {
   return 26.0;
 });
 const [backLogoAngle, setBackLogoAngle] = useState<number>(0);
-const [backLogoPerspective, setBackLogoPerspective] = useState<number>(1.0);
-const [backLogoTiltY, setBackLogoTiltY] = useState<number>(1.0);
+const [backLogoPerspective, setBackLogoPerspective] = useState<number>(0);
+const [backLogoTiltY, setBackLogoTiltY] = useState<number>(0);
 
 // Extra logo (default 34px sleeve/collar, x=20%, y=26%)
 const [extraLogoScale, setExtraLogoScale] = useState<number>(() => {
@@ -8306,8 +8769,8 @@ const [extraLogoY, setExtraLogoY] = useState<number>(() => {
   return 26.0;
 });
 const [extraLogoAngle, setExtraLogoAngle] = useState<number>(0);
-const [extraLogoPerspective, setExtraLogoPerspective] = useState<number>(1.0);
-const [extraLogoTiltY, setExtraLogoTiltY] = useState<number>(1.0);
+const [extraLogoPerspective, setExtraLogoPerspective] = useState<number>(0);
+const [extraLogoTiltY, setExtraLogoTiltY] = useState<number>(0);
 
 const getAutoContrastColor = useCallback((colorStr: string) => {
   if (!colorStr) return '#ffffff';
@@ -8394,24 +8857,24 @@ const lastErasedSpecRef = useRef<{ scale: number; x: number; y: number; target: 
 const [hdLogoAngle, setHdLogoAngle] = useState<number>(() => {
   try {
     const v = localStorage.getItem('shivnaresh_chest_logo_angle');
-    if (v) return Number(v);
+    if (v) return normalizeAngle180(v, -2);
   } catch { }
-  return -2.5;
+  return -2;
 });
 const [hdLogoCurvature, setHdLogoCurvature] = useState<number>(14);
 const [hdLogoCurveDirection, setHdLogoCurveDirection] = useState<'standard' | 'left' | 'right'>('standard');
-const [hdLogoPerspective, setHdLogoPerspective] = useState<number>(1.0);
-const [hdLogoTiltY, setHdLogoTiltY] = useState<number>(1.0);
+const [hdLogoPerspective, setHdLogoPerspective] = useState<number>(0);
+const [hdLogoTiltY, setHdLogoTiltY] = useState<number>(0);
 
 const [pantLogoAngle, setPantLogoAngle] = useState<number>(() => {
   try {
     const v = localStorage.getItem('shivnaresh_pant_logo_angle');
-    if (v) return Number(v);
+    if (v) return normalizeAngle180(v, -1);
   } catch { }
-  return -1.0;
+  return -1;
 });
-const [pantLogoPerspective, setPantLogoPerspective] = useState<number>(1.0);
-const [pantLogoTiltY, setPantLogoTiltY] = useState<number>(1.0);
+const [pantLogoPerspective, setPantLogoPerspective] = useState<number>(0);
+const [pantLogoTiltY, setPantLogoTiltY] = useState<number>(0);
 
 type LogoSlotSnapshot = {
   scale: number;
@@ -8420,8 +8883,11 @@ type LogoSlotSnapshot = {
   angle: number;
   persp: number;
   tiltY: number;
+  turn?: number;
+  tilt?: number;
   style: LogoStyle;
   color: string;
+  on?: boolean;
 };
 
 type LogoAnglePreset = {
@@ -8446,10 +8912,10 @@ const DEFAULT_LOGO_ANGLE_PRESETS: LogoAnglePreset[] = [
     id: 'front',
     name: 'Front',
     builtIn: true,
-    chest: { scale: 48, x: 43.5, y: 20.5, angle: -2.5, persp: 1.0, tiltY: 1.0, style: 'classic', color: '' },
-    pant: { scale: 36, x: 63, y: 61, angle: -1.0, persp: 1.0, tiltY: 1.0, style: 'modern', color: '' },
-    back: { scale: 56, x: 50, y: 26, angle: 0, persp: 1.0, tiltY: 1.0, style: 'embroidered', color: '' },
-    extra: { scale: 34, x: 20, y: 26, angle: 0, persp: 1.0, tiltY: 1.0, style: 'modern', color: '' },
+    chest: { scale: 48, x: 43.5, y: 20.5, angle: -2, persp: 0, tiltY: 0, turn: 0, tilt: 0, style: 'classic', color: '', on: true },
+    pant: { scale: 36, x: 63, y: 61, angle: -1, persp: 0, tiltY: 0, turn: 0, tilt: 0, style: 'modern', color: '', on: true },
+    back: { scale: 56, x: 50, y: 26, angle: 0, persp: 0, tiltY: 0, turn: 0, tilt: 0, style: 'embroidered', color: '', on: false },
+    extra: { scale: 34, x: 20, y: 26, angle: 0, persp: 0, tiltY: 0, turn: 0, tilt: 0, style: 'modern', color: '', on: false },
     hdLogoBend: 0,
     fabricBlendEnabled: true,
     autoSkinMaskEnabled: false,
@@ -8460,10 +8926,10 @@ const DEFAULT_LOGO_ANGLE_PRESETS: LogoAnglePreset[] = [
     id: 'left',
     name: 'Left Angle',
     builtIn: true,
-    chest: { scale: 44, x: 41.0, y: 21.0, angle: -4.0, persp: 0.78, tiltY: 1.0, style: 'classic', color: '' },
-    pant: { scale: 34, x: 60, y: 61, angle: -3.0, persp: 0.82, tiltY: 1.0, style: 'modern', color: '' },
-    back: { scale: 52, x: 46, y: 26, angle: -2.0, persp: 0.8, tiltY: 1.0, style: 'embroidered', color: '' },
-    extra: { scale: 32, x: 24, y: 27, angle: -3.0, persp: 0.8, tiltY: 1.0, style: 'modern', color: '' },
+    chest: { scale: 44, x: 41.0, y: 21.0, angle: -4, persp: -0.25, tiltY: 0, turn: -0.25, tilt: 0, style: 'classic', color: '', on: true },
+    pant: { scale: 34, x: 60, y: 61, angle: -3, persp: -0.2, tiltY: 0, turn: -0.2, tilt: 0, style: 'modern', color: '', on: true },
+    back: { scale: 52, x: 46, y: 26, angle: -2, persp: -0.22, tiltY: 0, turn: -0.22, tilt: 0, style: 'embroidered', color: '', on: false },
+    extra: { scale: 32, x: 24, y: 27, angle: -3, persp: -0.22, tiltY: 0, turn: -0.22, tilt: 0, style: 'modern', color: '', on: false },
     hdLogoBend: 2,
     fabricBlendEnabled: true,
     autoSkinMaskEnabled: false,
@@ -8474,10 +8940,10 @@ const DEFAULT_LOGO_ANGLE_PRESETS: LogoAnglePreset[] = [
     id: 'right',
     name: 'Right Angle',
     builtIn: true,
-    chest: { scale: 44, x: 56.5, y: 21.0, angle: 4.0, persp: 0.78, tiltY: 1.0, style: 'classic', color: '' },
-    pant: { scale: 34, x: 40, y: 61, angle: 3.0, persp: 0.82, tiltY: 1.0, style: 'modern', color: '' },
-    back: { scale: 52, x: 54, y: 26, angle: 2.0, persp: 0.8, tiltY: 1.0, style: 'embroidered', color: '' },
-    extra: { scale: 32, x: 76, y: 27, angle: 3.0, persp: 0.8, tiltY: 1.0, style: 'modern', color: '' },
+    chest: { scale: 44, x: 56.5, y: 21.0, angle: 4, persp: 0.25, tiltY: 0, turn: 0.25, tilt: 0, style: 'classic', color: '', on: true },
+    pant: { scale: 34, x: 40, y: 61, angle: 3, persp: 0.2, tiltY: 0, turn: 0.2, tilt: 0, style: 'modern', color: '', on: true },
+    back: { scale: 52, x: 54, y: 26, angle: 2, persp: 0.22, tiltY: 0, turn: 0.22, tilt: 0, style: 'embroidered', color: '', on: false },
+    extra: { scale: 32, x: 76, y: 27, angle: 3, persp: 0.22, tiltY: 0, turn: 0.22, tilt: 0, style: 'modern', color: '', on: false },
     hdLogoBend: -2,
     fabricBlendEnabled: true,
     autoSkinMaskEnabled: false,
@@ -8488,10 +8954,10 @@ const DEFAULT_LOGO_ANGLE_PRESETS: LogoAnglePreset[] = [
     id: 'sports',
     name: 'Sports / Action',
     builtIn: true,
-    chest: { scale: 46, x: 44.5, y: 21.5, angle: -5.0, persp: 0.88, tiltY: 0.94, style: 'classic', color: '' },
-    pant: { scale: 36, x: 62, y: 59, angle: -4.0, persp: 0.9, tiltY: 0.95, style: 'modern', color: '' },
-    back: { scale: 54, x: 50, y: 25, angle: -2.0, persp: 0.9, tiltY: 0.95, style: 'embroidered', color: '' },
-    extra: { scale: 34, x: 22, y: 27, angle: -4.0, persp: 0.88, tiltY: 0.95, style: 'modern', color: '' },
+    chest: { scale: 46, x: 44.5, y: 21.5, angle: -5, persp: -0.14, tiltY: 0.1, turn: -0.14, tilt: 0.1, style: 'classic', color: '', on: true },
+    pant: { scale: 36, x: 62, y: 59, angle: -4, persp: -0.12, tiltY: 0.08, turn: -0.12, tilt: 0.08, style: 'modern', color: '', on: true },
+    back: { scale: 54, x: 50, y: 25, angle: -2, persp: -0.12, tiltY: 0.08, turn: -0.12, tilt: 0.08, style: 'embroidered', color: '', on: false },
+    extra: { scale: 34, x: 22, y: 27, angle: -4, persp: -0.14, tiltY: 0.08, turn: -0.14, tilt: 0.08, style: 'modern', color: '', on: false },
     hdLogoBend: 4,
     fabricBlendEnabled: true,
     autoSkinMaskEnabled: true,
@@ -8500,18 +8966,57 @@ const DEFAULT_LOGO_ANGLE_PRESETS: LogoAnglePreset[] = [
   },
 ];
 
+const migrateSlotSnapshot = (slot: Partial<LogoSlotSnapshot> | undefined, fallback: LogoSlotSnapshot): LogoSlotSnapshot => {
+  if (!slot || typeof slot !== 'object') return fallback;
+  const hasTurn = typeof slot.turn === 'number' && Number.isFinite(slot.turn);
+  const hasTilt = typeof slot.tilt === 'number' && Number.isFinite(slot.tilt);
+  const legacyPersp = typeof slot.persp === 'number' && Number.isFinite(slot.persp) ? slot.persp : 1;
+  const legacyTilt = typeof slot.tiltY === 'number' && Number.isFinite(slot.tiltY) ? slot.tiltY : 1;
+  const turn = clampFinite(hasTurn ? slot.turn : Math.abs(legacyPersp - 1) < 0.01 ? 0 : 1 - legacyPersp, -1, 1, fallback.turn ?? 0);
+  const tilt = clampFinite(hasTilt ? slot.tilt : Math.abs(legacyTilt - 1) < 0.01 ? 0 : 1 - legacyTilt, -1, 1, fallback.tilt ?? 0);
+  return {
+    scale: clampFinite(slot.scale, 6, 120, fallback.scale),
+    x: clampFinite(slot.x, 0, 100, fallback.x),
+    y: clampFinite(slot.y, 0, 100, fallback.y),
+    angle: normalizeAngle180(slot.angle, fallback.angle),
+    persp: turn,
+    tiltY: tilt,
+    turn,
+    tilt,
+    style: (slot.style === 'classic' || slot.style === 'modern' || slot.style === 'embroidered' || slot.style === 'sn') ? slot.style : fallback.style,
+    color: typeof slot.color === 'string' ? slot.color : fallback.color,
+    on: typeof slot.on === 'boolean' ? slot.on : fallback.on,
+  };
+};
+
 const [logoAnglePresets, setLogoAnglePresets] = useState<LogoAnglePreset[]>(() => {
   try {
     const raw = localStorage.getItem(LOGO_ANGLE_PRESETS_KEY);
     if (!raw) return DEFAULT_LOGO_ANGLE_PRESETS;
     const parsed = JSON.parse(raw) as LogoAnglePreset[];
     if (!Array.isArray(parsed)) return DEFAULT_LOGO_ANGLE_PRESETS;
+    const baseFallback = DEFAULT_LOGO_ANGLE_PRESETS[0];
+    const normalizePreset = (p: Partial<LogoAnglePreset>, def: LogoAnglePreset): LogoAnglePreset => ({
+      ...def,
+      ...p,
+      chest: migrateSlotSnapshot(p.chest, def.chest),
+      pant: migrateSlotSnapshot(p.pant, def.pant),
+      back: migrateSlotSnapshot(p.back, def.back),
+      extra: migrateSlotSnapshot(p.extra, def.extra),
+      hdLogoBend: clampFinite(p.hdLogoBend, -30, 30, def.hdLogoBend),
+      fabricBlendEnabled: typeof p.fabricBlendEnabled === 'boolean' ? p.fabricBlendEnabled : def.fabricBlendEnabled,
+      autoSkinMaskEnabled: typeof p.autoSkinMaskEnabled === 'boolean' ? p.autoSkinMaskEnabled : def.autoSkinMaskEnabled,
+      surfaceWarpEnabled: typeof p.surfaceWarpEnabled === 'boolean' ? p.surfaceWarpEnabled : def.surfaceWarpEnabled,
+      hdLogoColor: normalizeHexColor(p.hdLogoColor || '') || def.hdLogoColor,
+    });
     const byId = new Map(parsed.map((p) => [p.id, p]));
     const mergedBuiltIns = DEFAULT_LOGO_ANGLE_PRESETS.map((def) => {
       const saved = byId.get(def.id);
-      return saved ? { ...def, ...saved, id: def.id, name: def.name, builtIn: true } : def;
+      return saved ? { ...normalizePreset(saved, def), id: def.id, name: def.name, builtIn: true } : def;
     });
-    const customOnly = parsed.filter((p) => p && !p.builtIn && !DEFAULT_LOGO_ANGLE_PRESETS.some((d) => d.id === p.id));
+    const customOnly = parsed
+      .filter((p) => p && p.id && p.name && !p.builtIn && !DEFAULT_LOGO_ANGLE_PRESETS.some((d) => d.id === p.id))
+      .map((p) => normalizePreset(p, baseFallback));
     return [...mergedBuiltIns, ...customOnly];
   } catch {
     return DEFAULT_LOGO_ANGLE_PRESETS;
@@ -8534,41 +9039,53 @@ const captureCurrentLogoSnapshot = () => ({
     scale: hdLogoScale,
     x: hdLogoX,
     y: hdLogoY,
-    angle: hdLogoAngle,
-    persp: hdLogoPerspective,
-    tiltY: hdLogoTiltY,
+    angle: normalizeAngle180(hdLogoAngle, -2),
+    persp: clampFinite(hdLogoPerspective, -1, 1, 0),
+    tiltY: clampFinite(hdLogoTiltY, -1, 1, 0),
+    turn: clampFinite(hdLogoPerspective, -1, 1, 0),
+    tilt: clampFinite(hdLogoTiltY, -1, 1, 0),
     style: chestLogoStyle,
     color: chestLogoColor,
+    on: showHdLogoOverlay,
   },
   pant: {
     scale: pantLogoScale,
     x: pantLogoX,
     y: pantLogoY,
-    angle: pantLogoAngle,
-    persp: pantLogoPerspective,
-    tiltY: pantLogoTiltY,
+    angle: normalizeAngle180(pantLogoAngle, -1),
+    persp: clampFinite(pantLogoPerspective, -1, 1, 0),
+    tiltY: clampFinite(pantLogoTiltY, -1, 1, 0),
+    turn: clampFinite(pantLogoPerspective, -1, 1, 0),
+    tilt: clampFinite(pantLogoTiltY, -1, 1, 0),
     style: pantLogoStyle,
     color: pantLogoColor,
+    on: showPantLogo,
   },
   back: {
     scale: backLogoScale,
     x: backLogoX,
     y: backLogoY,
-    angle: backLogoAngle,
-    persp: backLogoPerspective,
-    tiltY: backLogoTiltY,
+    angle: normalizeAngle180(backLogoAngle, 0),
+    persp: clampFinite(backLogoPerspective, -1, 1, 0),
+    tiltY: clampFinite(backLogoTiltY, -1, 1, 0),
+    turn: clampFinite(backLogoPerspective, -1, 1, 0),
+    tilt: clampFinite(backLogoTiltY, -1, 1, 0),
     style: backLogoStyle,
     color: backLogoColor,
+    on: showBackLogo,
   },
   extra: {
     scale: extraLogoScale,
     x: extraLogoX,
     y: extraLogoY,
-    angle: extraLogoAngle,
-    persp: extraLogoPerspective,
-    tiltY: extraLogoTiltY,
+    angle: normalizeAngle180(extraLogoAngle, 0),
+    persp: clampFinite(extraLogoPerspective, -1, 1, 0),
+    tiltY: clampFinite(extraLogoTiltY, -1, 1, 0),
+    turn: clampFinite(extraLogoPerspective, -1, 1, 0),
+    tilt: clampFinite(extraLogoTiltY, -1, 1, 0),
     style: extraLogoStyle,
     color: extraLogoColor,
+    on: showExtraLogo,
   },
   hdLogoBend,
   fabricBlendEnabled,
@@ -8578,47 +9095,59 @@ const captureCurrentLogoSnapshot = () => ({
 });
 
 const applyLogoAnglePreset = (preset: LogoAnglePreset) => {
+  const cTurn = clampFinite(preset.chest.turn ?? preset.chest.persp, -1, 1, 0);
+  const cTilt = clampFinite(preset.chest.tilt ?? preset.chest.tiltY, -1, 1, 0);
   updateChestScale(preset.chest.scale);
   updateChestX(preset.chest.x);
   updateChestY(preset.chest.y);
   updateChestAngle(preset.chest.angle);
-  setHdLogoPerspective(preset.chest.persp);
-  setHdLogoTiltY(preset.chest.tiltY);
+  setHdLogoPerspective(cTurn);
+  setHdLogoTiltY(cTilt);
   setChestLogoStyle(preset.chest.style);
   setChestLogoColor(preset.chest.color);
+  if (typeof preset.chest.on === 'boolean') setShowHdLogoOverlay(preset.chest.on);
 
+  const pTurn = clampFinite(preset.pant.turn ?? preset.pant.persp, -1, 1, 0);
+  const pTilt = clampFinite(preset.pant.tilt ?? preset.pant.tiltY, -1, 1, 0);
   updatePantScale(preset.pant.scale);
   updatePantX(preset.pant.x);
   updatePantY(preset.pant.y);
   updatePantAngle(preset.pant.angle);
-  setPantLogoPerspective(preset.pant.persp);
-  setPantLogoTiltY(preset.pant.tiltY);
+  setPantLogoPerspective(pTurn);
+  setPantLogoTiltY(pTilt);
   setPantLogoStyle(preset.pant.style);
   setPantLogoColor(preset.pant.color);
+  if (typeof preset.pant.on === 'boolean') setShowPantLogo(preset.pant.on);
 
+  const bTurn = clampFinite(preset.back.turn ?? preset.back.persp, -1, 1, 0);
+  const bTilt = clampFinite(preset.back.tilt ?? preset.back.tiltY, -1, 1, 0);
   updateBackScale(preset.back.scale);
   updateBackX(preset.back.x);
   updateBackY(preset.back.y);
   updateBackAngle(preset.back.angle);
-  setBackLogoPerspective(preset.back.persp);
-  setBackLogoTiltY(preset.back.tiltY);
+  setBackLogoPerspective(bTurn);
+  setBackLogoTiltY(bTilt);
   setBackLogoStyle(preset.back.style);
   setBackLogoColor(preset.back.color);
+  if (typeof preset.back.on === 'boolean') setShowBackLogo(preset.back.on);
 
+  const eTurn = clampFinite(preset.extra.turn ?? preset.extra.persp, -1, 1, 0);
+  const eTilt = clampFinite(preset.extra.tilt ?? preset.extra.tiltY, -1, 1, 0);
   updateExtraScale(preset.extra.scale);
   updateExtraX(preset.extra.x);
   updateExtraY(preset.extra.y);
   updateExtraAngle(preset.extra.angle);
-  setExtraLogoPerspective(preset.extra.persp);
-  setExtraLogoTiltY(preset.extra.tiltY);
+  setExtraLogoPerspective(eTurn);
+  setExtraLogoTiltY(eTilt);
   setExtraLogoStyle(preset.extra.style);
   setExtraLogoColor(preset.extra.color);
+  if (typeof preset.extra.on === 'boolean') setShowExtraLogo(preset.extra.on);
 
-  setHdLogoBend(preset.hdLogoBend);
-  setFabricBlendEnabled(preset.fabricBlendEnabled);
-  setAutoSkinMaskEnabled(preset.autoSkinMaskEnabled);
-  setSurfaceWarpEnabled(preset.surfaceWarpEnabled);
-  if (preset.hdLogoColor) setHdLogoColor(preset.hdLogoColor);
+  setHdLogoBend(clampFinite(preset.hdLogoBend, -30, 30, 0));
+  setFabricBlendEnabled(Boolean(preset.fabricBlendEnabled));
+  setAutoSkinMaskEnabled(Boolean(preset.autoSkinMaskEnabled));
+  setSurfaceWarpEnabled(Boolean(preset.surfaceWarpEnabled));
+  if (preset.hdLogoColor) setHdLogoColor(normalizeHexColor(preset.hdLogoColor) || '#ffffff');
 
   setActiveAnglePresetId(preset.id);
   setIsOptionBDirty(true);
@@ -8661,86 +9190,102 @@ const persistLogoSetting = (key: string, val: number) => {
 };
 
 const updateChestScale = (val: number) => {
-  setHdLogoScale(val);
+  const safe = clampFinite(val, 6, 120, 48);
+  setHdLogoScale(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_chest_logo_scale', val);
+  persistLogoSetting('shivnaresh_chest_logo_scale', safe);
 };
 const updateChestX = (val: number) => {
-  setHdLogoX(val);
+  const safe = Math.round(clampFinite(val, 0, 100, 43.5) * 10) / 10;
+  setHdLogoX(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_chest_logo_x', val);
+  persistLogoSetting('shivnaresh_chest_logo_x', safe);
 };
 const updateChestY = (val: number) => {
-  setHdLogoY(val);
+  const safe = Math.round(clampFinite(val, 0, 100, 20.5) * 10) / 10;
+  setHdLogoY(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_chest_logo_y', val);
+  persistLogoSetting('shivnaresh_chest_logo_y', safe);
 };
 const updateChestAngle = (val: number) => {
-  setHdLogoAngle(val);
+  const safe = normalizeAngle180(val, -2);
+  setHdLogoAngle(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_chest_logo_angle', val);
+  persistLogoSetting('shivnaresh_chest_logo_angle', safe);
 };
 const updatePantScale = (val: number) => {
-  setPantLogoScale(val);
+  const safe = clampFinite(val, 6, 120, 36);
+  setPantLogoScale(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_pant_logo_scale', val);
+  persistLogoSetting('shivnaresh_pant_logo_scale', safe);
 };
 const updatePantX = (val: number) => {
-  setPantLogoX(val);
+  const safe = Math.round(clampFinite(val, 0, 100, 63) * 10) / 10;
+  setPantLogoX(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_pant_logo_x', val);
+  persistLogoSetting('shivnaresh_pant_logo_x', safe);
 };
 const updatePantY = (val: number) => {
-  setPantLogoY(val);
+  const safe = Math.round(clampFinite(val, 0, 100, 61) * 10) / 10;
+  setPantLogoY(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_pant_logo_y', val);
+  persistLogoSetting('shivnaresh_pant_logo_y', safe);
 };
 const updatePantAngle = (val: number) => {
-  setPantLogoAngle(val);
+  const safe = normalizeAngle180(val, -1);
+  setPantLogoAngle(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_pant_logo_angle', val);
+  persistLogoSetting('shivnaresh_pant_logo_angle', safe);
 };
 
 const updateBackScale = (val: number) => {
-  setBackLogoScale(val);
+  const safe = clampFinite(val, 6, 120, 56);
+  setBackLogoScale(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_back_logo_scale', val);
+  persistLogoSetting('shivnaresh_back_logo_scale', safe);
 };
 const updateBackX = (val: number) => {
-  setBackLogoX(val);
+  const safe = Math.round(clampFinite(val, 0, 100, 50) * 10) / 10;
+  setBackLogoX(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_back_logo_x', val);
+  persistLogoSetting('shivnaresh_back_logo_x', safe);
 };
 const updateBackY = (val: number) => {
-  setBackLogoY(val);
+  const safe = Math.round(clampFinite(val, 0, 100, 26) * 10) / 10;
+  setBackLogoY(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_back_logo_y', val);
+  persistLogoSetting('shivnaresh_back_logo_y', safe);
 };
 const updateBackAngle = (val: number) => {
-  setBackLogoAngle(val);
+  const safe = normalizeAngle180(val, 0);
+  setBackLogoAngle(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_back_logo_angle', val);
+  persistLogoSetting('shivnaresh_back_logo_angle', safe);
 };
 
 const updateExtraScale = (val: number) => {
-  setExtraLogoScale(val);
+  const safe = clampFinite(val, 6, 120, 34);
+  setExtraLogoScale(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_extra_logo_scale', val);
+  persistLogoSetting('shivnaresh_extra_logo_scale', safe);
 };
 const updateExtraX = (val: number) => {
-  setExtraLogoX(val);
+  const safe = Math.round(clampFinite(val, 0, 100, 20) * 10) / 10;
+  setExtraLogoX(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_extra_logo_x', val);
+  persistLogoSetting('shivnaresh_extra_logo_x', safe);
 };
 const updateExtraY = (val: number) => {
-  setExtraLogoY(val);
+  const safe = Math.round(clampFinite(val, 0, 100, 26) * 10) / 10;
+  setExtraLogoY(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_extra_logo_y', val);
+  persistLogoSetting('shivnaresh_extra_logo_y', safe);
 };
 const updateExtraAngle = (val: number) => {
-  setExtraLogoAngle(val);
+  const safe = normalizeAngle180(val, 0);
+  setExtraLogoAngle(safe);
   setIsOptionBDirty(true);
-  persistLogoSetting('shivnaresh_extra_logo_angle', val);
+  persistLogoSetting('shivnaresh_extra_logo_angle', safe);
 };
 
 // Active target polymorphic accessors for unified inspector controls
@@ -8776,11 +9321,40 @@ const getActiveTargetColor = (): string => {
 };
 
 const setActiveTargetColor = (c: string) => {
-  setHdLogoColor(c);
-  if (activeLogoTarget === 'chest') setChestLogoColor(c);
-  else if (activeLogoTarget === 'pant') setPantLogoColor(c);
-  else if (activeLogoTarget === 'back') setBackLogoColor(c);
-  else setExtraLogoColor(c);
+  const normalized = normalizeHexColor(c) || '#ffffff';
+  setHdLogoColor(normalized);
+  if (activeLogoTarget === 'chest') setChestLogoColor(normalized);
+  else if (activeLogoTarget === 'pant') setPantLogoColor(normalized);
+  else if (activeLogoTarget === 'back') setBackLogoColor(normalized);
+  else setExtraLogoColor(normalized);
+  setLogoHexDraft(normalized);
+  setLogoHexError(false);
+  setIsOptionBDirty(true);
+};
+
+useEffect(() => {
+  const cur =
+    activeLogoTarget === 'chest'
+      ? chestLogoColor || hdLogoColor
+      : activeLogoTarget === 'pant'
+        ? pantLogoColor || hdLogoColor
+        : activeLogoTarget === 'back'
+          ? backLogoColor || hdLogoColor
+          : extraLogoColor || hdLogoColor;
+  setLogoHexDraft(normalizeHexColor(cur) || '#ffffff');
+  setLogoHexError(false);
+}, [activeLogoTarget, chestLogoColor, pantLogoColor, backLogoColor, extraLogoColor, hdLogoColor]);
+
+const resetActiveSlot = () => {
+  const def = DEFAULT_SLOT_CONFIG[activeLogoTarget];
+  updateActiveX(def.x);
+  updateActiveY(def.y);
+  updateActiveScale(def.scale);
+  updateActiveAngle(def.angle);
+  updateActivePerspective(0);
+  updateActiveTiltY(0);
+  setActiveTargetStyle(def.style);
+  setHdLogoBend(0);
   setIsOptionBDirty(true);
 };
 
@@ -8848,7 +9422,7 @@ const getActivePerspective = (): number => {
 };
 
 const updateActivePerspective = (val: number) => {
-  const clamped = Math.round(val * 100) / 100;
+  const clamped = Math.round(clampFinite(val, -1, 1, 0) * 100) / 100;
   if (activeLogoTarget === 'chest') setHdLogoPerspective(clamped);
   else if (activeLogoTarget === 'pant') setPantLogoPerspective(clamped);
   else if (activeLogoTarget === 'back') setBackLogoPerspective(clamped);
@@ -8864,7 +9438,7 @@ const getActiveTiltY = (): number => {
 };
 
 const updateActiveTiltY = (val: number) => {
-  const clamped = Math.round(val * 100) / 100;
+  const clamped = Math.round(clampFinite(val, -1, 1, 0) * 100) / 100;
   if (activeLogoTarget === 'chest') setHdLogoTiltY(clamped);
   else if (activeLogoTarget === 'pant') setPantLogoTiltY(clamped);
   else if (activeLogoTarget === 'back') setBackLogoTiltY(clamped);
@@ -8892,34 +9466,36 @@ const isAnyLogoActive = showHdLogoOverlay || showPantLogo || showBackLogo || sho
 const applyPoseContour = (preset: 'front' | 'angled-left' | 'angled-right') => {
   setIsOptionBDirty(true);
   if (preset === 'front') {
-    setHdLogoAngle(-2.5);
-    setHdLogoPerspective(1.0);
+    setHdLogoAngle(-2);
+    setHdLogoPerspective(0);
+    setHdLogoTiltY(0);
     setHdLogoCurvature(12);
     setHdLogoCurveDirection('standard');
-    setPantLogoAngle(-1.0);
-    setPantLogoPerspective(1.0);
-    setBackLogoPerspective(1.0);
-    setExtraLogoPerspective(1.0);
+    setPantLogoAngle(-1);
+    setPantLogoPerspective(0);
+    setPantLogoTiltY(0);
+    setBackLogoPerspective(0);
+    setBackLogoTiltY(0);
+    setExtraLogoPerspective(0);
+    setExtraLogoTiltY(0);
   } else if (preset === 'angled-left') {
-    // Model turned towards their left (athlete turned in 3/4 pose like user's photo!)
-    setHdLogoAngle(-7.0);
-    setHdLogoPerspective(0.92);
+    setHdLogoAngle(-7);
+    setHdLogoPerspective(-0.22);
     setHdLogoCurvature(18);
     setHdLogoCurveDirection('left');
-    setPantLogoAngle(-3.0);
-    setPantLogoPerspective(0.94);
-    setBackLogoPerspective(0.95);
-    setExtraLogoPerspective(0.92);
+    setPantLogoAngle(-3);
+    setPantLogoPerspective(-0.18);
+    setBackLogoPerspective(-0.16);
+    setExtraLogoPerspective(-0.22);
   } else if (preset === 'angled-right') {
-    // Model turned towards their right
-    setHdLogoAngle(+5.5);
-    setHdLogoPerspective(0.92);
+    setHdLogoAngle(5.5);
+    setHdLogoPerspective(0.22);
     setHdLogoCurvature(18);
     setHdLogoCurveDirection('right');
-    setPantLogoAngle(+2.5);
-    setPantLogoPerspective(0.94);
-    setBackLogoPerspective(0.95);
-    setExtraLogoPerspective(0.92);
+    setPantLogoAngle(2.5);
+    setPantLogoPerspective(0.18);
+    setBackLogoPerspective(0.16);
+    setExtraLogoPerspective(0.22);
   }
 };
 
@@ -9630,10 +10206,10 @@ const isGlobalBusy = busy || videoBusy;
 
 /* Auto-detect high-contrast logo color from background fabric luminance */
 const autoDetectContrastColor = useCallback((imgUrl?: string | null) => {
-  const targetUrl = imgUrl || result || userGenerations[0]?.url;
+  const targetUrl = imgUrl || cleanResultBackup || result || userGenerations[0]?.url;
   if (!targetUrl) return;
   try {
-    const proxied = getProxiedImageUrl(resolveImageUrl(targetUrl));
+    const proxied = targetUrl.startsWith('data:') ? targetUrl : getProxiedImageUrl(resolveImageUrl(targetUrl));
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
@@ -9644,11 +10220,30 @@ const autoDetectContrastColor = useCallback((imgUrl?: string | null) => {
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const px = Math.floor((canvas.width * (activeLogoTarget === 'chest' ? hdLogoX : pantLogoX)) / 100);
-        const py = Math.floor((canvas.height * (activeLogoTarget === 'chest' ? hdLogoY : pantLogoY)) / 100);
-        const pData = ctx.getImageData(Math.max(0, px - 6), Math.max(0, py - 6), 12, 12).data;
+        const slotX =
+          activeLogoTarget === 'chest'
+            ? hdLogoX
+            : activeLogoTarget === 'pant'
+              ? pantLogoX
+              : activeLogoTarget === 'back'
+                ? backLogoX
+                : extraLogoX;
+        const slotY =
+          activeLogoTarget === 'chest'
+            ? hdLogoY
+            : activeLogoTarget === 'pant'
+              ? pantLogoY
+              : activeLogoTarget === 'back'
+                ? backLogoY
+                : extraLogoY;
+        const px = Math.floor((canvas.width * clampFinite(slotX, 0, 100, 50)) / 100);
+        const py = Math.floor((canvas.height * clampFinite(slotY, 0, 100, 30)) / 100);
+        const sx = Math.max(0, Math.min(canvas.width - 12, px - 6));
+        const sy = Math.max(0, Math.min(canvas.height - 12, py - 6));
+        const pData = ctx.getImageData(sx, sy, Math.min(12, canvas.width), Math.min(12, canvas.height)).data;
         let rTot = 0, gTot = 0, bTot = 0, count = 0;
         for (let i = 0; i < pData.length; i += 4) {
+          if (pData[i + 3] < 20) continue;
           rTot += pData[i];
           gTot += pData[i + 1];
           bTot += pData[i + 2];
@@ -9656,12 +10251,15 @@ const autoDetectContrastColor = useCallback((imgUrl?: string | null) => {
         }
         if (count > 0) {
           const lum = 0.2126 * (rTot / count) + 0.7152 * (gTot / count) + 0.0722 * (bTot / count);
-          const detected = lum > 125 ? '#111111' : '#ffffff';
+          const detected = lum > 135 ? '#111111' : '#ffffff';
           setHdLogoColor(detected);
           if (activeLogoTarget === 'chest') setChestLogoColor(detected);
           else if (activeLogoTarget === 'pant') setPantLogoColor(detected);
           else if (activeLogoTarget === 'back') setBackLogoColor(detected);
           else setExtraLogoColor(detected);
+          setLogoHexDraft(detected);
+          setLogoHexError(false);
+          setIsOptionBDirty(true);
         }
       } catch {
         // Cross-origin fallback
@@ -9670,7 +10268,7 @@ const autoDetectContrastColor = useCallback((imgUrl?: string | null) => {
     img.onerror = () => { };
     img.src = proxied;
   } catch { }
-}, [result, userGenerations, activeLogoTarget, hdLogoX, hdLogoY, pantLogoX, pantLogoY]);
+}, [result, cleanResultBackup, userGenerations, activeLogoTarget, hdLogoX, hdLogoY, pantLogoX, pantLogoY, backLogoX, backLogoY, extraLogoX, extraLogoY]);
 
 /* Batch Engine State (5-Pose Multi-Angle or Multi-Model / Multi-Garment) */
 const [fivePoseItems, setFivePoseItems] = useState<PoseItem[]>([]);
@@ -10882,15 +11480,15 @@ async function stampHdLogoOntoImage(
     posY: number,
     scalePx: number,
     angleDeg: number,
-    persp: number,
-    tiltY: number = 1.0
+    turnVal: number,
+    tiltVal: number = 0
   ) => {
-    const ratio = Math.max(0.005, Math.min(0.60, scalePx / dispW));
+    const ratio = Math.max(0.005, Math.min(0.60, clampFinite(scalePx, 6, 120, 48) / dispW));
     const logoW = Math.round(canvas.width * ratio);
     const logoH = Math.round(logoW * aspect);
-    const centerX = (canvas.width * posX) / 100;
-    const centerY = (canvas.height * posY) / 100;
-    const angleRad = (angleDeg * Math.PI) / 180;
+    const centerX = (canvas.width * clampFinite(posX, 0, 100, 50)) / 100;
+    const centerY = (canvas.height * clampFinite(posY, 0, 100, 50)) / 100;
+    const angleRad = (normalizeAngle180(angleDeg, 0) * Math.PI) / 180;
 
     renderRealisticLogoSlot({
       ctx,
@@ -10900,9 +11498,11 @@ async function stampHdLogoOntoImage(
       logoW,
       logoH,
       angleRad,
-      persp,
-      tiltY,
-      bend: hdLogoBend,
+      persp: 1,
+      tiltY: 1,
+      turn: clampFinite(turnVal, -1, 1, 0),
+      tilt: clampFinite(tiltVal, -1, 1, 0),
+      bend: clampFinite(hdLogoBend, -30, 30, 0),
       fabricBlend: fabricBlendEnabled,
       autoSkinMask: autoSkinMaskEnabled,
       surfaceWarp: surfaceWarpEnabled,
@@ -10966,7 +11566,7 @@ const [batchBrandProgress, setBatchBrandProgress] = useState<{ current: number; 
 async function handleBatchAddLogo(targetGens: UserGeneration[]) {
   if (!targetGens || targetGens.length === 0) return;
   const ok = window.confirm(
-    `Apply crisp HD Vector Shiv-Naresh branding to ${targetGens.length} image${targetGens.length > 1 ? 's' : ''} in high resolution (1807×3000)?\n\nBranded images will be permanently saved to My Sets with the EDITED badge.`
+    `Apply crisp HD Vector Shutterbug branding to ${targetGens.length} image${targetGens.length > 1 ? 's' : ''} in high resolution (1807×3000)?\n\nBranded images will be permanently saved to My Sets with the EDITED badge.`
   );
   if (!ok) return;
 
@@ -11642,14 +12242,17 @@ useEffect(() => {
   autoSaveTriggerRef.current = triggerAutoSaveToMySets;
 }, [triggerAutoSaveToMySets]);
 
-const handleSaveToMySets = async (targetFolder: 'ready' | 'edited' | 'generated' = 'edited') => {
+const handleSaveToMySets = async (
+  targetFolder: 'ready' | 'edited' | 'generated' = 'edited',
+  opts?: { replaceOriginal?: boolean }
+) => {
   if (!result) return;
   if (autoSaveTimerRef.current) {
     clearTimeout(autoSaveTimerRef.current);
   }
   try {
     setBusy(true);
-    setAutoSaveStatus(targetFolder === 'ready' ? 'Saving to Ready…' : 'Saving…');
+    setAutoSaveStatus(opts?.replaceOriginal ? 'Replacing original…' : targetFolder === 'ready' ? 'Saving to Ready…' : 'Saving…');
     let finalImg = result;
     let promptLabel = 'Studio Sportswear';
     const wasEdited = Boolean(eraseUndoStack.length > 0 || isOptionBDirty || activeRenderOption === 'b');
@@ -11677,8 +12280,9 @@ const handleSaveToMySets = async (targetFolder: 'ready' | 'edited' | 'generated'
 
     lastSavedUrlRef.current = finalImg;
 
-    // Always generate a fresh unique ID so each save/edit creates a distinct card in My Sets!
-    const newGenId = crypto.randomUUID();
+    const replacingId = opts?.replaceOriginal ? currentEditGenIdRef.current : '';
+    const isReplacing = Boolean(replacingId);
+    const newGenId = isReplacing ? replacingId : crypto.randomUUID();
     currentEditGenIdRef.current = newGenId;
 
     const savePayload = {
@@ -11687,12 +12291,11 @@ const handleSaveToMySets = async (targetFolder: 'ready' | 'edited' | 'generated'
       url: finalImg,
       isEdited: wasEdited,
       folder: targetFolder,
-      isNewSnapshot: true,
+      isNewSnapshot: !isReplacing,
       prompt: promptLabel,
       resolution: quality || '2k',
     };
 
-    // 1. Optimistic insertion: immediately display the new card in My Sets (<10ms)
     const optimisticGen: UserGeneration = {
       id: newGenId,
       type: 'image',
@@ -11711,7 +12314,6 @@ const handleSaveToMySets = async (targetFolder: 'ready' | 'edited' | 'generated'
     try {
       savedGen = await api.saveUserGeneration(savePayload);
     } catch (saveErr) {
-      // Fast fallback check if connection reset right at save commit
       try {
         const fresh = await api.userGenerations();
         const found = fresh.items?.find((g) => g.id === newGenId);
@@ -11721,7 +12323,6 @@ const handleSaveToMySets = async (targetFolder: 'ready' | 'edited' | 'generated'
       } catch { }
 
       if (!savedGen) {
-        // Retry once with a clean request
         try {
           savedGen = await api.saveUserGeneration(savePayload);
         } catch (retryErr) {
@@ -11750,12 +12351,14 @@ const handleSaveToMySets = async (targetFolder: 'ready' | 'edited' | 'generated'
       });
     }
     void loadUserGenerations();
-    setAutoSaveStatus(targetFolder === 'ready' ? 'Saved to Ready to Use' : 'Saved to My Sets');
+    setAutoSaveStatus(isReplacing ? 'Original replaced' : targetFolder === 'ready' ? 'Saved to Ready to Use' : 'Saved to My Sets');
     setTimeout(() => setAutoSaveStatus(''), 3000);
     alert(
-      targetFolder === 'ready'
-        ? 'Saved! The image is now permanently saved to My Sets → Ready to Use.'
-        : 'Saved! The edited image is now permanently saved to My Sets with the EDITED badge.'
+      isReplacing
+        ? 'Original image replaced with your current edited version.'
+        : targetFolder === 'ready'
+          ? 'Saved! The image is now permanently saved to My Sets -> Ready to Use.'
+          : 'Saved! The edited image is now permanently saved to My Sets with the EDITED badge.'
     );
   } catch (e: any) {
     setAutoSaveStatus('');
@@ -11764,6 +12367,20 @@ const handleSaveToMySets = async (targetFolder: 'ready' | 'edited' | 'generated'
     setBusy(false);
   }
 };
+
+// Ctrl+S shortcut in Studio saves current render/edit to Ready to Use
+useEffect(() => {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      if (pageView === 'studio' && result && !busy) {
+        e.preventDefault();
+        void handleSaveToMySets('ready');
+      }
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
+  return () => window.removeEventListener('keydown', onKeyDown);
+});
 
 
 
@@ -12346,7 +12963,7 @@ return (
               )}
               <div className="flex justify-between text-white/60">
                 <span>Engine Pipeline:</span>
-                <span className="font-semibold text-emerald-400">SHIV-NARESH Neural Atelier</span>
+                <span className="font-semibold text-emerald-400">Shutterbug Studio</span>
               </div>
             </div>
           </div>
@@ -12390,8 +13007,8 @@ return (
       <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5 sm:px-8">
         <div className="flex items-center gap-3">
           <a href="/" className={`flex items-center gap-2 text-xs font-semibold tracking-[0.2em] ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>
-            <img src="/brand-mark-white.png" alt="Shiv-Naresh" className="h-4 w-auto" />
-            SHIV-NARESH
+            <img src="/shutterbug-logo.png" alt="Shutterbug" className="h-7 w-auto object-contain rounded-sm" />
+            Shutterbug
           </a>
           <span className={`hidden sm:inline-block rounded-full px-2.5 py-0.5 text-[9px] font-semibold uppercase tracking-widest ${isLight ? 'bg-[#263B32] text-[#E7CFA4] border border-[#C9A468]/30' : 'bg-white/5 text-white/50'
             }`}>
@@ -12751,6 +13368,66 @@ return (
         loadingSets={loadingSets}
         generations={userGenerations}
         loadingGenerations={loadingGenerations}
+        uploads={uploads}
+        featureControls={(settings as any)?.featureControls}
+        onDeleteUpload={async (id, permanent = false) => {
+          setUploads((prev) => prev.filter((u) => u.id !== id));
+          try {
+            if (typeof (api as any).deleteUserUpload === 'function') {
+              await (api as any).deleteUserUpload(id, permanent);
+            } else {
+              await api.deleteUpload(id);
+            }
+          } catch (e: any) {
+            void loadUploads();
+            setError(e?.message || 'Could not delete upload');
+          }
+        }}
+        onBatchDeleteUploads={async (ids, permanent = false) => {
+          const idSet = new Set(ids);
+          setUploads((prev) => prev.filter((u) => !idSet.has(u.id)));
+          try {
+            if (typeof (api as any).batchDeleteUserUploads === 'function') {
+              await (api as any).batchDeleteUserUploads(ids, permanent);
+            } else {
+              await Promise.allSettled(ids.map((id) => api.deleteUpload(id)));
+            }
+          } catch (e: any) {
+            void loadUploads();
+            setError(e?.message || 'Could not delete selected uploads');
+          }
+        }}
+        onSendUploadToStudio={(item) => {
+          const resolved = resolveImageUrl(item.url);
+          if (!resolved) return;
+          setResult(resolved);
+          setCleanResultBackup(resolved);
+          setActiveRenderOption('b');
+          setShowHdLogoOverlay(true);
+          setIsEraseMode(false);
+          autoDetectContrastColor(resolved);
+          setPageView('studio');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onMoveUploadToReady={async (item) => {
+          const resolved = resolveImageUrl(item.url);
+          if (!resolved) return;
+          const newId = crypto.randomUUID();
+          const saved = await api.saveUserGeneration({
+            id: newId,
+            type: 'image',
+            url: resolved,
+            folder: 'ready',
+            isManualUpload: true,
+            isNewSnapshot: true,
+            title: item.name || 'Uploaded Image',
+            prompt: item.name || 'Uploaded Asset',
+          });
+          if (saved) {
+            setUserGenerations((prev) => [normalizeGen({ ...saved, folder: 'ready' }), ...prev.filter((g) => g.id !== saved.id)]);
+          }
+          void loadUserGenerations();
+        }}
         setError={setError}
         onUseSet={handleUseSet}
         onDeleteSet={(id) => setUploadSets((prev) => prev.filter((s) => s.id !== id))}
@@ -13046,23 +13723,24 @@ return (
             </div>
           </div>
 
-          {/* Official Shiv-Naresh HD Vector Branding Engine Setup Card */}
+          {/* Official Shutterbug HD Vector Branding Engine Setup Card */}
           <div id="branding-engine-selector" className={`rounded-2xl border p-4 ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-emerald-500/20 bg-emerald-950/10'}`}>
             <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-500 flex items-center gap-1.5">
-                  <span>✨ Shiv-Naresh HD Vector Branding Engine</span>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Shutterbug HD Logo Studio</span>
                 </span>
                 <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold border ${activeRenderOption
                     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-                    : 'border-amber-500/40 bg-amber-500/20 text-amber-300 font-black animate-pulse'
+                    : 'border-amber-500/40 bg-amber-500/20 text-amber-300 font-black'
                   }`}>
-                  {activeRenderOption === 'a' ? 'Option A Active' : activeRenderOption === 'b' ? 'Option B Active' : '⚠️ Mandatory: Select Option A or B'}
+                  {activeRenderOption === 'a' ? 'Option A Active' : activeRenderOption === 'b' ? 'Option B Active' : 'Select Option A or B'}
                 </span>
               </div>
             </div>
 
-            {/* 2 Big Mode Selector Cards: Option A vs Option B */}
+            {/* 2 Mode Selector Cards: Option A vs Option B */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
               <button
                 type="button"
@@ -13084,14 +13762,15 @@ return (
               >
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-xs font-bold flex items-center gap-1.5">
-                    <span>👕 Option A: Garment Original Logo</span>
+                    <Layers className="h-3.5 w-3.5 opacity-80" />
+                    <span>Option A: Original Logo</span>
                   </span>
                   {activeRenderOption === 'a' && (
-                    <span className="text-[9px] font-bold text-emerald-400">✓ Active</span>
+                    <span className="text-[9px] font-bold text-emerald-400 flex items-center gap-0.5"><Check className="h-3 w-3" /> Active</span>
                   )}
                 </div>
                 <p className={`text-[10px] leading-tight ${isLight ? 'text-gray-500' : 'text-white/50'}`}>
-                  Use authentic logo from reference photos. Zero duplicates, natural fabric drape.
+                  Keep authentic logo from reference photos. Natural fabric drape.
                 </p>
               </button>
 
@@ -13114,327 +13793,235 @@ return (
               >
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-xs font-bold flex items-center gap-1.5">
-                    <span>✨ Option B: Vector Replace (Any Logo / Any Slot)</span>
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Option B: HD Vector Replace</span>
                   </span>
                   {activeRenderOption === 'b' && (
-                    <span className="text-[9px] font-bold text-emerald-400">✓ Active</span>
+                    <span className="text-[9px] font-bold text-emerald-400 flex items-center gap-0.5"><Check className="h-3 w-3" /> Active</span>
                   )}
                 </div>
                 <p className={`text-[10px] leading-tight ${isLight ? 'text-gray-500' : 'text-white/50'}`}>
-                  100% crisp HD vector branding. Select any of 3 logos for chest, lower, back, or extra.
+                  Crisp HD vector branding for chest, lower, back, or extra slots.
                 </p>
               </button>
             </div>
 
             {(isAnyLogoActive || activeRenderOption === 'b') && (
               <div className="space-y-3.5 pt-1">
-                {/* Target Placement Combo Presets */}
+                {/* BASIC CONTROLS (Default Open) */}
+                {/* Placement Presets */}
                 <div>
                   <span className={`text-[10px] font-bold uppercase tracking-wider block mb-1.5 ${isLight ? 'text-slate-600' : 'text-white/40'}`}>
-                    Placement Presets (Chest, Lower, Back, Extra):
+                    Placement Presets
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowHdLogoOverlay(true);
-                        setShowPantLogo(true);
-                        setShowBackLogo(false);
-                        setShowExtraLogo(false);
-                        setActiveLogoTarget('chest');
-                        updateChestX(43.5); updateChestY(20.5); updateChestScale(24);
-                        updatePantX(63); updatePantY(61); updatePantScale(20);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${showHdLogoOverlay && showPantLogo && !showBackLogo && !showExtraLogo
-                          ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      🥋 Both (Chest + Lower)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowHdLogoOverlay(true);
-                        setShowPantLogo(false);
-                        setShowBackLogo(false);
-                        setShowExtraLogo(false);
-                        setActiveLogoTarget('chest');
-                        updateChestX(43.5); updateChestY(20.5); updateChestScale(22);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${showHdLogoOverlay && !showPantLogo && !showBackLogo && !showExtraLogo
-                          ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      👕 Only Chest
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowHdLogoOverlay(false);
-                        setShowPantLogo(true);
-                        setShowBackLogo(false);
-                        setShowExtraLogo(false);
-                        setActiveLogoTarget('pant');
-                        updatePantX(63); updatePantY(61); updatePantScale(18);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${!showHdLogoOverlay && showPantLogo && !showBackLogo && !showExtraLogo
-                          ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      👖 Only Lower (Pant)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowHdLogoOverlay(false);
-                        setShowPantLogo(false);
-                        setShowBackLogo(true);
-                        setShowExtraLogo(false);
-                        setActiveLogoTarget('back');
-                        updateBackX(50); updateBackY(26); updateBackScale(56);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${!showHdLogoOverlay && !showPantLogo && showBackLogo && !showExtraLogo
-                          ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      🎒 Only Back
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowHdLogoOverlay(true);
-                        setShowPantLogo(false);
-                        setShowBackLogo(true);
-                        setShowExtraLogo(false);
-                        setActiveLogoTarget('chest');
-                        updateChestX(43.5); updateChestY(20.5); updateChestScale(22);
-                        updateBackX(50); updateBackY(26); updateBackScale(56);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${showHdLogoOverlay && !showPantLogo && showBackLogo && !showExtraLogo
-                          ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      👕+🎒 Chest & Back
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowHdLogoOverlay(true);
-                        setShowPantLogo(true);
-                        setShowBackLogo(true);
-                        setShowExtraLogo(false);
-                        setActiveLogoTarget('chest');
-                        updateChestX(43.5); updateChestY(20.5); updateChestScale(22);
-                        updatePantX(63); updatePantY(61); updatePantScale(18);
-                        updateBackX(50); updateBackY(26); updateBackScale(56);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${showHdLogoOverlay && showPantLogo && showBackLogo
-                          ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      🥋+🎒 Full Kit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        toggleTarget('extra');
-                        setActiveLogoTarget('extra');
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${showExtraLogo
-                          ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      ➕ Extra Logo {showExtraLogo ? '✓' : ''}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowHdLogoOverlay(false);
-                        setShowPantLogo(false);
-                        setShowBackLogo(false);
-                        setShowExtraLogo(false);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${!isAnyLogoActive
-                          ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-white/20 text-white font-bold'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      Off
-                    </button>
+                    {[
+                      {
+                        label: 'Both (Chest + Lower)',
+                        active: showHdLogoOverlay && showPantLogo && !showBackLogo && !showExtraLogo,
+                        onClick: () => {
+                          setShowHdLogoOverlay(true);
+                          setShowPantLogo(true);
+                          setShowBackLogo(false);
+                          setShowExtraLogo(false);
+                          setActiveLogoTarget('chest');
+                          updateChestX(43.5); updateChestY(20.5); updateChestScale(48);
+                          updatePantX(63); updatePantY(61); updatePantScale(36);
+                        },
+                      },
+                      {
+                        label: 'Only Chest',
+                        active: showHdLogoOverlay && !showPantLogo && !showBackLogo && !showExtraLogo,
+                        onClick: () => {
+                          setShowHdLogoOverlay(true);
+                          setShowPantLogo(false);
+                          setShowBackLogo(false);
+                          setShowExtraLogo(false);
+                          setActiveLogoTarget('chest');
+                          updateChestX(43.5); updateChestY(20.5); updateChestScale(44);
+                        },
+                      },
+                      {
+                        label: 'Only Lower',
+                        active: !showHdLogoOverlay && showPantLogo && !showBackLogo && !showExtraLogo,
+                        onClick: () => {
+                          setShowHdLogoOverlay(false);
+                          setShowPantLogo(true);
+                          setShowBackLogo(false);
+                          setShowExtraLogo(false);
+                          setActiveLogoTarget('pant');
+                          updatePantX(63); updatePantY(61); updatePantScale(36);
+                        },
+                      },
+                      {
+                        label: 'Only Back',
+                        active: !showHdLogoOverlay && !showPantLogo && showBackLogo && !showExtraLogo,
+                        onClick: () => {
+                          setShowHdLogoOverlay(false);
+                          setShowPantLogo(false);
+                          setShowBackLogo(true);
+                          setShowExtraLogo(false);
+                          setActiveLogoTarget('back');
+                          updateBackX(50); updateBackY(26); updateBackScale(56);
+                        },
+                      },
+                      {
+                        label: 'Chest & Back',
+                        active: showHdLogoOverlay && !showPantLogo && showBackLogo && !showExtraLogo,
+                        onClick: () => {
+                          setShowHdLogoOverlay(true);
+                          setShowPantLogo(false);
+                          setShowBackLogo(true);
+                          setShowExtraLogo(false);
+                          setActiveLogoTarget('chest');
+                          updateChestX(43.5); updateChestY(20.5); updateChestScale(44);
+                          updateBackX(50); updateBackY(26); updateBackScale(56);
+                        },
+                      },
+                      {
+                        label: 'Full Kit',
+                        active: showHdLogoOverlay && showPantLogo && showBackLogo,
+                        onClick: () => {
+                          setShowHdLogoOverlay(true);
+                          setShowPantLogo(true);
+                          setShowBackLogo(true);
+                          setShowExtraLogo(false);
+                          setActiveLogoTarget('chest');
+                          updateChestX(43.5); updateChestY(20.5); updateChestScale(44);
+                          updatePantX(63); updatePantY(61); updatePantScale(36);
+                          updateBackX(50); updateBackY(26); updateBackScale(56);
+                        },
+                      },
+                      {
+                        label: showExtraLogo ? 'Extra: ON' : 'Extra Logo',
+                        active: showExtraLogo,
+                        onClick: () => {
+                          toggleTarget('extra');
+                          setActiveLogoTarget('extra');
+                        },
+                      },
+                      {
+                        label: 'All Off',
+                        active: !isAnyLogoActive,
+                        onClick: () => {
+                          setShowHdLogoOverlay(false);
+                          setShowPantLogo(false);
+                          setShowBackLogo(false);
+                          setShowExtraLogo(false);
+                        },
+                      },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={preset.onClick}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${preset.active
+                            ? isLight ? 'bg-gray-900 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
+                            : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
+                          }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
                 {/* Slot Selector Tabs: Chest | Lower | Back | Extra */}
                 <div className="space-y-1.5">
-                  <span className={`text-[10px] font-bold uppercase tracking-wider block ${isLight ? 'text-slate-800' : 'text-white/60'}`}>
-                    Selected Logo Slot & Fine-Tuning:
-                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/60'}`}>
+                      Logo Slot
+                    </span>
+                    <button
+                      type="button"
+                      onClick={resetActiveSlot}
+                      className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border cursor-pointer transition ${isLight ? 'border-gray-300 text-gray-700 hover:bg-gray-100' : 'border-white/15 text-white/70 hover:bg-white/10 hover:text-white'}`}
+                      title={`Reset ${activeLogoTarget} slot position, size, rotation, and tilt`}
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset Slot</span>
+                    </button>
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLogoTarget('chest');
-                        setShowHdLogoOverlay(true);
-                      }}
-                      className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${activeLogoTarget === 'chest'
-                          ? 'border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500 font-bold'
-                          : isLight ? 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span>👕 Chest</span>
-                        <span className={`text-[9px] font-bold ${showHdLogoOverlay ? 'text-emerald-400' : 'opacity-40'}`}>
-                          {showHdLogoOverlay ? 'ON' : 'OFF'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] opacity-60 font-mono mt-0.5 capitalize">{chestLogoStyle}</p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLogoTarget('pant');
-                        setShowPantLogo(true);
-                      }}
-                      className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${activeLogoTarget === 'pant'
-                          ? 'border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500 font-bold'
-                          : isLight ? 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span>👖 Lower</span>
-                        <span className={`text-[9px] font-bold ${showPantLogo ? 'text-emerald-400' : 'opacity-40'}`}>
-                          {showPantLogo ? 'ON' : 'OFF'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] opacity-60 font-mono mt-0.5 capitalize">{pantLogoStyle}</p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLogoTarget('back');
-                        setShowBackLogo(true);
-                      }}
-                      className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${activeLogoTarget === 'back'
-                          ? 'border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500 font-bold'
-                          : isLight ? 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span>🎒 Back</span>
-                        <span className={`text-[9px] font-bold ${showBackLogo ? 'text-emerald-400' : 'opacity-40'}`}>
-                          {showBackLogo ? 'ON' : 'OFF'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] opacity-60 font-mono mt-0.5 capitalize">{backLogoStyle}</p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveLogoTarget('extra');
-                        setShowExtraLogo(true);
-                      }}
-                      className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${activeLogoTarget === 'extra'
-                          ? 'border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500 font-bold'
-                          : isLight ? 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                    >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span>➕ Extra</span>
-                        <span className={`text-[9px] font-bold ${showExtraLogo ? 'text-emerald-400' : 'opacity-40'}`}>
-                          {showExtraLogo ? 'ON' : 'OFF'}
-                        </span>
-                      </div>
-                      <p className="text-[9px] opacity-60 font-mono mt-0.5 capitalize">{extraLogoStyle}</p>
-                    </button>
+                    {([
+                      { id: 'chest' as LogoTarget, label: 'Chest', enabled: showHdLogoOverlay, style: chestLogoStyle },
+                      { id: 'pant' as LogoTarget, label: 'Lower', enabled: showPantLogo, style: pantLogoStyle },
+                      { id: 'back' as LogoTarget, label: 'Back', enabled: showBackLogo, style: backLogoStyle },
+                      { id: 'extra' as LogoTarget, label: 'Extra', enabled: showExtraLogo, style: extraLogoStyle },
+                    ]).map((slot) => (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        onClick={() => setActiveLogoTarget(slot.id)}
+                        className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${activeLogoTarget === slot.id
+                            ? 'border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500 font-bold'
+                            : isLight ? 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
+                          }`}
+                      >
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span>{slot.label}</span>
+                          <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full ${slot.enabled ? 'bg-emerald-500/20 text-emerald-400' : 'bg-white/5 opacity-50'}`}>
+                            {slot.enabled ? 'ON' : 'OFF'}
+                          </span>
+                        </div>
+                        <p className="text-[9px] opacity-60 font-mono mt-0.5 capitalize">{slot.style}</p>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                {/* 1. Logo Style / Variant for the Active Slot */}
+                {/* 1. Logo Style for Active Slot */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
                     <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/60'}`}>
-                      Logo Style for {activeLogoTarget.toUpperCase()}:
+                      Style ({activeLogoTarget.toUpperCase()})
                     </span>
                     <button
                       type="button"
                       onClick={() => toggleTarget(activeLogoTarget)}
-                      className="text-[9px] font-semibold text-emerald-400 hover:underline cursor-pointer"
+                      className="text-[10px] font-semibold text-emerald-400 hover:underline cursor-pointer"
                     >
                       {isTargetEnabled(activeLogoTarget) ? 'Turn this slot OFF' : 'Turn this slot ON'}
                     </button>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTargetStyle('classic')}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${getActiveTargetStyle() === 'classic'
-                          ? 'bg-emerald-500 text-white shadow-xs'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                      title="Classic Cheetah + Curved SHIV-NARESH Text"
-                    >
-                      <span>🐅 Classic</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTargetStyle('modern')}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${getActiveTargetStyle() === 'modern'
-                          ? 'bg-emerald-500 text-white shadow-xs'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                      title="Modern Speed-Slash Icon (Negative Space Claw Cuts)"
-                    >
-                      <span>⚡ Speed-Slash</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTargetStyle('embroidered')}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${getActiveTargetStyle() === 'embroidered'
-                          ? 'bg-emerald-500 text-white shadow-xs'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                      title="Authentic Needle & Thread Embroidered Cheetah + Block Lettering (3D Stitch Weave)"
-                    >
-                      <span>🧵 Embroidered</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTargetStyle('sn')}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${getActiveTargetStyle() === 'sn'
-                          ? 'bg-emerald-500 text-white shadow-xs'
-                          : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
-                        }`}
-                      title="SN Monogram Logo"
-                    >
-                      <span>SN Monogram</span>
-                    </button>
+                    {([
+                      { id: 'classic' as LogoStyle, label: 'Classic', title: 'Classic cheetah + curved wordmark' },
+                      { id: 'modern' as LogoStyle, label: 'Speed-Slash', title: 'Modern speed-slash icon' },
+                      { id: 'embroidered' as LogoStyle, label: 'Embroidered', title: '3D stitched embroidered emblem' },
+                      { id: 'sn' as LogoStyle, label: 'Monogram', title: 'Compact monogram emblem' },
+                    ]).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setActiveTargetStyle(st.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${getActiveTargetStyle() === st.id
+                            ? 'bg-emerald-500 text-white shadow-xs'
+                            : isLight ? 'bg-gray-100 text-gray-700 hover:bg-gray-200' : 'bg-white/5 text-white/70 hover:bg-white/10'
+                          }`}
+                        title={st.title}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                {/* 2. Color Selection for Active Slot */}
+                {/* 2. Color + Validated Hex + Auto Match Fabric */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
                     <div className="flex items-center gap-2">
                       <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/60'}`}>
-                        Color for {activeLogoTarget.toUpperCase()} (16.7M Colors)
+                        Color ({activeLogoTarget.toUpperCase()})
                       </span>
                       <button
                         type="button"
                         onClick={() => autoDetectContrastColor()}
                         className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 flex items-center gap-1 cursor-pointer"
-                        title="Automatically detect high-contrast color from garment fabric"
+                        title="Detect contrasting color from underlying garment fabric"
                       >
-                        <span>🤖 Auto Match Fabric</span>
+                        <Sparkles className="h-2.5 w-2.5" />
+                        <span>Auto Match Fabric</span>
                       </button>
                     </div>
                     <span className="text-[10px] font-mono text-emerald-400 font-bold">{getActiveTargetColor()}</span>
@@ -13457,394 +14044,365 @@ return (
                       ))}
                     </div>
 
-                    {/* Native Color Wheel + Hex input */}
-                    <div className={`flex items-center gap-1.5 border rounded-full px-2.5 py-0.5 ${isLight ? 'border-gray-300 bg-gray-50' : 'border-emerald-500/30 bg-black/40'}`}>
+                    <div className={`flex items-center gap-1.5 border rounded-full px-2.5 py-0.5 ${logoHexError ? 'border-red-500 bg-red-500/10' : isLight ? 'border-gray-300 bg-gray-50' : 'border-emerald-500/30 bg-black/40'}`}>
                       <input
                         type="color"
-                        value={getActiveTargetColor().startsWith('#') && getActiveTargetColor().length === 7 ? getActiveTargetColor() : '#ffffff'}
+                        value={normalizeHexColor(getActiveTargetColor()) || '#ffffff'}
                         onChange={(e) => setActiveTargetColor(e.target.value)}
                         className="w-4 h-4 rounded-full cursor-pointer border-0 bg-transparent p-0"
-                        title="Click for full 16.7M Color Wheel + Browser Eyedropper"
+                        title="Pick custom color"
                       />
                       <input
                         type="text"
-                        value={getActiveTargetColor()}
-                        onChange={(e) => setActiveTargetColor(e.target.value)}
+                        value={logoHexDraft}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setLogoHexDraft(v);
+                          const valid = normalizeHexColor(v);
+                          if (valid) {
+                            setLogoHexError(false);
+                            setHdLogoColor(valid);
+                            if (activeLogoTarget === 'chest') setChestLogoColor(valid);
+                            else if (activeLogoTarget === 'pant') setPantLogoColor(valid);
+                            else if (activeLogoTarget === 'back') setBackLogoColor(valid);
+                            else setExtraLogoColor(valid);
+                            setIsOptionBDirty(true);
+                          } else {
+                            setLogoHexError(true);
+                          }
+                        }}
+                        onBlur={() => {
+                          const valid = normalizeHexColor(logoHexDraft);
+                          if (valid) {
+                            setActiveTargetColor(valid);
+                          } else {
+                            setLogoHexDraft(normalizeHexColor(getActiveTargetColor()) || '#ffffff');
+                            setLogoHexError(false);
+                          }
+                        }}
                         placeholder="#ffffff"
+                        aria-invalid={logoHexError}
                         className={`w-16 bg-transparent text-[10px] font-mono outline-none ${isLight ? 'text-gray-800' : 'text-white'}`}
                         maxLength={7}
                       />
                     </div>
+                    {logoHexError && (
+                      <span className="text-[9px] text-red-400 font-semibold">Use #fff or #ffffff</span>
+                    )}
                   </div>
                 </div>
 
-                {/* 3. Positioning & Calibration for Active Slot */}
-                <div className="space-y-2">
-                  {/* Angle Memory Presets (localStorage-persisted across images) */}
-                  <div className={`p-2 rounded-xl border space-y-1.5 ${isLight ? 'border-gray-200 bg-gray-50/80' : 'border-white/10 bg-black/30'}`}>
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
-                        Angle Memory
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {activeAnglePresetId && (
-                          <button
-                            type="button"
-                            onClick={() => saveLogoAnglePreset(activeAnglePresetId)}
-                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
-                              savedAngleFlashId === activeAnglePresetId
-                                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400'
-                                : isLight
-                                  ? 'border-gray-300 bg-white text-gray-800 hover:bg-gray-100'
-                                  : 'border-white/20 bg-white/5 text-white/85 hover:bg-white/10'
-                            }`}
-                            title="Overwrite the active angle preset with the current logo placement & style"
-                          >
-                            {savedAngleFlashId === activeAnglePresetId ? 'Saved' : 'Save Position'}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setIsSavingCustomAngle((v) => !v)}
-                          className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
-                            isSavingCustomAngle
-                              ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
-                              : isLight
-                                ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
-                                : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/10'
-                          }`}
-                        >
-                          {isSavingCustomAngle ? 'Close' : '+ Custom'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {logoAnglePresets.map((preset) => {
-                        const isActive = activeAnglePresetId === preset.id;
-                        return (
-                          <div
-                            key={preset.id}
-                            className={`inline-flex items-center rounded-lg border text-[10px] font-semibold transition ${
-                              isActive
-                                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
-                                : isLight
-                                  ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
-                                  : 'border-white/15 bg-white/5 text-white/80 hover:bg-white/10'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => applyLogoAnglePreset(preset)}
-                              className="px-2 py-1 cursor-pointer"
-                              title={`Apply "${preset.name}" position & style`}
-                            >
-                              {preset.name}
-                            </button>
-                            {!preset.builtIn && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  deleteCustomAnglePreset(preset.id);
-                                }}
-                                className="pr-1.5 pl-0.5 py-1 text-[10px] opacity-55 hover:opacity-100 hover:text-red-400 cursor-pointer"
-                                title={`Delete "${preset.name}"`}
-                                aria-label={`Delete ${preset.name}`}
-                              >
-                                ×
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {isSavingCustomAngle && (
-                      <div className="pt-1.5 border-t border-white/10 space-y-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={customAngleName}
-                            onChange={(e) => setCustomAngleName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && customAngleName.trim()) {
-                                saveLogoAnglePreset('', customAngleName);
-                              }
-                            }}
-                            placeholder="New angle name (e.g. 3/4 Walk)"
-                            className={`flex-1 rounded-md border px-2 py-1 text-[10px] outline-none ${
-                              isLight
-                                ? 'border-gray-300 bg-white text-gray-800'
-                                : 'border-white/15 bg-black/40 text-white placeholder:text-white/35'
-                            }`}
-                            maxLength={32}
-                          />
-                          <button
-                            type="button"
-                            disabled={!customAngleName.trim()}
-                            onClick={() => saveLogoAnglePreset('', customAngleName)}
-                            className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer disabled:opacity-40"
-                          >
-                            Save Custom Angle
-                          </button>
-                        </div>
-                        <div className="flex items-center gap-1 flex-wrap text-[9px]">
-                          <span className="opacity-50 mr-0.5">Or update slot:</span>
-                          {logoAnglePresets.filter((p) => p.builtIn).map((p) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => saveLogoAnglePreset(p.id)}
-                              className={`px-1.5 py-0.5 rounded border cursor-pointer ${
-                                isLight ? 'border-gray-300 hover:bg-gray-100 text-gray-700' : 'border-white/15 hover:bg-white/10 text-white/75'
-                              }`}
-                            >
-                              {p.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
+                {/* 3. Position Presets + Nudge + Size + Rotation (Basic) */}
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/60'}`}>
-                      {activeLogoTarget.toUpperCase()} Position Presets:
+                      {activeLogoTarget.toUpperCase()} Position Presets
+                    </span>
+                    <span className="text-[9px] font-mono opacity-60">
+                      X {getActiveX().toFixed(1)}% · Y {getActiveY().toFixed(1)}%
                     </span>
                   </div>
 
-                  {/* Presets by Slot */}
                   {activeLogoTarget === 'chest' && (
                     <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-                      <span className={`text-[9px] uppercase font-bold shrink-0 ${isLight ? 'text-gray-500' : 'text-white/40'}`}>Spot:</span>
-                      <button type="button" onClick={() => { updateChestX(43.5); updateChestY(20.5); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">👈 Left Chest</button>
-                      <button type="button" onClick={() => { updateChestX(50.0); updateChestY(20.5); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">🎯 Center Chest</button>
-                      <button type="button" onClick={() => { updateChestX(58.5); updateChestY(20.5); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">👉 Right Chest</button>
-                      <button type="button" onClick={() => updateChestY(17.0)} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">⬆️ Collar High</button>
+                      <button type="button" onClick={() => { updateChestX(43.5); updateChestY(20.5); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Left Chest</button>
+                      <button type="button" onClick={() => { updateChestX(50.0); updateChestY(20.5); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Center Chest</button>
+                      <button type="button" onClick={() => { updateChestX(58.5); updateChestY(20.5); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Right Chest</button>
+                      <button type="button" onClick={() => updateChestY(17.0)} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Collar High</button>
                     </div>
                   )}
 
                   {activeLogoTarget === 'pant' && (
                     <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-                      <span className={`text-[9px] uppercase font-bold shrink-0 ${isLight ? 'text-gray-500' : 'text-white/40'}`}>Spot:</span>
-                      <button type="button" onClick={() => { updatePantX(63.0); updatePantY(61.0); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">👈 Left Thigh</button>
-                      <button type="button" onClick={() => { updatePantX(37.0); updatePantY(61.0); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">👉 Right Thigh</button>
-                      <button type="button" onClick={() => updatePantY(55.0)} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">⬆️ High Thigh</button>
-                      <button type="button" onClick={() => updatePantY(68.0)} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">⬇️ Lower Thigh</button>
+                      <button type="button" onClick={() => { updatePantX(63.0); updatePantY(61.0); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Left Thigh</button>
+                      <button type="button" onClick={() => { updatePantX(37.0); updatePantY(61.0); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Right Thigh</button>
+                      <button type="button" onClick={() => updatePantY(55.0)} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">High Thigh</button>
+                      <button type="button" onClick={() => updatePantY(68.0)} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Lower Thigh</button>
                     </div>
                   )}
 
                   {activeLogoTarget === 'back' && (
                     <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-                      <span className={`text-[9px] uppercase font-bold shrink-0 ${isLight ? 'text-gray-500' : 'text-white/40'}`}>Spot:</span>
-                      <button type="button" onClick={() => { updateBackX(50.0); updateBackY(18.0); updateBackScale(60); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">⬆️ Across Shoulders</button>
-                      <button type="button" onClick={() => { updateBackX(50.0); updateBackY(26.0); updateBackScale(52); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">🎯 Center Back</button>
-                      <button type="button" onClick={() => { updateBackX(50.0); updateBackY(38.0); updateBackScale(42); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">⬇️ Lower Back</button>
+                      <button type="button" onClick={() => { updateBackX(50.0); updateBackY(18.0); updateBackScale(60); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Shoulders</button>
+                      <button type="button" onClick={() => { updateBackX(50.0); updateBackY(26.0); updateBackScale(52); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Center Back</button>
+                      <button type="button" onClick={() => { updateBackX(50.0); updateBackY(38.0); updateBackScale(42); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Lower Back</button>
                     </div>
                   )}
 
                   {activeLogoTarget === 'extra' && (
                     <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-                      <span className={`text-[9px] uppercase font-bold shrink-0 ${isLight ? 'text-gray-500' : 'text-white/40'}`}>Spot:</span>
-                      <button type="button" onClick={() => { updateExtraX(18.0); updateExtraY(28.0); updateExtraScale(32); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">👈 Left Sleeve</button>
-                      <button type="button" onClick={() => { updateExtraX(82.0); updateExtraY(28.0); updateExtraScale(32); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">👉 Right Sleeve</button>
-                      <button type="button" onClick={() => { updateExtraX(50.0); updateExtraY(14.0); updateExtraScale(24); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">🏷️ Collar / Neck</button>
-                      <button type="button" onClick={() => { updateExtraX(35.0); updateExtraY(52.0); updateExtraScale(28); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">👖 Pocket / Hip</button>
+                      <button type="button" onClick={() => { updateExtraX(18.0); updateExtraY(28.0); updateExtraScale(32); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Left Sleeve</button>
+                      <button type="button" onClick={() => { updateExtraX(82.0); updateExtraY(28.0); updateExtraScale(32); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Right Sleeve</button>
+                      <button type="button" onClick={() => { updateExtraX(50.0); updateExtraY(14.0); updateExtraScale(24); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Collar / Neck</button>
+                      <button type="button" onClick={() => { updateExtraX(35.0); updateExtraY(52.0); updateExtraScale(28); }} className="px-2 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">Pocket / Hip</button>
                     </div>
                   )}
 
-                  {/* Precision 1% Nudge Buttons + Size Controls */}
-                  <div className={`p-2 rounded-xl border flex items-center justify-between flex-wrap gap-2 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/10 bg-black/30'
-                    }`}>
-                    <div className="flex items-center gap-1.5">
-                      <span className={`text-[9px] font-bold uppercase tracking-wider ${isLight ? 'text-gray-500' : 'text-white/40'}`}>
-                        Nudge 1%:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => updateActiveY(Math.max(2, Math.round((getActiveY() - 1) * 10) / 10))}
-                        className={`w-6 h-6 rounded-md border flex items-center justify-center text-xs cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
-                          }`}
-                        title="Move Up 1%"
-                      >
-                        ⬆️
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateActiveY(Math.min(98, Math.round((getActiveY() + 1) * 10) / 10))}
-                        className={`w-6 h-6 rounded-md border flex items-center justify-center text-xs cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
-                          }`}
-                        title="Move Down 1%"
-                      >
-                        ⬇️
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateActiveX(Math.max(2, Math.round((getActiveX() - 1) * 10) / 10))}
-                        className={`w-6 h-6 rounded-md border flex items-center justify-center text-xs cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
-                          }`}
-                        title="Move Left 1%"
-                      >
-                        ⬅️
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateActiveX(Math.min(98, Math.round((getActiveX() + 1) * 10) / 10))}
-                        className={`w-6 h-6 rounded-md border flex items-center justify-center text-xs cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
-                          }`}
-                        title="Move Right 1%"
-                      >
-                        ➡️
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className={`text-[9px] font-bold uppercase tracking-wider ${isLight ? 'text-gray-500' : 'text-white/40'}`}>
-                        Size:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => updateActiveScale(Math.max(6, getActiveScale() - 2))}
-                        className={`px-2 h-6 rounded-md border text-[10px] font-bold cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
-                          }`}
-                        title="Decrease size (-2px)"
-                      >
-                        ➖
-                      </button>
-                      <span className="text-[10px] font-mono font-bold text-emerald-400 min-w-8 text-center">
-                        {`${getActiveScale()}px`}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => updateActiveScale(Math.min(70, getActiveScale() + 2))}
-                        className={`px-2 h-6 rounded-md border text-[10px] font-bold cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
-                          }`}
-                        title="Increase size (+2px)"
-                      >
-                        ➕
-                      </button>
-                    </div>
-
-                    <div className="text-[9px] font-mono opacity-60">
-                      X: {getActiveX()}% · Y: {getActiveY()}%
-                    </div>
-                  </div>
-
-                  {/* 3.1 360° Rotation & 3D Edge-On Turn Controls (Rotates on same position) */}
-                  <div className={`p-2.5 rounded-xl border space-y-2.5 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/10 bg-black/30'
-                    }`}>
-                    {/* 2D 360° Surface Rotation */}
-                    <div>
-                      <div className="flex items-center justify-between text-[10px] mb-1">
-                        <span className={`font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                          🔄 360° Surface Rotation:
+                  {/* Precision 1% Nudge (Hold-to-Repeat) + Size Slider (Consistent px) */}
+                  <div className={`p-2.5 rounded-xl border space-y-2.5 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/10 bg-black/30'}`}>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`text-[9px] font-bold uppercase tracking-wider ${isLight ? 'text-gray-500' : 'text-white/40'}`}>
+                          Nudge 1%
                         </span>
-                        <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onPointerDown={() => startHoldRepeat(() => updateActiveY(getActiveY() - 1))}
+                          onPointerUp={stopHoldRepeat}
+                          onPointerLeave={stopHoldRepeat}
+                          onPointerCancel={stopHoldRepeat}
+                          className={`w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'}`}
+                          title="Move up 1% (hold to repeat)"
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={() => startHoldRepeat(() => updateActiveY(getActiveY() + 1))}
+                          onPointerUp={stopHoldRepeat}
+                          onPointerLeave={stopHoldRepeat}
+                          onPointerCancel={stopHoldRepeat}
+                          className={`w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'}`}
+                          title="Move down 1% (hold to repeat)"
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={() => startHoldRepeat(() => updateActiveX(getActiveX() - 1))}
+                          onPointerUp={stopHoldRepeat}
+                          onPointerLeave={stopHoldRepeat}
+                          onPointerCancel={stopHoldRepeat}
+                          className={`w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'}`}
+                          title="Move left 1% (hold to repeat)"
+                        >
+                          <ArrowLeft className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={() => startHoldRepeat(() => updateActiveX(getActiveX() + 1))}
+                          onPointerUp={stopHoldRepeat}
+                          onPointerLeave={stopHoldRepeat}
+                          onPointerCancel={stopHoldRepeat}
+                          className={`w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'}`}
+                          title="Move right 1% (hold to repeat)"
+                        >
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <span className={`text-[9px] font-bold uppercase tracking-wider ${isLight ? 'text-gray-500' : 'text-white/40'}`}>
+                          Size (px)
+                        </span>
+                        <button
+                          type="button"
+                          onPointerDown={() => startHoldRepeat(() => updateActiveScale(getActiveScale() - 2))}
+                          onPointerUp={stopHoldRepeat}
+                          onPointerLeave={stopHoldRepeat}
+                          onPointerCancel={stopHoldRepeat}
+                          className={`w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'}`}
+                          title="Decrease size (-2px, hold to repeat)"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="text-[10px] font-mono font-bold text-emerald-400 min-w-10 text-center">
+                          {`${Math.round(getActiveScale())}px`}
+                        </span>
+                        <button
+                          type="button"
+                          onPointerDown={() => startHoldRepeat(() => updateActiveScale(getActiveScale() + 2))}
+                          onPointerUp={stopHoldRepeat}
+                          onPointerLeave={stopHoldRepeat}
+                          onPointerCancel={stopHoldRepeat}
+                          className={`w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'}`}
+                          title="Increase size (+2px, hold to repeat)"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateActiveScale(DEFAULT_SLOT_CONFIG[activeLogoTarget].scale)}
+                          className="text-[9px] underline opacity-65 hover:opacity-100 cursor-pointer ml-1"
+                          title="Reset size"
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="range"
+                      min="6"
+                      max="120"
+                      step="1"
+                      value={Math.round(clampFinite(getActiveScale(), 6, 120, 48))}
+                      onChange={(e) => updateActiveScale(Number(e.target.value))}
+                      className="w-full accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
+                    />
+
+                    {/* Single Normalized -180°..+180° Rotation Slider */}
+                    <div className="pt-2 border-t border-white/10">
+                      <div className="flex items-center justify-between text-[10px] mb-1">
+                        <span className={`font-bold uppercase tracking-wider flex items-center gap-1 ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+                          <RotateCw className="h-3 w-3" />
+                          <span>Rotation</span>
+                        </span>
+                        <div className="flex items-center gap-2">
                           <span className="font-mono text-emerald-400 font-bold">
-                            {Math.round(getActiveAngle())}°
+                            {`${Math.round(normalizeAngle180(getActiveAngle(), 0))}°`}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => updateActiveAngle(0)}
+                            className="text-[9px] underline opacity-65 hover:opacity-100 cursor-pointer"
+                            title="Reset rotation to 0°"
+                          >
+                            Reset
+                          </button>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => updateActiveAngle((getActiveAngle() - 1 + 360) % 360)}
-                          className={`w-6 h-6 rounded-md border flex items-center justify-center text-xs cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
-                            }`}
-                          title="Rotate Left 1°"
+                          onPointerDown={() => startHoldRepeat(() => updateActiveAngle(getActiveAngle() - 1))}
+                          onPointerUp={stopHoldRepeat}
+                          onPointerLeave={stopHoldRepeat}
+                          onPointerCancel={stopHoldRepeat}
+                          className={`w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'}`}
+                          title="Rotate counter-clockwise 1°"
                         >
-                          ↺
+                          <RotateCcw className="h-3 w-3" />
                         </button>
                         <input
                           type="range"
-                          min="0"
-                          max="360"
+                          min="-180"
+                          max="180"
                           step="1"
-                          value={(Math.round(getActiveAngle()) % 360 + 360) % 360}
+                          value={Math.round(normalizeAngle180(getActiveAngle(), 0))}
                           onChange={(e) => updateActiveAngle(Number(e.target.value))}
                           className="flex-1 accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
                         />
                         <button
                           type="button"
-                          onClick={() => updateActiveAngle((getActiveAngle() + 1) % 360)}
-                          className={`w-6 h-6 rounded-md border flex items-center justify-center text-xs cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'
-                            }`}
-                          title="Rotate Right 1°"
+                          onPointerDown={() => startHoldRepeat(() => updateActiveAngle(getActiveAngle() + 1))}
+                          onPointerUp={stopHoldRepeat}
+                          onPointerLeave={stopHoldRepeat}
+                          onPointerCancel={stopHoldRepeat}
+                          className={`w-6 h-6 rounded-md border flex items-center justify-center cursor-pointer ${isLight ? 'bg-white border-gray-300 text-gray-800 hover:bg-gray-100' : 'bg-white/10 border-white/20 text-white hover:bg-white/20'}`}
+                          title="Rotate clockwise 1°"
                         >
-                          ↻
+                          <RotateCw className="h-3 w-3" />
                         </button>
                       </div>
-                      {/* 360 Quick Presets */}
                       <div className="flex items-center gap-1 mt-1.5 flex-wrap text-[9px]">
-                        <button type="button" onClick={() => updateActiveAngle(0)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">0° (Straight)</button>
-                        <button type="button" onClick={() => updateActiveAngle(90)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">90° (Vertical)</button>
-                        <button type="button" onClick={() => updateActiveAngle(180)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">180° (Inverted / Ulta)</button>
-                        <button type="button" onClick={() => updateActiveAngle(270)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">270° (Vertical 2)</button>
-                        <button type="button" onClick={() => updateActiveAngle(360)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">360° (Full Circle)</button>
+                        {[-90, 0, 90, 180].map((deg) => (
+                          <button
+                            key={deg}
+                            type="button"
+                            onClick={() => updateActiveAngle(deg)}
+                            className={`px-2 py-0.5 rounded border cursor-pointer ${Math.round(normalizeAngle180(getActiveAngle(), 0)) === deg
+                                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400 font-bold'
+                                : 'border-white/20 hover:bg-white/10'
+                              }`}
+                          >
+                            {`${deg}°`}
+                          </button>
+                        ))}
                       </div>
                     </div>
+                  </div>
+                </div>
 
-                    {/* 3D Torso Angle / Horizontal Perspective */}
-                    <div className="pt-2 border-t border-white/10">
-                      <div className="flex items-center justify-between text-[10px] mb-1">
-                        <span className={`font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                          📐 3D Horizontal Turn / Edge Perspective:
-                        </span>
-                        <span className="font-mono text-emerald-400 font-bold">
-                          {getActivePerspective() === 0 ? 'Straight Line (0%)' : `${getActivePerspective() > 0 ? '+' : ''}${Math.round(getActivePerspective() * 100)}%`}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
+                {/* ADVANCED CONTROLS (Collapsed by Default) */}
+                <div className={`rounded-xl border overflow-hidden ${isLight ? 'border-gray-200 bg-gray-50/70' : 'border-white/10 bg-black/25'}`}>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedLogo((v) => !v)}
+                    className={`w-full px-3 py-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider cursor-pointer transition ${isLight ? 'text-slate-700 hover:bg-gray-100' : 'text-white/75 hover:bg-white/5'}`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Sliders className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Advanced Controls (3D Turn/Tilt, Blend, Cut, Angle Memory)</span>
+                    </span>
+                    {showAdvancedLogo ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </button>
+
+                  {showAdvancedLogo && (
+                    <div className="p-3 pt-2 border-t border-white/10 space-y-3">
+                      {/* Turn left/right (neutral 0% in center) */}
+                      <div>
+                        <div className="flex items-center justify-between text-[10px] mb-1">
+                          <span className={`font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+                            Turn left/right
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-emerald-400 font-bold">
+                              {`${getActivePerspective() > 0 ? '+' : ''}${Math.round(getActivePerspective() * 100)}%`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateActivePerspective(0)}
+                              className="text-[9px] underline opacity-65 hover:opacity-100 cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                          </div>
+                        </div>
                         <input
                           type="range"
-                          min="-1.0"
-                          max="1.0"
+                          min="-1"
+                          max="1"
                           step="0.02"
-                          value={getActivePerspective()}
+                          value={clampFinite(getActivePerspective(), -1, 1, 0)}
                           onChange={(e) => updateActivePerspective(Number(e.target.value))}
-                          className="flex-1 accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
+                          className="w-full accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
                         />
+                        <div className="flex items-center justify-between text-[9px] opacity-50 mt-0.5">
+                          <span>Left (-100%)</span>
+                          <span>Center (0%)</span>
+                          <span>Right (+100%)</span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 mt-1 flex-wrap text-[9px]">
-                        <button type="button" onClick={() => updateActivePerspective(1.0)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">🧍 Front Facing (+100%)</button>
-                        <button type="button" onClick={() => updateActivePerspective(0.0)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">📏 Edge-On Straight Line (0%)</button>
-                        <button type="button" onClick={() => updateActivePerspective(-1.0)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">🔄 Flipped Horizontally (-100%)</button>
-                      </div>
-                    </div>
 
-                    {/* 3D Vertical Tilt / Angle */}
-                    <div className="pt-2 border-t border-white/10">
-                      <div className="flex items-center justify-between text-[10px] mb-1">
-                        <span className={`font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                          ↕️ 3D Vertical Tilt / Torso Angle:
-                        </span>
-                        <span className="font-mono text-emerald-400 font-bold">
-                          {getActiveTiltY() === 0 ? 'Straight Line (0%)' : `${getActiveTiltY() > 0 ? '+' : ''}${Math.round(getActiveTiltY() * 100)}%`}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
+                      {/* Tilt up/down (neutral 0% in center) */}
+                      <div className="pt-2 border-t border-white/10">
+                        <div className="flex items-center justify-between text-[10px] mb-1">
+                          <span className={`font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+                            Tilt up/down
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-emerald-400 font-bold">
+                              {`${getActiveTiltY() > 0 ? '+' : ''}${Math.round(getActiveTiltY() * 100)}%`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateActiveTiltY(0)}
+                              className="text-[9px] underline opacity-65 hover:opacity-100 cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                          </div>
+                        </div>
                         <input
                           type="range"
-                          min="-1.0"
-                          max="1.0"
+                          min="-1"
+                          max="1"
                           step="0.02"
-                          value={getActiveTiltY()}
+                          value={clampFinite(getActiveTiltY(), -1, 1, 0)}
                           onChange={(e) => updateActiveTiltY(Number(e.target.value))}
-                          className="flex-1 accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
+                          className="w-full accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
                         />
+                        <div className="flex items-center justify-between text-[9px] opacity-50 mt-0.5">
+                          <span>Down (-100%)</span>
+                          <span>Center (0%)</span>
+                          <span>Up (+100%)</span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 mt-1 flex-wrap text-[9px]">
-                        <button type="button" onClick={() => updateActiveTiltY(1.0)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">🧍 Upright (+100%)</button>
-                        <button type="button" onClick={() => updateActiveTiltY(0.0)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">📏 Edge-On Straight Line (0%)</button>
-                        <button type="button" onClick={() => updateActiveTiltY(-1.0)} className="px-1.5 py-0.5 rounded border border-white/20 hover:bg-white/10 cursor-pointer">🔄 Inverted Vertically (-100%)</button>
-                      </div>
-                    </div>
 
-                    {/* Realistic Fabric Integration, Curve Bend & Hand/Curve Cut Mask */}
-                    <div className="pt-2.5 border-t border-white/10 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+                      {/* Fabric Blend, Surface Warp, Auto Hand Cut */}
+                      <div className="pt-2 border-t border-white/10 space-y-2">
+                        <span className={`text-[10px] font-bold uppercase tracking-wider block ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
                           Fabric Integration &amp; Occlusion Cut
                         </span>
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -13855,7 +14413,6 @@ return (
                               ? 'bg-emerald-600 text-white border-emerald-500'
                               : isLight ? 'bg-white text-gray-700 border-gray-300' : 'bg-white/5 text-white/60 border-white/15'
                             }`}
-                            title="Warp and shade logo into underlying garment folds on save"
                           >
                             Fabric Blend: {fabricBlendEnabled ? 'ON' : 'OFF'}
                           </button>
@@ -13866,7 +14423,6 @@ return (
                               ? 'bg-emerald-600 text-white border-emerald-500'
                               : isLight ? 'bg-white text-gray-700 border-gray-300' : 'bg-white/5 text-white/60 border-white/15'
                             }`}
-                            title="Conform logo to subtle fabric wrinkles and folds"
                           >
                             Surface Warp: {surfaceWarpEnabled ? 'ON' : 'OFF'}
                           </button>
@@ -13877,95 +14433,202 @@ return (
                               ? 'bg-amber-600 text-white border-amber-500'
                               : isLight ? 'bg-white text-gray-700 border-gray-300' : 'bg-white/5 text-white/60 border-white/15'
                             }`}
-                            title="Automatically hide logo pixels over foreground skin/hand on save"
                           >
                             Auto Hand Cut: {autoSkinMaskEnabled ? 'ON' : 'OFF'}
                           </button>
                         </div>
-                      </div>
 
-                      <div>
-                        <div className="flex items-center justify-between text-[10px] mb-1">
-                          <span className={`font-semibold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
-                            Logo Curve / Sleeve Bend
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-emerald-400 font-bold">{hdLogoBend > 0 ? `+${hdLogoBend}` : hdLogoBend}</span>
-                            {hdLogoBend !== 0 && (
-                              <button type="button" onClick={() => setHdLogoBend(0)} className="text-[9px] underline opacity-70 hover:opacity-100 cursor-pointer">
+                        {/* Logo Curve / Sleeve Bend */}
+                        <div>
+                          <div className="flex items-center justify-between text-[10px] mb-1">
+                            <span className={`font-semibold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
+                              Logo Curve / Sleeve Bend
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-emerald-400 font-bold">{hdLogoBend > 0 ? `+${hdLogoBend}` : hdLogoBend}</span>
+                              <button type="button" onClick={() => setHdLogoBend(0)} className="text-[9px] underline opacity-65 hover:opacity-100 cursor-pointer">
                                 Reset
                               </button>
-                            )}
+                            </div>
                           </div>
+                          <input
+                            type="range"
+                            min="-30"
+                            max="30"
+                            step="1"
+                            value={clampFinite(hdLogoBend, -30, 30, 0)}
+                            onChange={(e) => { setHdLogoBend(Number(e.target.value)); setIsOptionBDirty(true); }}
+                            className="w-full accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
+                          />
                         </div>
-                        <input
-                          type="range"
-                          min="-30"
-                          max="30"
-                          step="1"
-                          value={hdLogoBend}
-                          onChange={(e) => { setHdLogoBend(Number(e.target.value)); setIsOptionBDirty(true); }}
-                          className="w-full accent-emerald-500 h-1.5 rounded-lg cursor-pointer"
-                        />
+
+                        {/* Cut Logo Brush */}
+                        <div className={`p-2 rounded-xl border flex flex-col gap-2 ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-black/30'}`}>
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => setIsLogoCutMode((v) => !v)}
+                              className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${isLogoCutMode
+                                ? 'bg-[#e5373f] text-white shadow'
+                                : isLight ? 'bg-gray-100 text-gray-800 hover:bg-gray-200' : 'bg-white/10 text-white hover:bg-white/15'
+                              }`}
+                            >
+                              <Scissors className="h-3 w-3" />
+                              <span>{isLogoCutMode ? 'Finish Cut Brush' : 'Cut Logo Brush'}</span>
+                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={handleUndoLogoCut}
+                                disabled={logoCutStrokes.length === 0}
+                                className="px-2 py-1 rounded border border-white/15 text-[10px] font-semibold disabled:opacity-35 hover:bg-white/10 cursor-pointer"
+                              >
+                                Undo Cut
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleClearLogoCuts}
+                                disabled={logoCutStrokes.length === 0}
+                                className="px-2 py-1 rounded border border-white/15 text-[10px] font-semibold disabled:opacity-35 hover:bg-white/10 cursor-pointer"
+                              >
+                                Clear Cuts ({logoCutStrokes.length})
+                              </button>
+                            </div>
+                          </div>
+                          {isLogoCutMode && (
+                            <div className="flex items-center gap-2 text-[10px]">
+                              <span className="opacity-70 shrink-0">Brush Size:</span>
+                              <input
+                                type="range"
+                                min="0.6"
+                                max="6.0"
+                                step="0.2"
+                                value={logoCutBrushSize}
+                                onChange={(e) => setLogoCutBrushSize(Number(e.target.value))}
+                                className="flex-1 accent-[#e5373f] h-1.5 cursor-pointer"
+                              />
+                              <span className="font-mono text-[10px] w-10 text-right">{logoCutBrushSize.toFixed(1)}%</span>
+                            </div>
+                          )}
+                        </div>
                       </div>
 
-                      <div className={`p-2 rounded-xl border flex flex-col gap-2 ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-black/30'}`}>
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => setIsLogoCutMode((v) => !v)}
-                            className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${isLogoCutMode
-                              ? 'bg-[#e5373f] text-white shadow'
-                              : isLight ? 'bg-gray-100 text-gray-800 hover:bg-gray-200' : 'bg-white/10 text-white hover:bg-white/15'
-                            }`}
-                            title="Paint directly over the logo to cut/hide it behind hands, sleeves, or seams without touching fabric"
-                          >
-                            {isLogoCutMode ? 'Drawing Logo Cut (Click to Finish)' : 'Cut Logo Brush'}
-                          </button>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={handleUndoLogoCut}
-                              disabled={logoCutStrokes.length === 0}
-                              className="px-2 py-1 rounded border border-white/15 text-[10px] font-semibold disabled:opacity-35 hover:bg-white/10 cursor-pointer"
-                            >
-                              Undo Cut
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleClearLogoCuts}
-                              disabled={logoCutStrokes.length === 0}
-                              className="px-2 py-1 rounded border border-white/15 text-[10px] font-semibold disabled:opacity-35 hover:bg-white/10 cursor-pointer"
-                            >
-                              Clear Cuts ({logoCutStrokes.length})
-                            </button>
+                      {/* Angle Memory (honors featureControls) */}
+                      {settings?.featureControls?.features?.angleMemory !== false && (
+                        <div className={`p-2 rounded-xl border space-y-1.5 ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-black/30'}`}>
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
+                              Angle Memory (All 4 Slots)
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {activeAnglePresetId && (
+                                <button
+                                  type="button"
+                                  onClick={() => saveLogoAnglePreset(activeAnglePresetId)}
+                                  className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
+                                    savedAngleFlashId === activeAnglePresetId
+                                      ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400'
+                                      : isLight
+                                        ? 'border-gray-300 bg-white text-gray-800 hover:bg-gray-100'
+                                        : 'border-white/20 bg-white/5 text-white/85 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {savedAngleFlashId === activeAnglePresetId ? 'Saved' : 'Save Position'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setIsSavingCustomAngle((v) => !v)}
+                                className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
+                                  isSavingCustomAngle
+                                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                                    : isLight
+                                      ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                                      : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/10'
+                                }`}
+                              >
+                                {isSavingCustomAngle ? 'Close' : '+ Custom'}
+                              </button>
+                            </div>
                           </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {logoAnglePresets.map((preset) => {
+                              const isActive = activeAnglePresetId === preset.id;
+                              return (
+                                <div
+                                  key={preset.id}
+                                  className={`inline-flex items-center rounded-lg border text-[10px] font-semibold transition ${
+                                    isActive
+                                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                                      : isLight
+                                        ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100'
+                                        : 'border-white/15 bg-white/5 text-white/80 hover:bg-white/10'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => applyLogoAnglePreset(preset)}
+                                    className="px-2 py-1 cursor-pointer"
+                                  >
+                                    {preset.name}
+                                  </button>
+                                  {!preset.builtIn && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        deleteCustomAnglePreset(preset.id);
+                                      }}
+                                      className="pr-1.5 pl-0.5 py-1 text-[10px] opacity-55 hover:opacity-100 hover:text-red-400 cursor-pointer"
+                                      aria-label={`Delete ${preset.name}`}
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {isSavingCustomAngle && (
+                            <div className="pt-1.5 border-t border-white/10 space-y-1.5">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={customAngleName}
+                                  onChange={(e) => setCustomAngleName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && customAngleName.trim()) {
+                                      saveLogoAnglePreset('', customAngleName);
+                                    }
+                                  }}
+                                  placeholder="New angle name (e.g. 3/4 Walk)"
+                                  className={`flex-1 rounded-md border px-2 py-1 text-[10px] outline-none ${
+                                    isLight
+                                      ? 'border-gray-300 bg-white text-gray-800'
+                                      : 'border-white/15 bg-black/40 text-white placeholder:text-white/35'
+                                  }`}
+                                  maxLength={32}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={!customAngleName.trim()}
+                                  onClick={() => saveLogoAnglePreset('', customAngleName)}
+                                  className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer disabled:opacity-40"
+                                >
+                                  Save Custom Angle
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        {isLogoCutMode && (
-                          <div className="flex items-center gap-2 text-[10px]">
-                            <span className="opacity-70 shrink-0">Brush Size:</span>
-                            <input
-                              type="range"
-                              min="0.6"
-                              max="6.0"
-                              step="0.2"
-                              value={logoCutBrushSize}
-                              onChange={(e) => setLogoCutBrushSize(Number(e.target.value))}
-                              className="flex-1 accent-[#e5373f] h-1.5 cursor-pointer"
-                            />
-                            <span className="font-mono text-[10px] w-10 text-right">{logoCutBrushSize.toFixed(1)}%</span>
-                          </div>
-                        )}
-                      </div>
+                      )}
                     </div>
-                  </div>
-
-                  <p className={`text-[9px] italic ${isLight ? 'text-gray-500' : 'text-white/40'}`}>
-                    💡 Tip: Click and drag any active logo directly on the preview image above to position it.
-                  </p>
+                  )}
                 </div>
 
-                {/* 4. Live Vector Swatch Preview */}
+                {/* Live Vector Swatch Preview */}
                 <div className={`flex items-center justify-between rounded-xl p-2.5 border ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/5 bg-black/40'}`}>
                   <div className="flex items-center gap-3">
                     <div className="w-16 h-8 bg-neutral-900 border border-white/10 rounded-lg flex items-center justify-center p-1 overflow-hidden">
@@ -13973,18 +14636,16 @@ return (
                     </div>
                     <div className="text-[10px]">
                       <p className="font-bold text-white/90">
-                        {activeLogoTarget.toUpperCase()} Slot: {getActiveTargetStyle().toUpperCase()} ({getActiveTargetColor()})
+                        {activeLogoTarget.toUpperCase()} · {getActiveTargetStyle().toUpperCase()} ({getActiveTargetColor()})
                       </p>
                       <p className="text-white/50">
                         Active: {[showHdLogoOverlay && 'Chest', showPantLogo && 'Lower', showBackLogo && 'Back', showExtraLogo && 'Extra'].filter(Boolean).join(' + ') || 'None'}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 text-[10px]">
-                    <span className="opacity-60 font-mono">
-                      {`${getActiveScale()}px`}
-                    </span>
-                  </div>
+                  <span className="text-[10px] opacity-60 font-mono">
+                    {`${Math.round(getActiveScale())}px`}
+                  </span>
                 </div>
               </div>
             )}
@@ -16517,18 +17178,18 @@ return (
                         position: 'absolute',
                         left: `${hdLogoX}%`,
                         top: `${hdLogoY}%`,
-                        transform: `translate(-50%, -50%) rotate(${hdLogoAngle}deg) scale(${hdLogoPerspective}, ${hdLogoTiltY})`,
+                        transform: formatLogoPreviewTransform(hdLogoAngle, hdLogoPerspective, hdLogoTiltY),
                         width: `${Math.max(6, hdLogoScale)}px`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'chest' ? 'grabbing' : 'grab',
                         touchAction: 'none',
-                        zIndex: 20,
+                        zIndex: activeLogoTarget === 'chest' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-all select-none ${activeLogoTarget === 'chest'
+                      className={`group rounded p-0 transition-shadow select-none ${activeLogoTarget === 'chest'
                           ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
                           : 'hover:ring-1 hover:ring-white/70'
                         }`}
-                      title="Click and drag with mouse to position Chest Logo anywhere"
+                      title="Click and drag to position Chest Logo"
                     >
                       <ShivNareshSvgLogo
                         color={chestLogoColor || hdLogoColor}
@@ -16536,8 +17197,8 @@ return (
                         curvatureDepth={hdLogoCurvature}
                         curveDirection={hdLogoCurveDirection}
                       />
-                      <div className="absolute -top-5 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/90 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap border border-white/20 shadow-md">
-                        ✥ Drag Chest Logo ({chestLogoStyle})
+                      <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'chest' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                        Chest · {chestLogoStyle}
                       </div>
                     </div>
                   )}
@@ -16550,18 +17211,18 @@ return (
                         position: 'absolute',
                         left: `${pantLogoX}%`,
                         top: `${pantLogoY}%`,
-                        transform: `translate(-50%, -50%) rotate(${pantLogoAngle}deg) scale(${pantLogoPerspective}, ${pantLogoTiltY})`,
+                        transform: formatLogoPreviewTransform(pantLogoAngle, pantLogoPerspective, pantLogoTiltY),
                         width: `${Math.max(6, pantLogoScale)}px`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'pant' ? 'grabbing' : 'grab',
                         touchAction: 'none',
-                        zIndex: 20,
+                        zIndex: activeLogoTarget === 'pant' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-all select-none ${activeLogoTarget === 'pant'
+                      className={`group rounded p-0 transition-shadow select-none ${activeLogoTarget === 'pant'
                           ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
                           : 'hover:ring-1 hover:ring-white/70'
                         }`}
-                      title="Click and drag with mouse to position Lower / Pant Logo anywhere"
+                      title="Click and drag to position Lower / Pant Logo"
                     >
                       <ShivNareshSvgLogo
                         color={pantLogoColor || hdLogoColor}
@@ -16569,8 +17230,8 @@ return (
                         curvatureDepth={10}
                         curveDirection="standard"
                       />
-                      <div className="absolute -top-5 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/90 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap border border-white/20 shadow-md">
-                        ✥ Drag Lower Logo ({pantLogoStyle})
+                      <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'pant' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                        Lower · {pantLogoStyle}
                       </div>
                     </div>
                   )}
@@ -16583,18 +17244,18 @@ return (
                         position: 'absolute',
                         left: `${backLogoX}%`,
                         top: `${backLogoY}%`,
-                        transform: `translate(-50%, -50%) rotate(${backLogoAngle}deg) scale(${backLogoPerspective}, ${backLogoTiltY})`,
+                        transform: formatLogoPreviewTransform(backLogoAngle, backLogoPerspective, backLogoTiltY),
                         width: `${Math.max(6, backLogoScale)}px`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'back' ? 'grabbing' : 'grab',
                         touchAction: 'none',
-                        zIndex: 20,
+                        zIndex: activeLogoTarget === 'back' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-all select-none ${activeLogoTarget === 'back'
+                      className={`group rounded p-0 transition-shadow select-none ${activeLogoTarget === 'back'
                           ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
                           : 'hover:ring-1 hover:ring-white/70'
                         }`}
-                      title="Click and drag with mouse to position Back Logo anywhere"
+                      title="Click and drag to position Back Logo"
                     >
                       <ShivNareshSvgLogo
                         color={backLogoColor || hdLogoColor}
@@ -16602,8 +17263,8 @@ return (
                         curvatureDepth={12}
                         curveDirection="standard"
                       />
-                      <div className="absolute -top-5 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/90 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap border border-white/20 shadow-md">
-                        ✥ Drag Back Logo ({backLogoStyle})
+                      <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'back' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                        Back · {backLogoStyle}
                       </div>
                     </div>
                   )}
@@ -16616,18 +17277,18 @@ return (
                         position: 'absolute',
                         left: `${extraLogoX}%`,
                         top: `${extraLogoY}%`,
-                        transform: `translate(-50%, -50%) rotate(${extraLogoAngle}deg) scale(${extraLogoPerspective}, ${extraLogoTiltY})`,
+                        transform: formatLogoPreviewTransform(extraLogoAngle, extraLogoPerspective, extraLogoTiltY),
                         width: `${Math.max(6, extraLogoScale)}px`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'extra' ? 'grabbing' : 'grab',
                         touchAction: 'none',
-                        zIndex: 20,
+                        zIndex: activeLogoTarget === 'extra' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-all select-none ${activeLogoTarget === 'extra'
+                      className={`group rounded p-0 transition-shadow select-none ${activeLogoTarget === 'extra'
                           ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
                           : 'hover:ring-1 hover:ring-white/70'
                         }`}
-                      title="Click and drag with mouse to position Extra Logo (Sleeve/Collar/Pocket) anywhere"
+                      title="Click and drag to position Extra Logo"
                     >
                       <ShivNareshSvgLogo
                         color={extraLogoColor || hdLogoColor}
@@ -16635,8 +17296,8 @@ return (
                         curvatureDepth={8}
                         curveDirection="standard"
                       />
-                      <div className="absolute -top-5 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/90 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap border border-white/20 shadow-md">
-                        ✥ Drag Extra Logo ({extraLogoStyle})
+                      <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'extra' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                        Extra · {extraLogoStyle}
                       </div>
                     </div>
                   )}
@@ -16999,24 +17660,43 @@ return (
                           ? 'bg-emerald-600 text-white shadow-xs'
                           : 'text-white/60 hover:text-white'
                         }`}
-                      title="Crisp official vector Shiv-Naresh logos applied at exact coordinates"
+                      title="Crisp official vector Shutterbug logos applied at exact coordinates"
                     >
                       🅱️ Option B (HD Vector Brand)
                     </button>
                   </div>
 
                   {result && (
-                    <a
-                      href={result.startsWith('http') || result.startsWith('data:') ? result : window.location.origin + (result.startsWith('/') ? result : '/' + result)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={`rounded-full border px-3 py-1 text-xs transition-colors font-semibold ${isLight
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const baseToUse = cleanResultBackup || result;
+                        if (!baseToUse) return;
+                        const win = window.open('', '_blank');
+                        if (win) {
+                          try {
+                            win.document.write('<!DOCTYPE html><html><head><title>Loading Shutterbug Preview…</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f17;color:#94a3b8;font-family:sans-serif;font-size:14px;}</style></head><body>Preparing live edited preview…</body></html>');
+                          } catch { }
+                        }
+                        let viewTarget = baseToUse;
+                        if (activeRenderOption === 'b' && isAnyLogoActive) {
+                          try {
+                            viewTarget = (await stampHdLogoOntoImage(baseToUse, { targetWidth: 1807, targetHeight: 3000 })) || baseToUse;
+                          } catch { viewTarget = baseToUse; }
+                        } else if (result) {
+                          viewTarget = result;
+                        }
+                        safeOpenMediaInNewTab(viewTarget, `Shutterbug Live Preview (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
+                      }}
+                      className={`rounded-full border px-3 py-1 text-xs transition-colors font-semibold cursor-pointer inline-flex items-center gap-1 ${isLight
                         ? 'border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
                         : 'border-white/20 text-white/80 hover:text-white hover:border-white/50'
                         }`}
+                      title="Open the current live edited preview in a new tab"
                     >
-                      Open New Tab
-                    </a>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>View in new tab</span>
+                    </button>
                   )}
 
                   <button
@@ -17084,24 +17764,37 @@ return (
                 <div className="flex items-center gap-2 flex-wrap">
                   {result && (
                     <>
+                      {currentEditGenIdRef.current && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSaveToMySets('edited', { replaceOriginal: true })}
+                          className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-md cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                          title="Overwrite the original image in My Sets with your current edits"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Replace Original</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleSaveToMySets('ready')}
-                        className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black shadow-md cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                        title="Save current render directly into Ready to Use archive (with or without edits)"
+                        className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-amber-500 hover:bg-amber-400 text-black shadow-md cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                        title="Save current edited image as a new Ready to Use asset (Ctrl+S)"
                       >
-                        <span>⭐ Save to Ready to Use</span>
+                        <Bookmark className="w-3.5 h-3.5" />
+                        <span>Save as New (Ready to Use)</span>
                       </button>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleSaveToMySets('edited')}
                         className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                        title="Permanently save current image to My Sets archive"
+                        title="Save as new Edited image in My Sets"
                       >
                         <Bookmark className="w-3.5 h-3.5" />
-                        <span>{busy ? 'Saving…' : '💾 Save to My Sets'}</span>
+                        <span>{busy ? 'Saving…' : 'Save to Edited'}</span>
                       </button>
                       <button
                         type="button"
@@ -17120,11 +17813,11 @@ return (
                         title="Crop any section of this render and save to Ready to Use or Edited"
                       >
                         <Crop className="w-3.5 h-3.5 text-sky-400" />
-                        <span>✂️ Crop View</span>
+                        <span>Crop View</span>
                       </button>
                       {autoSaveStatus && (
                         <span className="flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-950/80 text-emerald-400 border border-emerald-500/40 text-xs font-bold shadow-xs">
-                          ✓ {autoSaveStatus}
+                          <Check className="w-3 h-3" /> {autoSaveStatus}
                         </span>
                       )}
                       <button
@@ -17135,7 +17828,7 @@ return (
                           const win = window.open('', '_blank');
                           if (win) {
                             try {
-                              win.document.write('<!DOCTYPE html><html><head><title>Loading Shiv-Naresh Preview…</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f17;color:#94a3b8;font-family:sans-serif;font-size:14px;}</style></head><body>Preparing high-resolution render preview…</body></html>');
+                              win.document.write('<!DOCTYPE html><html><head><title>Loading Shutterbug Preview…</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0f17;color:#94a3b8;font-family:sans-serif;font-size:14px;}</style></head><body>Preparing high-resolution render preview…</body></html>');
                             } catch { }
                           }
                           let viewTarget = baseToUse;
@@ -17144,7 +17837,7 @@ return (
                               viewTarget = await stampHdLogoOntoImage(baseToUse, { targetWidth: 1807, targetHeight: 3000 }) || baseToUse;
                             } catch { viewTarget = baseToUse; }
                           }
-                          safeOpenMediaInNewTab(viewTarget, `Shiv-Naresh Render 1807×3000 (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
+                          safeOpenMediaInNewTab(viewTarget, `Shutterbug Render 1807×3000 (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
                         }}
                         className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${isLight
                             ? 'border-gray-300 text-gray-700 hover:bg-gray-100'

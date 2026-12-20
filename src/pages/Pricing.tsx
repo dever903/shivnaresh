@@ -96,7 +96,7 @@ function printInvoiceDocument(order: GatewayOrder | null, plan: Plan | null, _cl
     if (m) videosCount = parseInt(m[1], 10);
   }
 
-  // Unit rate 199.99 per photoshoot & video as requested for Shiv-Naresh
+  // Unit rate 199.99 per photoshoot & video as requested for Shutterbug
   const photoRate = 199.99;
   const videoRate = 199.99;
   const photoAmount = photoshootsCount * photoRate;
@@ -420,7 +420,7 @@ const PLANS: Plan[] = [
       'Photorealistic studio neural generation',
       'Standard 5s neural motion video preview',
       'Full access to curated studio photoshoot library',
-      'SHIV-NARESH verified branding in prompts',
+      'Shutterbug verified branding in prompts',
       'Instant AI pipeline access',
       '1 photoshoot = 6 poses (wrong attempts count)'
     ]
@@ -769,7 +769,7 @@ export default function Pricing() {
   const cleanPlanName = (selectedPlan?.name || 'Pro').replace(/[^a-zA-Z0-9]/g, '');
   // Official NPCI standard UPI link (clean parameters, no .00 suffix to ensure universal scanner compatibility)
   const upiPayLink = selectedPlan && qrMode === 'fixed'
-    ? `upi://pay?pa=${upiId}&pn=${encodeURIComponent(payeeName).replace(/%20/g, '+')}&am=${inrAmount}&cu=INR&tn=ShivNaresh${cleanPlanName}`
+    ? `upi://pay?pa=${upiId}&pn=${encodeURIComponent(payeeName).replace(/%20/g, '+')}&am=${inrAmount}&cu=INR&tn=Shutterbug${cleanPlanName}`
     : `upi://pay?pa=${upiId}&pn=${encodeURIComponent(payeeName).replace(/%20/g, '+')}&cu=INR`;
 
   useEffect(() => {
@@ -850,12 +850,12 @@ export default function Pricing() {
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8 py-3.5">
           <a href="/" className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]" title="Return to Home">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#e5373f] text-xs font-semibold text-white">
-              SN
+              SB
             </span>
             <div className="flex flex-col">
               <span className={`text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'
                 }`}>
-                Shiv-Naresh
+                Shutterbug
               </span>
               <span className={`text-[10px] font-semibold -mt-0.5 ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
                 Studio
@@ -1668,7 +1668,7 @@ export default function Pricing() {
                   {/* Support WhatsApp Link */}
                   <div className={`pt-2 border-t text-center ${isLight ? 'border-[#C9A468]/25' : 'border-slate-800'}`}>
                     <a
-                      href={`https://api.whatsapp.com/send/?phone=916398743132&text=${encodeURIComponent(`Hello Pawan Kumar, I am subscribing to the ${selectedPlan.name} plan on Shiv-Naresh AI Studio.`)}`}
+                      href={`https://api.whatsapp.com/send/?phone=916398743132&text=${encodeURIComponent(`Hello Pawan Kumar, I am subscribing to the ${selectedPlan.name} plan on Shutterbug AI Studio.`)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className={`text-xs hover:underline font-medium inline-flex items-center gap-1.5 ${isLight ? 'text-emerald-300' : 'text-emerald-400'}`}

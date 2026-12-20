@@ -481,6 +481,8 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
         createdAt: user.createdAt || null,
         credits: typeof user.credits === 'number' ? user.credits : 5,
         creditsLocked: Boolean(user.creditsLocked),
+        creditOwnerId: user.creditOwnerId ? String(user.creditOwnerId) : '',
+        creditOwnerEmail: user.creditOwnerEmail ? String(user.creditOwnerEmail) : '',
         tier: user.tier || 'free',
         role: user.role || 'user',
         isAdmin: Boolean(user.isAdmin || user.role === 'admin'),
@@ -578,7 +580,20 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
   });
 
   router.get('/me', async (req, res) => {
-    res.json({ user: publicUser(req.user) });
+    let out = publicUser(req.user);
+    if (out && req.user?.creditOwnerId) {
+      const parent = await findUserById(req.user.creditOwnerId).catch(() => null);
+      if (parent && String(parent._id) !== String(req.user._id)) {
+        out = {
+          ...out,
+          credits: typeof parent.credits === 'number' ? parent.credits : 0,
+          creditsLocked: Boolean(parent.creditsLocked || out.creditsLocked),
+          creditOwnerId: String(parent._id),
+          creditOwnerEmail: parent.email || '',
+        };
+      }
+    }
+    res.json({ user: out });
   });
 
   router.patch('/profile', requireUser, async (req, res) => {

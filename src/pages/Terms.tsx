@@ -55,10 +55,10 @@ export default function Terms() {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 sm:px-6 py-4">
           <a href="/"data-cursor="OPEN"className="flex items-center gap-2.5 sm:gap-3 min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#e5373f] text-xs font-black tracking-widest text-white shadow-lg">
-              SN
+              SB
             </span>
             <span className={`truncate text-sm sm:text-base font-extrabold uppercase tracking-[0.16em] sm:tracking-[0.2em] ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
-              Shiv-Naresh
+              Shutterbug
             </span>
             <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase ${
               isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#E7CFA4]' : 'bg-[var(--accent,#C9A468)]/15 border-[var(--accent,#C9A468)]/35 text-[var(--accent,#C9A468)]'
@@ -125,12 +125,12 @@ export default function Terms() {
               1. Third-Party Neural Computing & Support Team SLA Guarantee
             </h2>
             <p className={isLight ? 'text-[#F5F0E7]/85' : 'opacity-80'}>
-              Shiv-Naresh AI Studio leverages third-party neural network model providers and distributed high-end GPU clusters (including Fashn.ai infrastructure) to generate virtual try-ons and video motion.
+              Shutterbug AI Studio leverages third-party neural network model providers and distributed high-end GPU clusters (including Fashn.ai infrastructure) to generate virtual try-ons and video motion.
             </p>
             <div className={`rounded-2xl border p-4 backdrop-blur-sm space-y-2 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
               <p className="font-semibold text-xs flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                <span>The Shiv-Naresh Support Guarantee:</span>
+                <span>The Shutterbug Support Guarantee:</span>
               </p>
               <p className="opacity-80">
                 If the automated generative system or third-party computing cluster encounters technical outages, API downtime, or server failure during your active billing month, <strong>our dedicated in-house studio support team and master tailors will manually execute, render, retouch, and deliver every single try-on image and fashion video</strong> up to your purchased plan’s exact quota for that month. You are guaranteed to receive your full quota of completed deliverables.
@@ -185,7 +185,7 @@ export default function Terms() {
               5. Intellectual Property & Brand Integrity
             </h2>
             <p className="opacity-80">
-              All branding, logos, trademarks, and athletic apparel imagery related to <strong>SHIV-NARESH</strong> remain the exclusive intellectual property of Shiv-Naresh and its respective owners. Output generated through the studio may not be utilized to counterfeit, misrepresent, or defame the brand.
+              All branding, logos, trademarks, and athletic apparel imagery related to <strong>Shutterbug</strong> remain the exclusive intellectual property of Shutterbug and its respective owners. Output generated through the studio may not be utilized to counterfeit, misrepresent, or defame the brand.
             </p>
           </section>
 
@@ -213,7 +213,7 @@ export default function Terms() {
               <span>7. Client Verification &amp; Responsibility</span>
             </h2>
             <p className="opacity-90 font-medium">
-              All files, photos, videos, and zip files sent by Admin must be checked and approved by the user before use or printing. Shiv-Naresh is not responsible for any printing, fabric, or business loss if the user uses the files without checking. Any correction must be reported within 24 hours of delivery.
+              All files, photos, videos, and zip files sent by Admin must be checked and approved by the user before use or printing. Shutterbug is not responsible for any printing, fabric, or business loss if the user uses the files without checking. Any correction must be reported within 24 hours of delivery.
             </p>
             <p className={`text-[11px] leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-80'}`}>
               Upon the expiration of the 24-hour review window from asset dispatch, all delivered files are deemed definitively accepted, verified, and approved by the client. The studio disclaims all liability for downstream manufacturing, printing, garment fabrication, or marketing costs incurred from unverified file usage.
@@ -236,7 +236,7 @@ export default function Terms() {
               Contact Support
             </a>
             <a
-              href="https://wa.me/916398743132?text=Hello%20SHIV-NARESH%20Admin%2C%20I%20have%20a%20question%20regarding%20the%20Terms%20of%20Service."
+              href="https://wa.me/916398743132?text=Hello%20Shutterbug%20Admin%2C%20I%20have%20a%20question%20regarding%20the%20Terms%20of%20Service."
               target="_blank"
               rel="noreferrer"
               data-cursor="OPEN"

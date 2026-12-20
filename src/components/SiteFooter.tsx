@@ -122,10 +122,10 @@ export default function SiteFooter() {
               className="inline-flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent)] text-xs font-semibold text-[var(--accent-ink)]">
-                SN
+                SB
               </span>
               <span className="text-sm font-semibold tracking-wider text-[var(--text-hi)]">
-                Shiv-Naresh
+                Shutterbug
               </span>
               <span className="rounded border border-[var(--line-2)] bg-[var(--ink-2)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--accent)]">
                 Studio
@@ -193,7 +193,7 @@ export default function SiteFooter() {
               </li>
               <li>
                 <TextSwapLink
-                  href="https://wa.me/916398743132?text=Hello%20Pawan,%20I%20have%20an%20inquiry%20regarding%20Shiv-Naresh%20AI%20Studio"
+                  href="https://wa.me/916398743132?text=Hello%20Pawan,%20I%20have%20an%20inquiry%20regarding%20Shutterbug%20AI%20Studio"
                   target="_blank"
                   rel="noreferrer"
                   label="WhatsApp: +91 6398743132"
@@ -256,7 +256,7 @@ export default function SiteFooter() {
         {/* Bottom Bar */}
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-[var(--line-1)] pt-6 text-xs text-[var(--text-low)]">
           <p>
-            &copy; {new Date().getFullYear()} Shiv-Naresh AI Studio. Built with passion by Pawan Kumar (ARSD College, DU).
+            &copy; {new Date().getFullYear()} Shutterbug AI Studio. Built with passion by Pawan Kumar (ARSD College, DU).
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
             <TextSwapLink href="/terms"label="Terms of Service" />

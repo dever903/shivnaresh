@@ -58,7 +58,7 @@ export default function About() {
     email: 'lpawankumar015221684@gmail.com',
     mobile: '6398743132',
     avatar: '',
-    bio: 'Pawan Kumar is a software engineer studying B.Sc. Computer Science at ARSD College, University of Delhi. He engineered the Shiv-Naresh Virtual Try-On Studio to streamline custom athletic wear production and squad kit previews.',
+    bio: 'Pawan Kumar is a software engineer studying B.Sc. Computer Science at ARSD College, University of Delhi. He engineered the Shutterbug Virtual Try-On Studio to streamline custom athletic wear production and squad kit previews.',
   });
 
   useEffect(() => {
@@ -98,10 +98,10 @@ export default function About() {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 sm:px-6 py-4">
           <a href="/"data-cursor="OPEN"className="flex items-center gap-2.5 sm:gap-3 min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e5373f] text-xs font-semibold text-white">
-              SN
+              SB
             </span>
             <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
-              Shiv-Naresh
+              Shutterbug
             </span>
             <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium border ${
               isLight ? 'text-[#E7CFA4] bg-[#263B32] border-[#C9A468]/30' : 'text-[var(--accent,#C9A468)] bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25'
@@ -141,7 +141,7 @@ export default function About() {
             About the Developer & the Studio
           </h1>
           <p className={`mx-auto max-w-2xl text-xs sm:text-sm leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
-            Shiv-Naresh AI Studio was built to streamline athletic apparel previews through realistic fitting, multi-angle poses, and bespoke team kit production.
+            Shutterbug AI Studio was built to streamline athletic apparel previews through realistic fitting, multi-angle poses, and bespoke team kit production.
           </p>
         </div>
 
@@ -205,7 +205,7 @@ export default function About() {
 
               <div className="pt-2 flex flex-wrap gap-3">
                 <a
-                  href={`https://wa.me/91${profile.mobile}?text=Hello%20Pawan%2C%20I%20visited%20the%20Shiv-Naresh%20AI%20Studio%20website.`}
+                  href={`https://wa.me/91${profile.mobile}?text=Hello%20Pawan%2C%20I%20visited%20the%20Shutterbug%20AI%20Studio%20website.`}
                   target="_blank"
                   rel="noreferrer"
                   data-cursor="OPEN"

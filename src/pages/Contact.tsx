@@ -71,7 +71,7 @@ export default function Contact() {
     })();
   }, []);
 
-  const waText = `Hello SHIV-NARESH Support,
+  const waText = `Hello Shutterbug Support,
 
 Name: ${name || 'Customer'}
 Email: ${email || 'Not specified'}
@@ -105,10 +105,10 @@ Message: ${message}`;
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 sm:px-6 py-4">
           <a href="/"data-cursor="OPEN"className="flex items-center gap-2.5 sm:gap-3 min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e5373f] text-xs font-semibold text-white">
-              SN
+              SB
             </span>
             <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
-              Shiv-Naresh
+              Shutterbug
             </span>
             <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium border ${
               isLight ? 'text-[#E7CFA4] bg-[#263B32] border-[#C9A468]/30' : 'text-[var(--accent,#C9A468)] bg-[var(--accent,#C9A468)]/10 border-[var(--accent,#C9A468)]/25'
@@ -169,7 +169,7 @@ Message: ${message}`;
                 Send your payment confirmation or 12-digit transaction ID directly to our desk for immediate verification.
               </p>
               <a
-                href={`https://api.whatsapp.com/send/?phone=91${profile.mobile}&text=${encodeURIComponent('Hello SHIV-NARESH Admin, I need support with AI Studio.')}`}
+                href={`https://api.whatsapp.com/send/?phone=91${profile.mobile}&text=${encodeURIComponent('Hello Shutterbug Admin, I need support with AI Studio.')}`}
                 target="_blank"
                 rel="noreferrer"
                 data-cursor="OPEN"

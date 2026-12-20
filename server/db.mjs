@@ -9,6 +9,7 @@ const ROOT = path.resolve(__dirname, '..');
 let cachedClient = null;
 let cachedDb = null;
 let lastFailedAt = 0;
+let indexesInitialized = false;
 
 async function resolveMongoUri() {
   if (process.env.MONGODB_URI) return process.env.MONGODB_URI.trim();
@@ -38,32 +39,36 @@ export async function getMongoDb(uriOverride) {
   if (Date.now() - lastFailedAt < 15_000) return null;
 
   try {
+    const isServerless = Boolean(process.env.VERCEL);
     const client = new MongoClient(uri, {
       serverSelectionTimeoutMS: 5000,
       connectTimeoutMS: 5000,
-      maxPoolSize: 10,
-      minPoolSize: 1,
+      maxPoolSize: isServerless ? 2 : 10,
+      minPoolSize: isServerless ? 0 : 1,
     });
     await client.connect();
     const dbName = process.env.MONGODB_DB || 'shivnaresh';
     const db = client.db(dbName);
 
-    // Ensure collections and unique indexes exist
-    await Promise.allSettled([
-      db.collection('users').createIndex({ email: 1 }, { unique: true }),
-      db.collection('app_state').createIndex({ _id: 1 }),
-      db.collection('custom_requests').createIndex({ id: 1 }, { unique: true }),
-      db.collection('gateway_orders').createIndex({ order_no: 1 }, { unique: true }),
-      db.collection('hosted_images').createIndex({ file: 1 }, { unique: true }),
-      db.collection('generations').createIndex({ id: 1 }, { unique: true }),
-      db.collection('generations').createIndex({ createdAt: -1 }),
-      db.collection('generations').createIndex({ userId: 1 }),
-      db.collection('generations').createIndex({ userEmail: 1 }),
-      db.collection('hosted_assets').createIndex({ id: 1 }, { unique: true }),
-      db.collection('hosted_assets').createIndex({ url: 1 }),
-      db.collection('watermark_jobs').createIndex({ job_id: 1 }, { unique: true }),
-      db.collection('watermark_jobs').createIndex({ created_at: -1 }),
-    ]);
+    // Ensure collections and unique indexes exist once per module lifetime
+    if (!indexesInitialized) {
+      await Promise.allSettled([
+        db.collection('users').createIndex({ email: 1 }, { unique: true }),
+        db.collection('app_state').createIndex({ _id: 1 }),
+        db.collection('custom_requests').createIndex({ id: 1 }, { unique: true }),
+        db.collection('gateway_orders').createIndex({ order_no: 1 }, { unique: true }),
+        db.collection('hosted_images').createIndex({ file: 1 }, { unique: true }),
+        db.collection('generations').createIndex({ id: 1 }, { unique: true }),
+        db.collection('generations').createIndex({ createdAt: -1 }),
+        db.collection('generations').createIndex({ userId: 1 }),
+        db.collection('generations').createIndex({ userEmail: 1 }),
+        db.collection('hosted_assets').createIndex({ id: 1 }, { unique: true }),
+        db.collection('hosted_assets').createIndex({ url: 1 }),
+        db.collection('watermark_jobs').createIndex({ job_id: 1 }, { unique: true }),
+        db.collection('watermark_jobs').createIndex({ created_at: -1 }),
+      ]);
+      indexesInitialized = true;
+    }
 
     cachedClient = client;
     cachedDb = db;

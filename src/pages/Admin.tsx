@@ -3,6 +3,7 @@ import {
   api,
   compressImageForUpload,
   getProxiedImageUrl,
+  getThumbnailUrl,
   resolveImageUrl,
   fileToDataUrl,
   prepareAndStandardizeImage,
@@ -11,12 +12,15 @@ import {
   type AdminAccess,
   type AdminDelivery,
   type AdminSettings,
+  type AdminStorageStats,
   type AdminUser,
   type AdminGeneration,
   type BinUploadItem,
   type CustomRequest,
+  type FeatureControls,
   type HostStatus,
   type ModelCategory,
+  type StorageUploadItem,
   type SystemLog,
   type User,
   type FashnCredits,
@@ -42,6 +46,7 @@ import {
   FileText,
   Film,
   Folder,
+  HardDrive,
   Inbox,
   Layers,
   Lock,
@@ -95,6 +100,26 @@ function sendAdminNotification(title: string, body: string) {
   }
 }
 
+const DEFAULT_FEATURE_CONTROLS: FeatureControls = {
+  mySetTabs: {
+    generated: true,
+    edited: true,
+    ready: true,
+    sets: true,
+    tempUploads: true,
+    bin: true,
+  },
+  features: {
+    hdLogo: true,
+    eraser: true,
+    aiDesc: true,
+    crop: true,
+    dropLink: true,
+    colorSwap: true,
+    angleMemory: true,
+  },
+};
+
 export default function Admin() {
   const { theme, toggleTheme } = useTheme();
 
@@ -121,7 +146,7 @@ export default function Admin() {
 
   /* Tab Navigation */
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'requests' | 'user-sets' | 'photoshoots' | 'users' | 'generations' | 'gateway' | 'settings' | 'models' | 'problems'
+    'overview' | 'requests' | 'user-sets' | 'photoshoots' | 'users' | 'generations' | 'gateway' | 'storage' | 'settings' | 'models' | 'problems'
   >('overview');
 
   /* Photoshoot Quota Offer & Query State */
@@ -141,6 +166,19 @@ export default function Admin() {
     'studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'compare',
   ]);
   const [savingGlobalTabs, setSavingGlobalTabs] = useState(false);
+  const [featureControls, setFeatureControls] = useState<FeatureControls>(DEFAULT_FEATURE_CONTROLS);
+  const [savingFeatureControls, setSavingFeatureControls] = useState(false);
+  const [featureControlsStatus, setFeatureControlsStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  /* Storage Tab State */
+  const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
+  const [storageStatsLoading, setStorageStatsLoading] = useState(false);
+  const [storageSubTab, setStorageSubTab] = useState<'bin' | 'uploads'>('bin');
+  const [storageUploads, setStorageUploads] = useState<StorageUploadItem[]>([]);
+  const [storageUploadsLoading, setStorageUploadsLoading] = useState(false);
+  const [storageBinSelected, setStorageBinSelected] = useState<string[]>([]);
+  const [storageUploadsSelected, setStorageUploadsSelected] = useState<string[]>([]);
+  const [storageBusy, setStorageBusy] = useState(false);
 
   /* UPI Gateway Admin State */
   const [gatewayOrders, setGatewayOrders] = useState<GatewayOrder[]>([]);
@@ -418,6 +456,7 @@ export default function Admin() {
     maxVideos?: number;
     maxModels?: number;
     creditsLocked?: boolean;
+    creditOwnerId?: string;
     watermarkAccess?: boolean;
     allowedTabs?: string[];
     features?: { hd2k?: boolean; fivePose?: boolean; video?: boolean; customRequests?: boolean; canViewAllAssets?: boolean };
@@ -621,12 +660,18 @@ export default function Admin() {
     setGenerationMode(s.generationMode === 'fast' ? 'balanced' : (s.generationMode || 'balanced'));
     setGoogleClientId(s.googleClientId);
     setCloudinaryCloudName(s.cloudinaryCloudName || '');
-    setResendFromEmail(s.resendFromEmail || 'Shiv-Naresh AI Studio <onboarding@resend.dev>');
+    setResendFromEmail(s.resendFromEmail || 'Shutterbug AI Studio <onboarding@resend.dev>');
     setAdmin2faEnabled(Boolean(s.admin2faEnabled));
     setDeveloperImageUrl(s.developerImageUrl || '');
     if ((s as any).descriptionPrompt) setDescriptionPrompt((s as any).descriptionPrompt);
     if (s.headerLinks && typeof s.headerLinks === 'object') {
       setHeaderLinks((prev) => ({ ...prev, ...s.headerLinks }));
+    }
+    if (s.featureControls) {
+      setFeatureControls({
+        mySetTabs: { ...DEFAULT_FEATURE_CONTROLS.mySetTabs, ...(s.featureControls.mySetTabs || {}) },
+        features: { ...DEFAULT_FEATURE_CONTROLS.features, ...(s.featureControls.features || {}) },
+      });
     }
     if (s.plans && !isEditingPlansRef.current) {
       setPlanPrices((prev) => ({
@@ -854,6 +899,15 @@ export default function Admin() {
     }, 45000);
     return () => clearInterval(timer);
   }, [access?.admin]);
+
+  // Auto-load Storage tab data when opened
+  useEffect(() => {
+    if (access?.admin && activeTab === 'storage') {
+      void loadStorageStats();
+      void loadStorageUploads();
+      void loadBin();
+    }
+  }, [access?.admin, activeTab]);
 
   // Auto-mark received requests as read when admin is viewing them
   useEffect(() => {
@@ -1240,6 +1294,7 @@ export default function Admin() {
         admin2faEnabled,
         developerImageUrl: developerImageUrl.trim() || undefined,
         headerLinks,
+        featureControls,
         plans: planPrices,
       });
 
@@ -1477,7 +1532,7 @@ export default function Admin() {
   /* Problem Logs Handlers */
   function copyProblemForAi(log: SystemLog) {
     const text = `
-=== SHIV-NARESH AI STUDIO TECHNICAL PROBLEM REPORT ===
+=== SHUTTERBUG AI STUDIO TECHNICAL PROBLEM REPORT ===
 Problem ID: ${log.id}
 Time: ${log.isoTime} (${new Date(log.timestamp).toLocaleString()})
 Module: [${log.module}]
@@ -1793,6 +1848,97 @@ ${log.stack || 'None'}
     }
   }
 
+  async function loadStorageStats() {
+    setStorageStatsLoading(true);
+    try {
+      const res = await api.adminStorageStats();
+      setStorageStats(res);
+    } catch (e) {
+      console.warn('Failed to load storage stats:', e);
+    } finally {
+      setStorageStatsLoading(false);
+    }
+  }
+
+  async function loadStorageUploads() {
+    setStorageUploadsLoading(true);
+    try {
+      const res = await api.adminStorageUploads();
+      setStorageUploads(res.items || []);
+    } catch (e) {
+      console.warn('Failed to load storage uploads:', e);
+    } finally {
+      setStorageUploadsLoading(false);
+    }
+  }
+
+  async function handleStorageBinBatchRestore(selectedKeys: string[]) {
+    if (selectedKeys.length === 0) return;
+    const items = selectedKeys.map((k) => {
+      const idx = k.indexOf(':');
+      return {
+        type: k.slice(0, idx) as 'request' | 'delivery' | 'generation' | 'upload',
+        id: k.slice(idx + 1),
+      };
+    });
+    setStorageBusy(true);
+    try {
+      for (let i = 0; i < items.length; i += 50) {
+        await api.adminBinBatchRestore(items.slice(i, i + 50));
+      }
+      setStorageBinSelected([]);
+      await Promise.allSettled([loadBin(), loadStorageStats(), loadGenerations(true)]);
+    } catch (e: any) {
+      alert(e?.message || 'Batch restore failed');
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function handleStorageBinBatchDelete(selectedKeys: string[]) {
+    if (selectedKeys.length === 0) return;
+    if (!window.confirm(`Permanently delete ${selectedKeys.length} item(s) from the Recycle Bin? This cannot be undone.`)) return;
+    const items = selectedKeys.map((k) => {
+      const idx = k.indexOf(':');
+      return {
+        type: k.slice(0, idx) as 'request' | 'delivery' | 'generation' | 'upload',
+        id: k.slice(idx + 1),
+      };
+    });
+    setStorageBusy(true);
+    try {
+      for (let i = 0; i < items.length; i += 50) {
+        await api.adminBinBatchDelete(items.slice(i, i + 50));
+      }
+      setStorageBinSelected([]);
+      await Promise.allSettled([loadBin(), loadStorageStats()]);
+    } catch (e: any) {
+      alert(e?.message || 'Batch permanent delete failed');
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function handleStorageUploadsBatchDelete(ids: string[], permanent: boolean) {
+    if (ids.length === 0) return;
+    const msg = permanent
+      ? `COMPLETELY delete ${ids.length} uploaded image(s) (including remote media)? This cannot be undone.`
+      : `Move ${ids.length} uploaded image(s) to Recycle Bin?`;
+    if (!window.confirm(msg)) return;
+    setStorageBusy(true);
+    try {
+      for (let i = 0; i < ids.length; i += 50) {
+        await api.adminUploadsBatchDelete(ids.slice(i, i + 50), permanent);
+      }
+      setStorageUploadsSelected([]);
+      await Promise.allSettled([loadStorageUploads(), loadBin(), loadStorageStats()]);
+    } catch (e: any) {
+      alert(e?.message || 'Batch delete failed');
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
   async function handleEmptyBin() {
     if (!window.confirm('Are you sure you want to permanently delete all items in the recycle bin?')) return;
     try {
@@ -1845,6 +1991,7 @@ ${log.stack || 'None'}
       maxVideos: edits.maxVideos !== undefined ? edits.maxVideos : (user.maxVideos ?? (chosenTier === 'ultra' ? 30 : chosenTier === 'pro' ? 15 : chosenTier === 'ondemand' ? 10 : 3)),
       maxModels: edits.maxModels !== undefined ? edits.maxModels : (user.maxModels ?? (chosenTier === 'ultra' ? 100 : chosenTier === 'pro' ? 50 : chosenTier === 'ondemand' ? 25 : 5)),
       creditsLocked: edits.creditsLocked !== undefined ? edits.creditsLocked : Boolean(user.creditsLocked),
+      ...(edits.creditOwnerId !== undefined ? { creditOwnerId: edits.creditOwnerId } : {}),
       allowedTabs: edits.allowedTabs !== undefined ? edits.allowedTabs : (Array.isArray(user.allowedTabs) ? user.allowedTabs : ['studio', 'color-swap', 'my-sets', 'description', 'custom-requests', 'deliveries', 'video', 'compare']),
       features: edits.features !== undefined ? {
         ...edits.features,
@@ -1934,12 +2081,11 @@ ${log.stack || 'None'}
           <div className="flex items-center gap-3 shrink-0">
             <a href="/"className="flex items-center gap-2.5 text-xs font-semibold tracking-[0.2em]">
               <img
-                src={isLight ? '/brand-mark-black.png' : '/brand-mark-white.png'}
-                alt="Shiv-Naresh"
-                onError={(e) => { (e.target as HTMLImageElement).src = '/brand-mark-white.png'; }}
-                className="h-4 w-auto"
+                src="/shutterbug-logo.png"
+                alt="Shutterbug"
+                className="h-8 w-auto object-contain rounded-sm"
               />
-              <span className={isLight ? 'text-gray-900 font-bold' : 'text-white'}>SHIV-NARESH</span>
+              <span className={isLight ? 'text-gray-900 font-bold' : 'text-white'}>SHUTTERBUG</span>
             </a>
             <span className="hidden sm:inline-block rounded-md border border-[#e5373f]/40 bg-[#e5373f]/10 px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.2em] text-[#e5373f]">
               ATELIER ENTERPRISE ADMIN
@@ -2067,6 +2213,12 @@ ${log.stack || 'None'}
                   badge: generationsProcessingCount > 0 ? generationsProcessingCount : undefined,
                 },
                 { id: 'models', label: 'Model Library', icon: Layers, count: modelCount },
+                {
+                  id: 'storage',
+                  label: 'Storage',
+                  icon: HardDrive,
+                  badge: binCount > 0 ? binCount : undefined,
+                },
                 {
                   id: 'problems',
                   label: 'Diagnostics',
@@ -4377,23 +4529,45 @@ ${log.stack || 'None'}
                       })()}
                     </td>
 
-                    {/* Account Lock Status */}
+                    {/* Account Lock Status & Shared Credit Pool */}
                     <td className="py-4 px-3">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUserRowEdits((prev) => ({
-                            ...prev,
-                            [user.id]: { ...(prev[user.id] || {}), creditsLocked: !isLocked },
-                          }))
-                        }
-                        className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider transition-colors ${isLocked
-                          ? 'bg-red-500/10 border border-red-500/30 text-red-500 hover:bg-red-500 hover:text-white'
-                          : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 hover:bg-emerald-500 hover:text-white'
-                          }`}
-                      >
-                        {isLocked ? 'Locked' : 'Active'}
-                      </button>
+                      <div className="flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUserRowEdits((prev) => ({
+                              ...prev,
+                              [user.id]: { ...(prev[user.id] || {}), creditsLocked: !isLocked },
+                            }))
+                          }
+                          className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider transition-colors ${isLocked
+                            ? 'bg-red-500/10 border border-red-500/30 text-red-500 hover:bg-red-500 hover:text-white'
+                            : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 hover:bg-emerald-500 hover:text-white'
+                            }`}
+                        >
+                          {isLocked ? 'Locked' : 'Active'}
+                        </button>
+                        <select
+                          value={edits.creditOwnerId !== undefined ? edits.creditOwnerId : ((user as any).creditOwnerId || '')}
+                          onChange={(e) =>
+                            setUserRowEdits((prev) => ({
+                              ...prev,
+                              [user.id]: { ...(prev[user.id] || {}), creditOwnerId: e.target.value },
+                            }))
+                          }
+                          title="Link this user to share a main account's credit balance"
+                          className={`max-w-[140px] rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${isLight ? 'border-gray-300 bg-white text-gray-800' : 'border-white/15 bg-black/50 text-white/85'}`}
+                        >
+                          <option value="">Own credits</option>
+                          {usersList
+                            .filter((candidate) => candidate.id !== user.id && !(candidate as any).creditOwnerId)
+                            .map((candidate) => (
+                              <option key={candidate.id} value={candidate.id}>
+                                Pool: {candidate.email}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
                     </td>
 
                     {/* Individual Save & Delete */}
@@ -4473,7 +4647,7 @@ ${log.stack || 'None'}
           <input
             value={cloudinaryCloudName}
             onChange={(e) => setCloudinaryCloudName(e.target.value)}
-            placeholder="Cloud Name (e.g. shivnaresh)"
+            placeholder="Cloud Name (e.g. shutterbug)"
             autoComplete="off"
             className={inputClass}
           />
@@ -4643,7 +4817,7 @@ ${log.stack || 'None'}
               type="text"
               value={resendFromEmail}
               onChange={(e) => setResendFromEmail(e.target.value)}
-              placeholder="e.g. Shiv-Naresh AI Studio <support@yourdomain.com>"
+              placeholder="e.g. Shutterbug AI Studio <support@yourdomain.com>"
               autoComplete="off"
               className={`${inputClass} mt-1`}
             />
@@ -5131,6 +5305,134 @@ ${log.stack || 'None'}
               </button>
             );
           })}
+        </div>
+      </section>
+
+      {/* Feature & My Set Sub-tab Controls for All Users */}
+      <section className={cardClass}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider opacity-60">Feature &amp; Sub-tab Controls</h3>
+            <p className="text-[11px] opacity-55 mt-0.5">
+              Enable or disable My Set sub-tabs and studio features for all current and upcoming users.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {featureControlsStatus && (
+              <span className={`text-[11px] font-medium ${featureControlsStatus.ok ? 'text-emerald-500' : 'text-red-400'}`}>
+                {featureControlsStatus.text}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={savingFeatureControls}
+              onClick={async () => {
+                setSavingFeatureControls(true);
+                setFeatureControlsStatus(null);
+                try {
+                  await api.saveAdminSettings({ featureControls });
+                  setFeatureControlsStatus({ ok: true, text: '✓ Controls saved' });
+                  setTimeout(() => setFeatureControlsStatus(null), 3500);
+                } catch (err: any) {
+                  setFeatureControlsStatus({ ok: false, text: err?.message || 'Failed to save controls' });
+                } finally {
+                  setSavingFeatureControls(false);
+                }
+              }}
+              className="rounded-xl bg-[#e5373f] hover:bg-[#d42d35] text-white px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+            >
+              {savingFeatureControls ? 'Saving…' : 'Save Controls'}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">My Set Sub-tabs</p>
+            <div className="space-y-2">
+              {([
+                { key: 'generated', label: 'Generated' },
+                { key: 'edited', label: 'Edited' },
+                { key: 'ready', label: 'Ready to Upload' },
+                { key: 'sets', label: 'Uploaded Sets' },
+                { key: 'tempUploads', label: 'Temp Uploads' },
+                { key: 'bin', label: 'Recycle Bin' },
+              ] as const).map((item) => {
+                const enabled = featureControls.mySetTabs[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    onClick={() =>
+                      setFeatureControls((prev) => ({
+                        ...prev,
+                        mySetTabs: { ...prev.mySetTabs, [item.key]: !prev.mySetTabs[item.key] },
+                      }))
+                    }
+                    className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2 text-xs font-medium transition cursor-pointer ${isLight ? 'border-gray-200 bg-white hover:bg-gray-50' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
+                      }`}
+                  >
+                    <span>{item.label}</span>
+                    <span
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${enabled ? 'bg-emerald-500' : isLight ? 'bg-gray-300' : 'bg-white/20'
+                        }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                          }`}
+                      />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">Studio Features</p>
+            <div className="space-y-2">
+              {([
+                { key: 'hdLogo', label: 'HD Logo Studio' },
+                { key: 'eraser', label: 'Magic Eraser' },
+                { key: 'aiDesc', label: 'AI Description' },
+                { key: 'crop', label: 'Crop & Resize' },
+                { key: 'dropLink', label: 'Public Drop Link' },
+                { key: 'colorSwap', label: 'Color Swap' },
+                { key: 'angleMemory', label: 'Angle Memory Presets' },
+              ] as const).map((item) => {
+                const enabled = featureControls.features[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    onClick={() =>
+                      setFeatureControls((prev) => ({
+                        ...prev,
+                        features: { ...prev.features, [item.key]: !prev.features[item.key] },
+                      }))
+                    }
+                    className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2 text-xs font-medium transition cursor-pointer ${isLight ? 'border-gray-200 bg-white hover:bg-gray-50' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
+                      }`}
+                  >
+                    <span>{item.label}</span>
+                    <span
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${enabled ? 'bg-emerald-500' : isLight ? 'bg-gray-300' : 'bg-white/20'
+                        }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                          }`}
+                      />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -6380,7 +6682,7 @@ ${log.stack || 'None'}
                   onClick={() => {
                     const dlUrl = previewGenItem.outputUrl || previewGenItem.url;
                     if (dlUrl) {
-                      void downloadDirectFile(resolveImageUrl(dlUrl), `shivnaresh-admin-output-${previewGenItem.id || Date.now()}.png`);
+                      void downloadDirectFile(resolveImageUrl(dlUrl), `shutterbug-admin-output-${previewGenItem.id || Date.now()}.png`);
                     }
                   }}
                   className="rounded-full bg-[#e5373f] hover:bg-[#d42d35] text-white px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition cursor-pointer"
@@ -7578,7 +7880,7 @@ ${log.stack || 'None'}
                             </button>
                             <button
                               type="button"
-                              onClick={() => void downloadDirectFile(targetUrl, `shivnaresh-${g.id}.png`)}
+                              onClick={() => void downloadDirectFile(targetUrl, `shutterbug-${g.id}.png`)}
                               className="p-1 rounded-lg border border-white/15 bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
                               title="Download render"
                             >
@@ -8399,6 +8701,413 @@ ${log.stack || 'None'}
     );
   };
 
+  /* ---------------------------------------------------- TAB: STORAGE */
+  const renderStorage = () => {
+    const limitMB = storageStats?.limitMB ?? 512;
+    const usedMB = storageStats?.totalUsedMB ?? storageStats?.totalMB ?? 0;
+    const remainingMB = storageStats?.remainingMB ?? Math.max(0, limitMB - usedMB);
+    const pct = Math.min(100, Math.max(0, storageStats?.usedPercent ?? (limitMB > 0 ? (usedMB / limitMB) * 100 : 0)));
+    const barColor = pct >= 90 ? 'bg-red-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500';
+
+    const rawCollections = storageStats?.collections;
+    const collectionRows: Array<{ name: string; count: number; sizeMB?: number }> = Array.isArray(rawCollections)
+      ? rawCollections
+      : rawCollections && typeof rawCollections === 'object'
+        ? Object.entries(rawCollections).map(([name, val]) => ({
+            name,
+            count: val?.count ?? 0,
+            sizeMB: val?.sizeMB ?? (typeof val?.sizeBytes === 'number' ? val.sizeBytes / (1024 * 1024) : undefined),
+          }))
+        : [];
+
+    // Combine ALL deleted items across ALL users, sorted OLDEST deleted first (deletedAt asc)
+    const allBinItems = [
+      ...binGenerations.map((g) => ({
+        key: `generation:${g.id}`,
+        type: 'generation' as const,
+        id: g.id,
+        title: g.prompt ? g.prompt.slice(0, 60) : `Generation ${g.id.slice(0, 8)}`,
+        email: g.userEmail || g.userId || 'Unknown',
+        url: g.outputUrl || g.url || g.remoteUrl || g.highResUrl || '',
+        deletedAt: g.deletedAt || g.createdAt || 0,
+      })),
+      ...binUploads.map((u) => ({
+        key: `upload:${u.id}`,
+        type: 'upload' as const,
+        id: u.id,
+        title: u.name || `Upload ${u.id.slice(0, 8)}`,
+        email: u.userEmail || u.userId || 'Unknown',
+        url: u.url || u.remoteUrl || '',
+        deletedAt: u.deletedAt || u.at || 0,
+      })),
+      ...binRequests.map((r) => ({
+        key: `request:${r.id}`,
+        type: 'request' as const,
+        id: r.id,
+        title: r.prompt ? r.prompt.slice(0, 60) : `Request ${r.id.slice(0, 8)}`,
+        email: r.userEmail || r.userId || 'Unknown',
+        url: r.clothUrl || r.modelUrl || '',
+        deletedAt: r.deletedAt || r.createdAt || 0,
+      })),
+      ...binDeliveries.map((d) => ({
+        key: `delivery:${d.id}`,
+        type: 'delivery' as const,
+        id: d.id,
+        title: d.title || `Delivery ${d.id.slice(0, 8)}`,
+        email: d.recipientEmail || d.senderEmail || 'Unknown',
+        url: d.fileUrl || d.mediaUrls?.[0] || '',
+        deletedAt: d.deletedAt || d.createdAt || 0,
+      })),
+    ].sort((a, b) => a.deletedAt - b.deletedAt);
+
+    // ALL uploaded images across ALL users, sorted OLDEST uploaded first (createdAt asc)
+    const sortedUploads = [...storageUploads].sort(
+      (a, b) => (a.createdAt || a.at || 0) - (b.createdAt || b.at || 0)
+    );
+
+    const allBinKeys = allBinItems.map((x) => x.key);
+    const allBinSelected = allBinKeys.length > 0 && allBinKeys.every((k) => storageBinSelected.includes(k));
+
+    const allUploadIds = sortedUploads.map((x) => x.id);
+    const allUploadsSelected = allUploadIds.length > 0 && allUploadIds.every((id) => storageUploadsSelected.includes(id));
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold tracking-tight">Database Storage &amp; Cleanup</h2>
+            <p className="text-xs opacity-60">
+              Monitor MongoDB M0 usage, restore or purge Recycle Bin items, and clean up oldest uploaded assets across all users.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={storageStatsLoading || storageUploadsLoading || binLoading}
+            onClick={() => {
+              void loadStorageStats();
+              void loadStorageUploads();
+              void loadBin();
+            }}
+            className={`flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${isLight ? 'border-gray-300 bg-white hover:bg-gray-50 text-gray-800' : 'border-white/15 bg-white/5 hover:bg-white/10 text-white'
+              }`}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${(storageStatsLoading || storageUploadsLoading || binLoading) ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        {/* Storage Usage Progress Bar Card */}
+        <section className={cardClass}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
+            <div className="flex items-center gap-2">
+              <HardDrive className="h-4 w-4 opacity-70" />
+              <h3 className="text-xs font-bold uppercase tracking-wider opacity-75">MongoDB M0 Storage Usage</h3>
+            </div>
+            <div className="text-xs font-semibold tabular-nums">
+              <span>{usedMB.toFixed(2)} MB</span>
+              <span className="opacity-50"> / {limitMB} MB</span>
+              <span className="ml-2 opacity-65">({remainingMB.toFixed(2)} MB remaining)</span>
+            </div>
+          </div>
+
+          <div className={`h-3 w-full overflow-hidden rounded-full ${isLight ? 'bg-gray-200' : 'bg-white/10'}`}>
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+
+          <div className="mt-2 flex items-center justify-between text-[11px] opacity-60">
+            <span>{pct.toFixed(1)}% used</span>
+            <span>{storageStatsLoading ? 'Loading stats…' : 'M0 Free Tier Cap: 512 MB'}</span>
+          </div>
+
+          {collectionRows.length > 0 && (
+            <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {collectionRows.map((c) => (
+                <div
+                  key={c.name}
+                  className={`rounded-xl border px-3 py-2.5 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/10 bg-white/[0.03]'}`}
+                >
+                  <p className="text-[10px] font-mono uppercase tracking-wider opacity-55 truncate" title={c.name}>{c.name}</p>
+                  <p className="mt-1 text-base font-bold tabular-nums">{c.count.toLocaleString()}</p>
+                  <p className="text-[10px] opacity-55 tabular-nums">
+                    {typeof c.sizeMB === 'number' ? `${c.sizeMB.toFixed(2)} MB` : 'docs'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Cloudinary Storage Usage Card */}
+        <section className={cardClass}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
+            <div className="flex items-center gap-2">
+              <HardDrive className="h-4 w-4 opacity-70" />
+              <h3 className="text-xs font-bold uppercase tracking-wider opacity-75">Cloudinary Storage &amp; Credits</h3>
+            </div>
+            {storageStats?.cloudinary?.configured && !storageStats.cloudinary.error ? (
+              <div className="text-xs font-semibold tabular-nums">
+                <span>{(storageStats.cloudinary.creditsUsed ?? 0).toFixed(2)}</span>
+                <span className="opacity-50"> / {storageStats.cloudinary.creditsLimit ?? 25} credits</span>
+                <span className="ml-2 opacity-65">({storageStats.cloudinary.plan || 'Free'})</span>
+              </div>
+            ) : (
+              <span className="text-xs opacity-60">
+                {storageStats?.cloudinary?.error ? `Error: ${storageStats.cloudinary.error}` : 'Not configured in local env'}
+              </span>
+            )}
+          </div>
+          {storageStats?.cloudinary?.configured && !storageStats.cloudinary.error && (
+            <>
+              <div className={`h-3 w-full overflow-hidden rounded-full ${isLight ? 'bg-gray-200' : 'bg-white/10'}`}>
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${(storageStats.cloudinary.creditsPercent ?? 0) >= 90 ? 'bg-red-500' : (storageStats.cloudinary.creditsPercent ?? 0) >= 75 ? 'bg-amber-500' : 'bg-sky-500'}`}
+                  style={{ width: `${Math.min(100, Math.max(0, storageStats.cloudinary.creditsPercent ?? 0))}%` }}
+                />
+              </div>
+              <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div className={`rounded-xl border px-3 py-2 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/10 bg-white/[0.03]'}`}>
+                  <p className="text-[10px] font-mono uppercase opacity-55">Storage</p>
+                  <p className="mt-0.5 text-sm font-bold tabular-nums">{(storageStats.cloudinary.storageMB ?? 0).toFixed(2)} MB</p>
+                </div>
+                <div className={`rounded-xl border px-3 py-2 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/10 bg-white/[0.03]'}`}>
+                  <p className="text-[10px] font-mono uppercase opacity-55">Bandwidth</p>
+                  <p className="mt-0.5 text-sm font-bold tabular-nums">{(storageStats.cloudinary.bandwidthMB ?? 0).toFixed(2)} MB</p>
+                </div>
+                <div className={`rounded-xl border px-3 py-2 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/10 bg-white/[0.03]'}`}>
+                  <p className="text-[10px] font-mono uppercase opacity-55">Transformations</p>
+                  <p className="mt-0.5 text-sm font-bold tabular-nums">{(storageStats.cloudinary.transformations ?? 0).toLocaleString()}</p>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* Sub-tabs: Recycle Bin | All Uploaded */}
+        <div className={`flex flex-wrap items-center gap-2 border-b pb-3 ${isLight ? 'border-gray-200' : 'border-white/10'}`}>
+          <button
+            type="button"
+            onClick={() => setStorageSubTab('bin')}
+            className={`rounded-xl px-4 py-2 text-xs font-semibold transition cursor-pointer ${storageSubTab === 'bin'
+              ? isLight ? 'bg-gray-900 text-white' : 'bg-white text-black'
+              : isLight ? 'text-gray-600 hover:bg-gray-100' : 'text-white/60 hover:bg-white/10'
+              }`}
+          >
+            Recycle Bin ({allBinItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStorageSubTab('uploads')}
+            className={`rounded-xl px-4 py-2 text-xs font-semibold transition cursor-pointer ${storageSubTab === 'uploads'
+              ? isLight ? 'bg-gray-900 text-white' : 'bg-white text-black'
+              : isLight ? 'text-gray-600 hover:bg-gray-100' : 'text-white/60 hover:bg-white/10'
+              }`}
+          >
+            All Uploaded ({sortedUploads.length})
+          </button>
+        </div>
+
+        {/* Sub-tab 1: Recycle Bin (Oldest Deleted First) */}
+        {storageSubTab === 'bin' && (
+          <section className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={allBinItems.length === 0 || storageBusy}
+                  onClick={() => setStorageBinSelected(allBinSelected ? [] : allBinKeys)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-40 ${isLight ? 'border-gray-300 bg-white hover:bg-gray-50' : 'border-white/15 bg-white/5 hover:bg-white/10'
+                    }`}
+                >
+                  {allBinSelected ? 'Deselect All' : 'Select All'}
+                </button>
+                <button
+                  type="button"
+                  disabled={storageBinSelected.length === 0 || storageBusy}
+                  onClick={() => void handleStorageBinBatchRestore(storageBinSelected)}
+                  className="flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Restore Selected ({storageBinSelected.length})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={storageBinSelected.length === 0 || storageBusy}
+                  onClick={() => void handleStorageBinBatchDelete(storageBinSelected)}
+                  className="flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white px-3.5 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete Forever ({storageBinSelected.length})</span>
+                </button>
+              </div>
+              <span className="text-[11px] opacity-55">Sorted: oldest deleted first</span>
+            </div>
+
+            {binLoading && allBinItems.length === 0 ? (
+              <p className="py-10 text-center text-xs opacity-60">Loading Recycle Bin…</p>
+            ) : allBinItems.length === 0 ? (
+              <p className="py-10 text-center text-xs opacity-60">Recycle Bin is empty.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {allBinItems.map((item) => {
+                  const checked = storageBinSelected.includes(item.key);
+                  return (
+                    <label
+                      key={item.key}
+                      className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer transition ${checked
+                        ? isLight ? 'border-emerald-500 bg-emerald-50/50' : 'border-emerald-500/60 bg-emerald-500/10'
+                        : isLight ? 'border-gray-200 bg-white hover:bg-gray-50' : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                        }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setStorageBinSelected((prev) =>
+                            prev.includes(item.key) ? prev.filter((k) => k !== item.key) : [...prev, item.key]
+                          )
+                        }
+                        className="mt-1 h-4 w-4 shrink-0 accent-emerald-500 cursor-pointer"
+                      />
+                      {item.url ? (
+                        <img
+                          src={getThumbnailUrl(item.url, 160)}
+                          alt={item.title}
+                          loading="lazy"
+                          className="h-14 w-14 shrink-0 rounded-lg object-cover border border-black/10"
+                        />
+                      ) : (
+                        <div className={`h-14 w-14 shrink-0 rounded-lg flex items-center justify-center ${isLight ? 'bg-gray-100 text-gray-400' : 'bg-white/5 text-white/30'}`}>
+                          <Trash2 className="h-5 w-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${isLight ? 'bg-gray-200 text-gray-700' : 'bg-white/10 text-white/75'}`}>
+                            {item.type}
+                          </span>
+                          <span className="truncate text-xs font-semibold">{item.title}</span>
+                        </div>
+                        <p className="mt-1 truncate text-[11px] opacity-60">{item.email}</p>
+                        <p className="mt-0.5 text-[10px] opacity-50 tabular-nums">
+                          Deleted: {item.deletedAt ? new Date(item.deletedAt).toLocaleString() : 'Unknown'}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Sub-tab 2: All Uploaded (Oldest Uploaded First) */}
+        {storageSubTab === 'uploads' && (
+          <section className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={sortedUploads.length === 0 || storageBusy}
+                  onClick={() => setStorageUploadsSelected(allUploadsSelected ? [] : allUploadIds)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-40 ${isLight ? 'border-gray-300 bg-white hover:bg-gray-50' : 'border-white/15 bg-white/5 hover:bg-white/10'
+                    }`}
+                >
+                  {allUploadsSelected ? 'Deselect All' : 'Select All'}
+                </button>
+                <button
+                  type="button"
+                  disabled={storageUploadsSelected.length === 0 || storageBusy}
+                  onClick={() => void handleStorageUploadsBatchDelete(storageUploadsSelected, false)}
+                  className="flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white px-3.5 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete Selected ({storageUploadsSelected.length})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={storageUploadsSelected.length === 0 || storageBusy}
+                  onClick={() => void handleStorageUploadsBatchDelete(storageUploadsSelected, true)}
+                  className="flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white px-3.5 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Complete Delete ({storageUploadsSelected.length})</span>
+                </button>
+              </div>
+              <span className="text-[11px] opacity-55">Sorted: oldest uploaded first</span>
+            </div>
+
+            {storageUploadsLoading && sortedUploads.length === 0 ? (
+              <p className="py-10 text-center text-xs opacity-60">Loading uploaded images…</p>
+            ) : sortedUploads.length === 0 ? (
+              <p className="py-10 text-center text-xs opacity-60">No uploaded images found.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {sortedUploads.map((item) => {
+                  const checked = storageUploadsSelected.includes(item.id);
+                  const ts = item.createdAt || item.at || 0;
+                  return (
+                    <label
+                      key={item.id}
+                      className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer transition ${checked
+                        ? isLight ? 'border-amber-500 bg-amber-50/50' : 'border-amber-500/60 bg-amber-500/10'
+                        : isLight ? 'border-gray-200 bg-white hover:bg-gray-50' : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                        }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setStorageUploadsSelected((prev) =>
+                            prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]
+                          )
+                        }
+                        className="mt-1 h-4 w-4 shrink-0 accent-amber-500 cursor-pointer"
+                      />
+                      {item.url ? (
+                        <img
+                          src={getThumbnailUrl(item.url, 160)}
+                          alt={item.name || 'Upload'}
+                          loading="lazy"
+                          className="h-14 w-14 shrink-0 rounded-lg object-cover border border-black/10"
+                        />
+                      ) : (
+                        <div className={`h-14 w-14 shrink-0 rounded-lg flex items-center justify-center ${isLight ? 'bg-gray-100 text-gray-400' : 'bg-white/5 text-white/30'}`}>
+                          <HardDrive className="h-5 w-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          {item.kind && (
+                            <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${isLight ? 'bg-gray-200 text-gray-700' : 'bg-white/10 text-white/75'}`}>
+                              {item.kind}
+                            </span>
+                          )}
+                          {item.deleted && (
+                            <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-red-400">
+                              In Bin
+                            </span>
+                          )}
+                          <span className="truncate text-xs font-semibold">{item.name || item.id.slice(0, 12)}</span>
+                        </div>
+                        <p className="mt-1 truncate text-[11px] opacity-60">{item.userEmail || item.userId || 'Unknown'}</p>
+                        <p className="mt-0.5 text-[10px] opacity-50 tabular-nums">
+                          Uploaded: {ts ? new Date(ts).toLocaleString() : 'Unknown'}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    );
+  };
+
   return shell(
     <div>
       {activeTab === 'overview' && renderOverview()}
@@ -8407,6 +9116,7 @@ ${log.stack || 'None'}
       {activeTab === 'users' && renderUsers()}
       {activeTab === 'gateway' && renderGateway()}
       {activeTab === 'generations' && renderGenerations()}
+      {activeTab === 'storage' && renderStorage()}
       {activeTab === 'settings' && renderSettings()}
       {activeTab === 'models' && renderModels()}
       {activeTab === 'photoshoots' && renderPhotoshootsTab()}

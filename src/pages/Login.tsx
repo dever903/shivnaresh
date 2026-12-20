@@ -381,14 +381,11 @@ export default function Login() {
             isLight ? 'text-[#F5F0E7] font-bold' : 'text-[var(--text-hi,#F5F2EC)]'
           }`}>
             <img
-              src="/brand-mark-white.png"
-              alt=""
-              onError={(e) => {
-                e.currentTarget.src = '/brand-mark.png';
-              }}
-              className="h-4 w-auto"
+              src="/shutterbug-logo.png"
+              alt="Shutterbug"
+              className="h-7 w-auto object-contain rounded-sm"
             />
-            SHIV-NARESH
+            SHUTTERBUG
           </a>
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <ThemeToggle theme={theme} toggleTheme={toggleTheme} />

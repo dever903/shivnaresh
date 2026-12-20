@@ -14,6 +14,10 @@ export interface RenderLogoSlotParams {
   angleRad: number;
   persp: number;
   tiltY?: number;
+  /** Centered 3D horizontal turn (-1..1, neutral 0). When provided, overrides persp with perspective foreshortening. */
+  turn?: number;
+  /** Centered 3D vertical tilt (-1..1, neutral 0). When provided, overrides tiltY with perspective foreshortening. */
+  tilt?: number;
   bend?: number; // -30..30
   fabricBlend?: boolean; // default true
   surfaceWarp?: boolean; // default true when fabricBlend is true
@@ -24,6 +28,18 @@ export interface RenderLogoSlotParams {
 }
 
 const clampByte = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+
+const clampUnit = (v: number) => (Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
+
+/** Map centered turn/tilt (-1..1, neutral 0) to foreshortened canvas scale factors */
+export function turnTiltToScale(turn = 0, tilt = 0): { scaleX: number; scaleY: number } {
+  const t = clampUnit(turn);
+  const v = clampUnit(tilt);
+  return {
+    scaleX: Math.max(0.25, Math.cos(t * 1.15)),
+    scaleY: Math.max(0.25, Math.cos(v * 1.15)),
+  };
+}
 
 /** Build 2D prefix-sum table (stride w+1) over normalized luminance for O(1) box means */
 export function buildLuminanceIntegral(lum: Float32Array, w: number, h: number): Float64Array {
@@ -154,6 +170,8 @@ export function renderRealisticLogoSlot({
   angleRad,
   persp,
   tiltY = 1.0,
+  turn,
+  tilt,
   bend = 0,
   fabricBlend = true,
   surfaceWarp = fabricBlend,
@@ -162,10 +180,18 @@ export function renderRealisticLogoSlot({
   canvasW,
   canvasH,
 }: RenderLogoSlotParams): void {
-  const absPersp = Math.max(0.15, Math.abs(persp));
-  const absTilt = Math.max(0.15, Math.abs(tiltY));
-  const effW = logoW * absPersp;
-  const effH = logoH * absTilt;
+  const hasTurn = typeof turn === 'number' && Number.isFinite(turn);
+  const hasTilt = typeof tilt === 'number' && Number.isFinite(tilt);
+  const clampedTurn = hasTurn ? clampUnit(turn) : 0;
+  const clampedTilt = hasTilt ? clampUnit(tilt) : 0;
+  const mapped = turnTiltToScale(clampedTurn, clampedTilt);
+  const effPersp = hasTurn ? mapped.scaleX : Number.isFinite(persp) ? persp : 1.0;
+  const effTiltY = hasTilt ? mapped.scaleY : Number.isFinite(tiltY) ? tiltY : 1.0;
+  const absPersp = Math.max(0.15, Math.abs(effPersp));
+  const absTilt = Math.max(0.15, Math.abs(effTiltY));
+  const skewFactor = Math.max(Math.abs(clampedTurn), Math.abs(clampedTilt)) * 0.22;
+  const effW = logoW * absPersp * (1 + skewFactor);
+  const effH = logoH * absTilt * (1 + skewFactor);
   const bendAmp = Math.abs(bend) * 0.012 * effH;
   const cos = Math.abs(Math.cos(angleRad));
   const sin = Math.abs(Math.sin(angleRad));
@@ -186,7 +212,7 @@ export function renderRealisticLogoSlot({
     ctx.save();
     ctx.translate(centerX, centerY);
     ctx.rotate(angleRad);
-    ctx.scale(persp, tiltY);
+    ctx.scale(effPersp, effTiltY);
     ctx.globalAlpha = 0.96;
     ctx.drawImage(logoImg, -logoW / 2, -logoH / 2, logoW, logoH);
     ctx.restore();
@@ -198,11 +224,37 @@ export function renderRealisticLogoSlot({
   lCtx.save();
   lCtx.translate(centerX - boxX, centerY - boxY);
   lCtx.rotate(angleRad);
-  lCtx.scale(persp, tiltY);
+  lCtx.scale(effPersp, effTiltY);
 
-  if (Math.abs(bend) > 0.5) {
-    const srcW = (logoImg as HTMLImageElement).naturalWidth || logoImg.width || 360;
-    const srcH = (logoImg as HTMLImageElement).naturalHeight || logoImg.height || 210;
+  const srcW = (logoImg as HTMLImageElement).naturalWidth || logoImg.width || 360;
+  const srcH = (logoImg as HTMLImageElement).naturalHeight || logoImg.height || 210;
+  if (Math.abs(clampedTilt) > 0.02 || Math.abs(clampedTurn) > 0.02) {
+    // True 3D perspective trapezoid projection for both vertical tilt and horizontal turn
+    const slices = Math.min(48, Math.max(20, Math.round(Math.max(logoW, logoH) / 5)));
+    if (Math.abs(clampedTilt) >= Math.abs(clampedTurn)) {
+      const sh = srcH / slices;
+      const dh = logoH / slices;
+      for (let i = 0; i < slices; i++) {
+        const v = (i + 0.5) / slices; // 0 (top) .. 1 (bottom)
+        const depth = (v - 0.5) * 2; // -1..1
+        const rowScaleX = Math.max(0.55, 1 + clampedTilt * depth * 0.24);
+        const rowW = logoW * rowScaleX;
+        const bendDy = Math.abs(bend) > 0.5 ? bend * 0.004 * logoH * (depth * depth - 0.25) : 0;
+        lCtx.drawImage(logoImg, 0, i * sh, srcW, sh + 0.5, -rowW / 2, -logoH / 2 + i * dh + bendDy, rowW, dh + 0.6);
+      }
+    } else {
+      const sw = srcW / slices;
+      const dw = logoW / slices;
+      for (let i = 0; i < slices; i++) {
+        const u = (i + 0.5) / slices; // 0 (left) .. 1 (right)
+        const depth = (u - 0.5) * 2; // -1..1
+        const colScaleY = Math.max(0.55, 1 + clampedTurn * depth * 0.24);
+        const colH = logoH * colScaleY;
+        const bendDy = Math.abs(bend) > 0.5 ? bend * 0.008 * logoH * (4 * (u - 0.5) * (u - 0.5) - 0.5) : 0;
+        lCtx.drawImage(logoImg, i * sw, 0, sw + 0.5, srcH, -logoW / 2 + i * dw, -colH / 2 + bendDy, dw + 0.6, colH);
+      }
+    }
+  } else if (Math.abs(bend) > 0.5) {
     const slices = Math.min(48, Math.max(16, Math.round(logoW / 6)));
     const sw = srcW / slices;
     const dw = logoW / slices;
