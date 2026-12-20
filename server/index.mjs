@@ -883,6 +883,8 @@ async function getCloudinaryConfig() {
   let reason = '';
   if (missing.length > 0) {
     reason = `Missing ${missing.join(' / ')}`;
+  } else if (apiKey.startsWith('public_') || apiSecret.startsWith('private_')) {
+    reason = 'ImageKit keys (public_/private_) detected in CLOUDINARY_* — paste your Cloudinary Cloud Name & 15-digit numeric API Key';
   } else if (!/^\d+$/.test(apiKey)) {
     reason = `CLOUDINARY_API_KEY must be the 15-digit numeric API Key (got ${apiKey.length} non-numeric chars — check .env / Render / Vercel)`;
   }
@@ -8732,8 +8734,14 @@ app.delete('/api/admin/storage/hosted-assets', requireAdmin, async (_req, res) =
   try {
     const db = await getMongoDb();
     if (!db) return res.status(503).json({ ok: false, error: 'db_unavailable' });
-    const r = await db.collection('hosted_assets').deleteMany({});
-    res.json({ ok: true, deletedCount: r.deletedCount || 0 });
+    const countBefore = await db.collection('hosted_assets').countDocuments().catch(() => 0);
+    // WiredTiger only releases pre-allocated disk blocks (e.g. 654 MB) on drop(), not deleteMany({})
+    await db.collection('hosted_assets').drop().catch(async (err) => {
+      if (err?.codeName !== 'NamespaceNotFound') {
+        await db.collection('hosted_assets').deleteMany({});
+      }
+    });
+    res.json({ ok: true, deletedCount: countBefore, dropped: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: 'purge_hosted_failed', message: err.message });
   }
@@ -8743,25 +8751,30 @@ app.post('/api/admin/storage/purge-all-media', requireAdmin, async (_req, res) =
   try {
     const db = await getMongoDb();
     if (!db) return res.status(503).json({ ok: false, error: 'db_unavailable' });
-    const [rHosted, rGens, rUploads, rSets] = await Promise.all([
-      db.collection('hosted_assets').deleteMany({}),
-      db.collection('generations').deleteMany({}),
-      db.collection('user_uploads').deleteMany({}),
-      db.collection('upload_sets').deleteMany({}).catch(() => ({ deletedCount: 0 })),
+    const counts = {
+      hosted_assets: await db.collection('hosted_assets').countDocuments().catch(() => 0),
+      generations: await db.collection('generations').countDocuments().catch(() => 0),
+      user_uploads: await db.collection('user_uploads').countDocuments().catch(() => 0),
+      upload_sets: await db.collection('upload_sets').countDocuments().catch(() => 0),
+    };
+    const dropSafe = async (name) => {
+      await db.collection(name).drop().catch(async (err) => {
+        if (err?.codeName !== 'NamespaceNotFound') {
+          await db.collection(name).deleteMany({}).catch(() => {});
+        }
+      });
+    };
+    await Promise.all([
+      dropSafe('hosted_assets'),
+      dropSafe('generations'),
+      dropSafe('user_uploads'),
+      dropSafe('upload_sets'),
+      db.collection('app_data').deleteOne({ _id: 'upload_sets' }).catch(() => {}),
     ]);
-    await db.collection('app_data').deleteOne({ _id: 'upload_sets' }).catch(() => {});
     cachedGenerations = { items: null, time: 0 };
     await writeJson(GENERATIONS_FILE, []).catch(() => {});
     await writeJson(UPLOAD_SETS_FILE, []).catch(() => {});
-    res.json({
-      ok: true,
-      deleted: {
-        hosted_assets: rHosted.deletedCount || 0,
-        generations: rGens.deletedCount || 0,
-        user_uploads: rUploads.deletedCount || 0,
-        upload_sets: rSets.deletedCount || 0,
-      },
-    });
+    res.json({ ok: true, deleted: counts, dropped: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: 'purge_all_failed', message: err.message });
   }
