@@ -6124,7 +6124,7 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
           ],
         };
         const query = ownerFilter ? { $and: [baseQuery, ownerFilter] } : baseQuery;
-        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(200).toArray();
+        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(2000).toArray();
         list = (docs || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
