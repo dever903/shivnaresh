@@ -2445,18 +2445,9 @@ function normalizeGen(g: UserGeneration): UserGeneration {
   return rawId && rawId !== g.id ? { ...g, id: String(rawId) } : g;
 }
 
-function cacheUserGenerations(items: UserGeneration[]) {
+function cacheUserGenerations(_items: UserGeneration[]) {
   try {
-    const cleanUrl = (u?: string) => (u && !u.startsWith('data:') && u.length <= 150000 ? u : '');
-    const light = items.slice(0, 40).map((g) => ({
-      ...g,
-      url: cleanUrl(g.url),
-      highResUrl: cleanUrl(g.highResUrl),
-      remoteUrl: cleanUrl(g.remoteUrl),
-      outputUrl: cleanUrl(g.outputUrl),
-      dataUrl: undefined,
-    }));
-    localStorage.setItem('cached_user_generations', JSON.stringify(light));
+    localStorage.removeItem('cached_user_generations');
   } catch { }
 }
 
@@ -8534,15 +8525,7 @@ const [uploadSets, setUploadSets] = useState<UploadSet[]>(() => {
 });
 const [loadingSets, setLoadingSets] = useState(false);
 const [userGenerations, setUserGenerations] = useState<UserGeneration[]>(() => {
-  try {
-    const cached = localStorage.getItem('cached_user_generations');
-    if (cached) {
-      const parsed = JSON.parse(cached);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map(normalizeGen).filter((g) => Boolean(g.id) && Boolean(getBestGenUrl(g)));
-      }
-    }
-  } catch { }
+  try { localStorage.removeItem('cached_user_generations'); } catch { }
   return [];
 });
 const [loadingGenerations, setLoadingGenerations] = useState(false);
@@ -10237,7 +10220,15 @@ const editRefInput = useRef<HTMLInputElement>(null);
 
 const [tab, setTab] = useState<'library' | 'uploads' | 'sets'>('library');
 const [job, setJob] = useState<Job | null>(null);
-const [result, setResult] = useState<string | null>(null);
+const [resultsByMode, setResultsByMode] = useState<Record<string, string | null>>({});
+const result = resultsByMode[mode] ?? null;
+const setResult = (next: string | null | ((prev: string | null) => string | null)) => {
+  setResultsByMode((prev) => {
+    const cur = prev[mode] ?? null;
+    const val = typeof next === 'function' ? next(cur) : next;
+    return { ...prev, [mode]: val };
+  });
+};
 const [error, setError] = useState('');
 const [busy, setBusy] = useState(false);
 const [videoBusy, setVideoBusy] = useState(false);
@@ -16455,21 +16446,6 @@ return (
                                         }}
                                         className="aspect-[3/4] w-full object-cover"
                                       />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleModelSelection({ url: item.url, name: item.name });
-                                      }}
-                                      aria-label={isSelected ? `Deselect ${item.name}` : `Select ${item.name}`}
-                                      title={isSelected ? 'Deselect model' : 'Select model'}
-                                      className={`absolute top-1 right-1 z-10 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shadow cursor-pointer transition ${isSelected
-                                        ? 'bg-[#e5373f] text-white'
-                                        : 'bg-black/65 text-white/85 border border-white/40 hover:bg-[#e5373f]'
-                                        }`}
-                                    >
-                                      {isSelected ? '✓' : '+'}
                                     </button>
                                   </div>
                                 );

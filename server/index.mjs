@@ -916,7 +916,7 @@ async function getCloudinaryUsageStatus(forceRefresh = false) {
     const authHeader = 'Basic ' + Buffer.from(`${cdnCfg.apiKey}:${cdnCfg.apiSecret}`).toString('base64');
     const uRes = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cdnCfg.cloudName)}/usage`, {
       headers: { Authorization: authHeader },
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(2500),
     });
     if (uRes.ok) {
       const u = await uRes.json().catch(() => ({}));
@@ -8966,6 +8966,7 @@ app.get('/api/admin/storage/uploads', requireAdmin, async (_req, res) => {
     const docs = await db.collection('user_uploads')
       .find({}, { projection: { dataUrl: 0 } })
       .sort({ createdAt: 1 })
+      .limit(300)
       .toArray();
     const items = docs.map((d) => {
       const clean = { ...d };

@@ -9,10 +9,10 @@
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (isTouchOnly || prefersReduced) return;
 
-  var IDLE_SRC = '/assets/idle.webp?v=3';
-  var CLICK_SRC = '/assets/click.webp?v=3';
+  var IDLE_SRC = '/assets/idle.webp?v=4';
+  var CLICK_SRC = '/assets/click.webp?v=4';
   var FALLBACK_SRC = '/assets/idle-fallback.png';
-  var CLICK_DURATION_MS = 3000;
+  var CLICK_DURATION_MS = 900;
   var REFRESH_INTERVAL_MS = 30000;
   var HOVER_SELECTOR =
     'a, button, [role="button"], input[type="submit"], input[type="button"], summary, label[for], [data-cursor]';
@@ -24,6 +24,7 @@
   var curY = -9999;
   var hasMoved = false;
   var isHoveringInteractive = false;
+  var hoveredEl = null;
   var clickTimer = null;
   var rafId = null;
   var lastTime = performance.now();
@@ -138,13 +139,24 @@
     lastTime = now;
 
     if (hasMoved) {
-      var dx = mouseX - curX;
-      var dy = mouseY - curY;
+      var targetX = mouseX;
+      var targetY = mouseY;
+      if (isHoveringInteractive && hoveredEl && hoveredEl.getBoundingClientRect) {
+        var rect = hoveredEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && rect.width < 360 && rect.height < 140) {
+          var cx = rect.left + rect.width / 2;
+          var cy = rect.top + rect.height / 2;
+          targetX = mouseX + (cx - mouseX) * 0.35;
+          targetY = mouseY + (cy - mouseY) * 0.35;
+        }
+      }
+      var dx = targetX - curX;
+      var dy = targetY - curY;
       // Frame-rate-independent smoothing (zero trailing lag on 60Hz/120Hz/144Hz)
       var alpha = 1 - Math.pow(1 - settings.followSpeed, dt * 60);
       if (Math.abs(dx) < 0.25 && Math.abs(dy) < 0.25) {
-        curX = mouseX;
-        curY = mouseY;
+        curX = targetX;
+        curY = targetY;
       } else {
         curX += dx * alpha;
         curY += dy * alpha;
@@ -193,7 +205,8 @@
         if (settings.enabled) wrapper.style.display = 'block';
       }
       var target = e.target;
-      isHoveringInteractive = Boolean(target && target.closest && target.closest(HOVER_SELECTOR));
+      hoveredEl = target && target.closest ? target.closest(HOVER_SELECTOR) : null;
+      isHoveringInteractive = Boolean(hoveredEl);
     },
     { passive: true }
   );
