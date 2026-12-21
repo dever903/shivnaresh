@@ -752,11 +752,13 @@ export const api = {
   studio: () => request<Studio>('/api/studio'),
   models: (fresh = false) => request<{ categories: ModelCategory[]; seasons?: string[] }>(`/api/models?t=${Date.now()}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' }),
   uploads: () => request<{ items: { id: string; name: string; url: string; kind?: string; at?: number }[] }>('/api/uploads'),
-  upload: async (dataUrl: string, kind: 'cloth' | 'model', name: string) => {
+  upload: async (dataUrl: string, kind: 'cloth' | 'model', name: string, opts?: { skipTempRecord?: boolean; sync?: boolean }) => {
     const secureUrl = dataUrl.startsWith('data:')
       ? await uploadDirectToCloudinary(dataUrl, `uploads/${kind}`)
       : null;
-    const payload = secureUrl ? { url: secureUrl, kind, name } : { dataUrl, kind, name };
+    const payload = secureUrl
+      ? { url: secureUrl, kind, name, ...(opts?.skipTempRecord ? { skipTempRecord: true } : {}) }
+      : { dataUrl, kind, name, ...(opts?.skipTempRecord ? { skipTempRecord: true } : {}), ...(opts?.sync ? { sync: true } : {}) };
     return request<{
       url: string;
       preview: string;

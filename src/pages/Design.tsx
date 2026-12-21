@@ -430,7 +430,7 @@ export const HOOD_STYLE_OPTIONS = [
   },
 ];
 
-export type LogoStyle = 'classic' | 'modern' | 'embroidered' | 'sn';
+export type LogoStyle = 'classic' | 'modern' | 'embroidered' | 'sn' | 'custom';
 export type LogoTarget = 'chest' | 'pant' | 'back' | 'extra';
 
 export const SN_MONOGRAM_PATHS = [
@@ -461,6 +461,7 @@ export function ShivNareshSvgLogo({
   curvatureDepth = 14,
   curveDirection = 'standard',
   logoStyle = 'classic',
+  customLogoUrl = null,
 }: {
   color?: string;
   className?: string;
@@ -468,6 +469,7 @@ export function ShivNareshSvgLogo({
   curvatureDepth?: number;
   curveDirection?: 'standard' | 'left' | 'right';
   logoStyle?: LogoStyle;
+  customLogoUrl?: string | null;
 }) {
   const curveId = useId();
   const rawId = curveId.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -475,6 +477,25 @@ export function ShivNareshSvgLogo({
   const threadFilterId = `sn-thread-3d-${rawId}`;
 
   const resolvedColor = color || (logoStyle === 'embroidered' ? '#e52b38' : '#ffffff');
+
+  if (logoStyle === 'custom' && customLogoUrl) {
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 400 200"
+        width="100%"
+        height="100%"
+        className={className}
+      >
+        <image
+          href={customLogoUrl}
+          width="400"
+          height="200"
+          preserveAspectRatio="xMidYMid meet"
+        />
+      </svg>
+    );
+  }
 
   if (logoStyle === 'modern') {
     // 1. Modern Speed-Slash Cheetah Icon (Negative Space Claw Cuts - No text)
@@ -2762,40 +2783,65 @@ function MySetsPanel({
 
   const uploadFilesToMySets = async (fileArr: File[]) => {
     if (!fileArr || fileArr.length === 0) return;
+
+    // Deduplicate incoming files and skip images already present in My Set
+    const existingNames = new Set(
+      generations
+        .filter((g) => !(g as any).deletedAt && !g.deleted)
+        .map((g) => String(g.title || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const seenBatch = new Set<string>();
+    const uniqueFiles = fileArr.filter((f) => {
+      const batchKey = `${f.name.toLowerCase()}::${f.size}`;
+      const clean = f.name.replace(/\.[^/.]+$/, '').trim().toLowerCase();
+      if (seenBatch.has(batchKey) || existingNames.has(clean)) return false;
+      seenBatch.add(batchKey);
+      existingNames.add(clean);
+      return true;
+    });
+
+    if (uniqueFiles.length === 0) {
+      setFolderActionNotice('All selected images already exist in My Set (skipped duplicates).');
+      setTimeout(() => setFolderActionNotice(''), 3500);
+      return;
+    }
+
     setMySetsUploading(true);
-    setMySetsUploadProgress({ current: 0, total: fileArr.length });
+    setMySetsUploadProgress({ current: 0, total: uniqueFiles.length });
 
     try {
       let completed = 0;
-      const uploadedByIndex: (UserGeneration | undefined)[] = new Array(fileArr.length);
+      const uploadedByIndex: (UserGeneration | undefined)[] = new Array(uniqueFiles.length);
       const processOne = async (file: File, fileIdx: number) => {
         const standardized = await prepareAndStandardizeImage(file);
-        const uploaded = await api.upload(standardized.dataUrl, 'cloth', file.name);
+        const uploaded = await api.upload(standardized.dataUrl, 'cloth', file.name, { skipTempRecord: true, sync: true });
+        const finalUrl = uploaded.url && !uploaded.url.startsWith('/uploads/') ? uploaded.url : standardized.dataUrl;
         const cleanName = file.name.replace(/\.[^/.]+$/, '');
         const saved = await api.saveUserGeneration({
           type: 'image',
-          url: uploaded.url,
+          url: finalUrl,
           title: cleanName,
           prompt: `Manual Upload · ${file.name}`,
           resolution: '2k',
           isManualUpload: true,
-          folder: 'generated', // Preserved in All Archive / Generated
+          folder: 'generated',
         });
         if (saved) {
           uploadedByIndex[fileIdx] = saved;
         }
         completed++;
-        setMySetsUploadProgress({ current: completed, total: fileArr.length });
+        setMySetsUploadProgress({ current: completed, total: uniqueFiles.length });
       };
 
       const BATCH_SIZE = 15;
-      for (let start = 0; start < fileArr.length; start += BATCH_SIZE) {
-        const batchEnd = Math.min(fileArr.length, start + BATCH_SIZE);
+      for (let start = 0; start < uniqueFiles.length; start += BATCH_SIZE) {
+        const batchEnd = Math.min(uniqueFiles.length, start + BATCH_SIZE);
         let index = start;
         const workers = Array(Math.min(4, batchEnd - start)).fill(0).map(async () => {
           while (index < batchEnd) {
             const i = index++;
-            await processOne(fileArr[i], i);
+            await processOne(uniqueFiles[i], i);
           }
         });
         await Promise.all(workers);
@@ -2803,11 +2849,14 @@ function MySetsPanel({
       const uploadedGens = uploadedByIndex.filter((g): g is UserGeneration => Boolean(g));
       if (uploadedGens.length > 0 && onAddGenerations) {
         onAddGenerations(uploadedGens);
+      } else {
+        refreshGenerations();
       }
-      refreshGenerations();
-      refreshSets();
-      setFilter('all');
-      setFolderActionNotice(`✓ Uploaded ${uploadedGens.length} image${uploadedGens.length > 1 ? 's' : ''} to All Archive`);
+      setFilter('generated');
+      const skippedCount = fileArr.length - uniqueFiles.length;
+      setFolderActionNotice(
+        `✓ Uploaded ${uploadedGens.length} image${uploadedGens.length > 1 ? 's' : ''}${skippedCount > 0 ? ` (${skippedCount} duplicate skipped)` : ''}`
+      );
       setTimeout(() => setFolderActionNotice(''), 4000);
     } catch (err: any) {
       setError(err?.message || 'Failed to upload images to My Sets');
@@ -8820,7 +8869,31 @@ const getAutoContrastColor = useCallback((colorStr: string) => {
   }
   return '#ffffff';
 }, []);
-const customLogoUrl: string | null = null;
+const [customLogoUrl, setCustomLogoUrl] = useState<string | null>(() => {
+  try { return localStorage.getItem('pixeljadu_custom_hd_logo') || null; } catch { return null; }
+});
+const [customLogoName, setCustomLogoName] = useState<string>(() => {
+  try { return localStorage.getItem('pixeljadu_custom_hd_logo_name') || 'Custom Logo'; } catch { return 'Custom Logo'; }
+});
+const handleUploadCustomLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+    if (!dataUrl) return;
+    setCustomLogoUrl(dataUrl);
+    const label = file.name.replace(/\.[^/.]+$/, '').slice(0, 24) || 'Custom Logo';
+    setCustomLogoName(label);
+    try {
+      localStorage.setItem('pixeljadu_custom_hd_logo', dataUrl);
+      localStorage.setItem('pixeljadu_custom_hd_logo_name', label);
+    } catch { }
+    setActiveTargetStyle('custom');
+  };
+  reader.readAsDataURL(file);
+};
 // Chest logo: default 48px width, x=43.5% (right on chest pocket area), y=20.5%
 const [hdLogoScale, setHdLogoScale] = useState<number>(() => {
   try {
@@ -11539,7 +11612,7 @@ async function stampHdLogoOntoImage(
   // 1. Stamp Chest Logo (if enabled)
   if (stampChest) {
     const targetColor = chestLogoColor || color;
-    const { img, aspect, cleanup } = await buildLogoImg(chestLogoStyle, targetColor, activeCustom);
+    const { img, aspect, cleanup } = await buildLogoImg(chestLogoStyle, targetColor, chestLogoStyle === 'custom' ? activeCustom : null);
     cleanups.push(cleanup);
     stampSlot(img, aspect, x, y, scale, hdLogoAngle, hdLogoPerspective, hdLogoTiltY);
   }
@@ -11547,7 +11620,7 @@ async function stampHdLogoOntoImage(
   // 2. Stamp Pant Thigh Logo (if enabled)
   if (stampPant) {
     const targetColor = pantLogoColor || color;
-    const { img, aspect, cleanup } = await buildLogoImg(pantLogoStyle, targetColor, activeCustom);
+    const { img, aspect, cleanup } = await buildLogoImg(pantLogoStyle, targetColor, pantLogoStyle === 'custom' ? activeCustom : null);
     cleanups.push(cleanup);
     stampSlot(img, aspect, pX, pY, pScale, pantLogoAngle, pantLogoPerspective, pantLogoTiltY);
   }
@@ -11555,7 +11628,7 @@ async function stampHdLogoOntoImage(
   // 3. Stamp Back Logo (if enabled)
   if (stampBack) {
     const targetColor = backLogoColor || color;
-    const { img, aspect, cleanup } = await buildLogoImg(backLogoStyle, targetColor, activeCustom);
+    const { img, aspect, cleanup } = await buildLogoImg(backLogoStyle, targetColor, backLogoStyle === 'custom' ? activeCustom : null);
     cleanups.push(cleanup);
     stampSlot(img, aspect, bX, bY, bScale, backLogoAngle, backLogoPerspective, backLogoTiltY);
   }
@@ -11563,7 +11636,7 @@ async function stampHdLogoOntoImage(
   // 4. Stamp Extra Logo (if enabled)
   if (stampExtra) {
     const targetColor = extraLogoColor || color;
-    const { img, aspect, cleanup } = await buildLogoImg(extraLogoStyle, targetColor, activeCustom);
+    const { img, aspect, cleanup } = await buildLogoImg(extraLogoStyle, targetColor, extraLogoStyle === 'custom' ? activeCustom : null);
     cleanups.push(cleanup);
     stampSlot(img, aspect, eX, eY, eScale, extraLogoAngle, extraLogoPerspective, extraLogoTiltY);
   }
@@ -14041,6 +14114,7 @@ return (
                       { id: 'modern' as LogoStyle, label: 'Speed-Slash', title: 'Modern speed-slash icon' },
                       { id: 'embroidered' as LogoStyle, label: 'Embroidered', title: '3D stitched embroidered emblem' },
                       { id: 'sn' as LogoStyle, label: 'Monogram', title: 'Compact monogram emblem' },
+                      ...(customLogoUrl ? [{ id: 'custom' as LogoStyle, label: customLogoName || 'Custom', title: 'Uploaded transparent HD logo' }] : []),
                     ]).map((st) => (
                       <button
                         key={st.id}
@@ -14055,6 +14129,30 @@ return (
                         {st.label}
                       </button>
                     ))}
+                    <label
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border border-dashed cursor-pointer transition-all ${isLight ? 'border-emerald-600/50 text-emerald-700 hover:bg-emerald-50' : 'border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/15'}`}
+                      title="Upload any transparent PNG/WebP/SVG HD logo"
+                    >
+                      + Upload HD Logo
+                      <input type="file" accept="image/png,image/webp,image/svg+xml" onChange={handleUploadCustomLogo} className="hidden" />
+                    </label>
+                    {customLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomLogoUrl(null);
+                          try {
+                            localStorage.removeItem('pixeljadu_custom_hd_logo');
+                            localStorage.removeItem('pixeljadu_custom_hd_logo_name');
+                          } catch { }
+                          if (getActiveTargetStyle() === 'custom') setActiveTargetStyle('classic');
+                        }}
+                        className="px-2 py-1 rounded-lg text-[10px] font-semibold text-red-400 hover:bg-red-500/15 cursor-pointer"
+                        title="Remove uploaded custom logo"
+                      >
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -14743,7 +14841,7 @@ return (
                 <div className={`flex items-center justify-between rounded-xl p-2.5 border ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/5 bg-black/40'}`}>
                   <div className="flex items-center gap-3">
                     <div className="w-16 h-8 bg-neutral-900 border border-white/10 rounded-lg flex items-center justify-center p-1 overflow-hidden">
-                      <ShivNareshSvgLogo color={getActiveTargetColor()} logoStyle={getActiveTargetStyle()} className="max-h-full max-w-full" />
+                      <ShivNareshSvgLogo color={getActiveTargetColor()} logoStyle={getActiveTargetStyle()} customLogoUrl={customLogoUrl} className="max-h-full max-w-full" />
                     </div>
                     <div className="text-[10px]">
                       <p className="font-bold text-white/90">
@@ -17246,6 +17344,7 @@ return (
                       <ShivNareshSvgLogo
                         color={chestLogoColor || hdLogoColor}
                         logoStyle={chestLogoStyle}
+                        customLogoUrl={customLogoUrl}
                         curvatureDepth={hdLogoCurvature}
                         curveDirection={hdLogoCurveDirection}
                       />
@@ -17279,6 +17378,7 @@ return (
                       <ShivNareshSvgLogo
                         color={pantLogoColor || hdLogoColor}
                         logoStyle={pantLogoStyle}
+                        customLogoUrl={customLogoUrl}
                         curvatureDepth={10}
                         curveDirection="standard"
                       />
@@ -17312,6 +17412,7 @@ return (
                       <ShivNareshSvgLogo
                         color={backLogoColor || hdLogoColor}
                         logoStyle={backLogoStyle}
+                        customLogoUrl={customLogoUrl}
                         curvatureDepth={12}
                         curveDirection="standard"
                       />
@@ -17345,6 +17446,7 @@ return (
                       <ShivNareshSvgLogo
                         color={extraLogoColor || hdLogoColor}
                         logoStyle={extraLogoStyle}
+                        customLogoUrl={customLogoUrl}
                         curvatureDepth={8}
                         curveDirection="standard"
                       />
@@ -18056,6 +18158,24 @@ return (
                     >
                       SN
                     </button>
+                    {customLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTargetStyle('custom')}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-all cursor-pointer ${getActiveTargetStyle() === 'custom' ? 'bg-emerald-500 text-white shadow-xs' : 'text-current opacity-70 hover:opacity-100'
+                          }`}
+                        title="Uploaded Transparent HD Logo"
+                      >
+                        {customLogoName}
+                      </button>
+                    )}
+                    <label
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-dashed border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/15 cursor-pointer"
+                      title="Upload Transparent HD Logo"
+                    >
+                      + Upload
+                      <input type="file" accept="image/png,image/webp,image/svg+xml" onChange={handleUploadCustomLogo} className="hidden" />
+                    </label>
                   </div>
 
                   {/* Auto Match Color */}

@@ -4867,7 +4867,7 @@ app.get('/api/cloudinary-signature', async (_req, res) => {
 
 app.post('/api/upload', async (req, res) => {
   try {
-    const { name = 'upload', dataUrl, url: directUrl, kind = 'cloth' } = req.body || {};
+    const { name = 'upload', dataUrl, url: directUrl, kind = 'cloth', skipTempRecord = false, sync = false } = req.body || {};
 
     // Direct HTTPS URL upload (e.g. client-side direct Cloudinary upload)
     if (typeof directUrl === 'string' && /^https:\/\//i.test(directUrl.trim()) && !dataUrl) {
@@ -4875,23 +4875,25 @@ app.post('/api/upload', async (req, res) => {
       const extMatch = /\.([a-z0-9]{3,4})(?:[?#]|$)/i.exec(cleanUrl);
       const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.jpg';
       const file = `${kind}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}${ext}`;
-      try {
-        const db = await getMongoDb();
-        if (db) {
-          await db.collection('user_uploads').insertOne({
-            id: file,
-            name: String(name || file),
-            url: cleanUrl,
-            remoteUrl: cleanUrl,
-            kind: String(kind || 'cloth'),
-            ...(req.user ? {
-              userId: String(req.user._id || req.user.id || ''),
-              userEmail: String(req.user.email || '').toLowerCase().trim(),
-            } : {}),
-            createdAt: Date.now(),
-          });
-        }
-      } catch { }
+      if (!skipTempRecord) {
+        try {
+          const db = await getMongoDb();
+          if (db) {
+            await db.collection('user_uploads').insertOne({
+              id: file,
+              name: String(name || file),
+              url: cleanUrl,
+              remoteUrl: cleanUrl,
+              kind: String(kind || 'cloth'),
+              ...(req.user ? {
+                userId: String(req.user._id || req.user.id || ''),
+                userEmail: String(req.user.email || '').toLowerCase().trim(),
+              } : {}),
+              createdAt: Date.now(),
+            });
+          }
+        } catch { }
+      }
       return res.json({
         url: cleanUrl,
         remoteUrl: cleanUrl,
@@ -4909,28 +4911,67 @@ app.post('/api/upload', async (req, res) => {
     const ext = rawExt === 'image/png' ? '.png' : rawExt === 'image/webp' ? '.webp' : rawExt === 'image/svg+xml' ? '.svg' : '.jpg';
     const file = `${kind}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}${ext}`;
     const buffer = Buffer.from(match[3].replace(/\s+/g, ''), 'base64');
+
+    // When sync or skipTempRecord is requested (e.g. My Set upload), upload to Cloudinary/ImgBB first so URL is permanent HTTPS
+    if (sync || skipTempRecord) {
+      const cdn = await uploadToCloudinary(imgStr, String(req.user?._id || 'anon'), String(kind || 'cloth')).catch(() => null);
+      const permanentUrl = cdn?.url && /^https?:\/\//i.test(cdn.url) ? cdn.url : '';
+      if (permanentUrl) {
+        if (!skipTempRecord) {
+          try {
+            const db = await getMongoDb();
+            if (db) {
+              await db.collection('user_uploads').insertOne({
+                id: file,
+                name: String(name || file),
+                url: permanentUrl,
+                remoteUrl: permanentUrl,
+                kind: String(kind || 'cloth'),
+                ...(cdn?.viaImgbbCutoff ? { cloudinaryCutoffPending: true, cloudinaryCutoffAt: Date.now() } : {}),
+                ...(req.user ? {
+                  userId: String(req.user._id || req.user.id || ''),
+                  userEmail: String(req.user.email || '').toLowerCase().trim(),
+                } : {}),
+                createdAt: Date.now(),
+              });
+            }
+          } catch { }
+        }
+        return res.json({
+          url: permanentUrl,
+          remoteUrl: permanentUrl,
+          preview: permanentUrl,
+          thumb: permanentUrl,
+          hosted: true,
+          name,
+        });
+      }
+    }
+
     await fs.writeFile(path.join(UPLOADS, file), buffer);
 
     const localUrl = `/uploads/${file}`;
 
     // Persist upload into MongoDB immediately so it survives Render redeploys
-    try {
-      const db = await getMongoDb();
-      if (db) {
-        await db.collection('user_uploads').insertOne({
-          id: file,
-          name: String(name || file),
-          url: localUrl,
-          dataUrl: String(dataUrl || ''),
-          kind: String(kind || 'cloth'),
-          ...(req.user ? {
-            userId: String(req.user._id || req.user.id || ''),
-            userEmail: String(req.user.email || '').toLowerCase().trim(),
-          } : {}),
-          createdAt: Date.now(),
-        });
-      }
-    } catch { }
+    if (!skipTempRecord) {
+      try {
+        const db = await getMongoDb();
+        if (db) {
+          await db.collection('user_uploads').insertOne({
+            id: file,
+            name: String(name || file),
+            url: localUrl,
+            dataUrl: String(dataUrl || ''),
+            kind: String(kind || 'cloth'),
+            ...(req.user ? {
+              userId: String(req.user._id || req.user.id || ''),
+              userEmail: String(req.user.email || '').toLowerCase().trim(),
+            } : {}),
+            createdAt: Date.now(),
+          });
+        }
+      } catch { }
+    }
 
     // Return response immediately — ultra-fast upload response in under 50ms!
     res.json({
@@ -6933,6 +6974,10 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
         } catch { }
 
         existing = list.find((g) => {
+          if (req.body.isManualUpload && !g.deletedAt && isGenerationOwner(g, req.user)) {
+            if (finalUrl && (g.url === finalUrl || g.remoteUrl === finalUrl)) return true;
+            if (title && g.title && g.title.trim().toLowerCase() === String(title).trim().toLowerCase() && (g.folder || 'generated') === (req.body.folder || 'generated')) return true;
+          }
           const gKeys = getGenerationKeys(g);
           for (const k of incomingKeys) {
             if (gKeys.has(k)) return true;
