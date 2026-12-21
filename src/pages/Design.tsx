@@ -430,7 +430,7 @@ export const HOOD_STYLE_OPTIONS = [
   },
 ];
 
-export type LogoStyle = 'classic' | 'modern' | 'embroidered' | 'sn' | 'custom';
+export type LogoStyle = 'classic' | 'modern' | 'embroidered' | 'sn' | 'dualtone' | 'custom';
 export type LogoTarget = 'chest' | 'pant' | 'back' | 'extra';
 
 export const SN_MONOGRAM_PATHS = [
@@ -456,6 +456,7 @@ export const EMBROIDERED_TEXT_PATH =
 
 export function ShivNareshSvgLogo({
   color = '#ffffff',
+  textColor,
   className = '',
   curved = true,
   curvatureDepth = 14,
@@ -464,6 +465,7 @@ export function ShivNareshSvgLogo({
   customLogoUrl = null,
 }: {
   color?: string;
+  textColor?: string;
   className?: string;
   curved?: boolean;
   curvatureDepth?: number;
@@ -477,6 +479,36 @@ export function ShivNareshSvgLogo({
   const threadFilterId = `sn-thread-3d-${rawId}`;
 
   const resolvedColor = color || (logoStyle === 'embroidered' ? '#e52b38' : '#ffffff');
+  const resolvedTextColor = textColor || '#ffffff';
+
+  if (logoStyle === 'dualtone') {
+    const symFilterId = `sn-dual-sym-${rawId}`;
+    const txtFilterId = `sn-dual-txt-${rawId}`;
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 489 212"
+        width="100%"
+        height="100%"
+        className={className}
+      >
+        <defs>
+          <filter id={symFilterId} colorInterpolationFilters="sRGB">
+            <feFlood floodColor={resolvedColor} result="flood" />
+            <feComposite in="flood" in2="SourceGraphic" operator="arithmetic" k1="1" k2="0" k3="0" k4="0" result="tinted" />
+            <feComposite in="tinted" in2="SourceAlpha" operator="in" />
+          </filter>
+          <filter id={txtFilterId} colorInterpolationFilters="sRGB">
+            <feFlood floodColor={resolvedTextColor} result="flood" />
+            <feComposite in="flood" in2="SourceGraphic" operator="arithmetic" k1="1" k2="0" k3="0" k4="0" result="tinted" />
+            <feComposite in="tinted" in2="SourceAlpha" operator="in" />
+          </filter>
+        </defs>
+        <image href="/logos/dualtone-symbol.png" width="489" height="212" filter={`url(#${symFilterId})`} />
+        <image href="/logos/dualtone-text.png" width="489" height="212" filter={`url(#${txtFilterId})`} />
+      </svg>
+    );
+  }
 
   if (logoStyle === 'custom' && customLogoUrl) {
     return (
@@ -8869,6 +8901,14 @@ const getAutoContrastColor = useCallback((colorStr: string) => {
   }
   return '#ffffff';
 }, []);
+const [dualtoneTextColor, setDualtoneTextColor] = useState<string>(() => {
+  try { return localStorage.getItem('pixeljadu_dualtone_text_color') || '#ffffff'; } catch { return '#ffffff'; }
+});
+const updateDualtoneTextColor = (hex: string) => {
+  setDualtoneTextColor(hex);
+  try { localStorage.setItem('pixeljadu_dualtone_text_color', hex); } catch { }
+  setIsOptionBDirty(true);
+};
 const [customLogoUrl, setCustomLogoUrl] = useState<string | null>(() => {
   try { return localStorage.getItem('pixeljadu_custom_hd_logo') || null; } catch { return null; }
 });
@@ -11452,14 +11492,58 @@ async function stampHdLogoOntoImage(
   const imgElem = document.getElementById('rendered-main-img') as HTMLImageElement | null;
   const dispW = Math.max(260, dispRect?.width || imgElem?.clientWidth || 380);
 
-  const buildLogoImg = async (style: LogoStyle, colorStr: string, customLogoUrl?: string | null) => {
+  const buildLogoImg = async (style: LogoStyle, colorStr: string, customLogoUrl?: string | null, textColorStr?: string) => {
     const logoImg = new Image();
     logoImg.crossOrigin = 'anonymous';
-    const logoAspect = style === 'modern' ? 160 / 320 : style === 'embroidered' ? 409 / 939 : style === 'sn' ? 156 / 236 : 210 / 360;
+    const logoAspect = style === 'modern' ? 160 / 320 : style === 'embroidered' ? 409 / 939 : style === 'sn' ? 156 / 236 : style === 'dualtone' ? 212 / 489 : 210 / 360;
     let blobUrl = '';
 
     if (customLogoUrl) {
       logoImg.src = customLogoUrl;
+    } else if (style === 'dualtone') {
+      const symColor = colorStr || '#111111';
+      const txtColor = textColorStr || dualtoneTextColor || '#ffffff';
+      try {
+        const loadPart = (src: string) =>
+          new Promise<HTMLImageElement>((res, rej) => {
+            const im = new Image();
+            im.crossOrigin = 'anonymous';
+            im.onload = () => res(im);
+            im.onerror = rej;
+            im.src = src;
+          });
+        const [symImg, txtImg] = await Promise.all([
+          loadPart('/logos/dualtone-symbol.png'),
+          loadPart('/logos/dualtone-text.png'),
+        ]);
+        const tCanvas = document.createElement('canvas');
+        tCanvas.width = 489;
+        tCanvas.height = 212;
+        const tCtx = tCanvas.getContext('2d');
+        const tintLayer = (srcImg: HTMLImageElement, fillHex: string) => {
+          const lc = document.createElement('canvas');
+          lc.width = 489;
+          lc.height = 212;
+          const lctx = lc.getContext('2d');
+          if (!lctx) return lc;
+          lctx.drawImage(srcImg, 0, 0, 489, 212);
+          lctx.globalCompositeOperation = 'source-in';
+          lctx.fillStyle = fillHex;
+          lctx.fillRect(0, 0, 489, 212);
+          lctx.globalCompositeOperation = 'multiply';
+          lctx.drawImage(srcImg, 0, 0, 489, 212);
+          return lc;
+        };
+        if (tCtx) {
+          tCtx.drawImage(tintLayer(symImg, symColor), 0, 0);
+          tCtx.drawImage(tintLayer(txtImg, txtColor), 0, 0);
+          logoImg.src = tCanvas.toDataURL('image/png');
+        } else {
+          logoImg.src = '/logos/dualtone-symbol.png';
+        }
+      } catch {
+        logoImg.src = '/logos/dualtone-symbol.png';
+      }
     } else {
       const cleanColor = (colorStr || (style === 'embroidered' ? '#e52b38' : '#ffffff')).replace(/[<>"'&]/g, '');
       let svgMarkup = '';
@@ -11612,7 +11696,7 @@ async function stampHdLogoOntoImage(
   // 1. Stamp Chest Logo (if enabled)
   if (stampChest) {
     const targetColor = chestLogoColor || color;
-    const { img, aspect, cleanup } = await buildLogoImg(chestLogoStyle, targetColor, chestLogoStyle === 'custom' ? activeCustom : null);
+    const { img, aspect, cleanup } = await buildLogoImg(chestLogoStyle, targetColor, chestLogoStyle === 'custom' ? activeCustom : null, dualtoneTextColor);
     cleanups.push(cleanup);
     stampSlot(img, aspect, x, y, scale, hdLogoAngle, hdLogoPerspective, hdLogoTiltY);
   }
@@ -11620,7 +11704,7 @@ async function stampHdLogoOntoImage(
   // 2. Stamp Pant Thigh Logo (if enabled)
   if (stampPant) {
     const targetColor = pantLogoColor || color;
-    const { img, aspect, cleanup } = await buildLogoImg(pantLogoStyle, targetColor, pantLogoStyle === 'custom' ? activeCustom : null);
+    const { img, aspect, cleanup } = await buildLogoImg(pantLogoStyle, targetColor, pantLogoStyle === 'custom' ? activeCustom : null, dualtoneTextColor);
     cleanups.push(cleanup);
     stampSlot(img, aspect, pX, pY, pScale, pantLogoAngle, pantLogoPerspective, pantLogoTiltY);
   }
@@ -11628,7 +11712,7 @@ async function stampHdLogoOntoImage(
   // 3. Stamp Back Logo (if enabled)
   if (stampBack) {
     const targetColor = backLogoColor || color;
-    const { img, aspect, cleanup } = await buildLogoImg(backLogoStyle, targetColor, backLogoStyle === 'custom' ? activeCustom : null);
+    const { img, aspect, cleanup } = await buildLogoImg(backLogoStyle, targetColor, backLogoStyle === 'custom' ? activeCustom : null, dualtoneTextColor);
     cleanups.push(cleanup);
     stampSlot(img, aspect, bX, bY, bScale, backLogoAngle, backLogoPerspective, backLogoTiltY);
   }
@@ -11636,7 +11720,7 @@ async function stampHdLogoOntoImage(
   // 4. Stamp Extra Logo (if enabled)
   if (stampExtra) {
     const targetColor = extraLogoColor || color;
-    const { img, aspect, cleanup } = await buildLogoImg(extraLogoStyle, targetColor, extraLogoStyle === 'custom' ? activeCustom : null);
+    const { img, aspect, cleanup } = await buildLogoImg(extraLogoStyle, targetColor, extraLogoStyle === 'custom' ? activeCustom : null, dualtoneTextColor);
     cleanups.push(cleanup);
     stampSlot(img, aspect, eX, eY, eScale, extraLogoAngle, extraLogoPerspective, extraLogoTiltY);
   }
@@ -14113,6 +14197,7 @@ return (
                       { id: 'classic' as LogoStyle, label: 'Classic', title: 'Classic cheetah + curved wordmark' },
                       { id: 'modern' as LogoStyle, label: 'Speed-Slash', title: 'Modern speed-slash icon' },
                       { id: 'embroidered' as LogoStyle, label: 'Embroidered', title: '3D stitched embroidered emblem' },
+                      { id: 'dualtone' as LogoStyle, label: 'Dual-Tone', title: 'Textured cheetah + separate text color' },
                       { id: 'sn' as LogoStyle, label: 'Monogram', title: 'Compact monogram emblem' },
                       ...(customLogoUrl ? [{ id: 'custom' as LogoStyle, label: customLogoName || 'Custom', title: 'Uploaded transparent HD logo' }] : []),
                     ]).map((st) => (
@@ -14239,6 +14324,53 @@ return (
                       <span className="text-[9px] text-red-400 font-semibold">Use #fff or #ffffff</span>
                     )}
                   </div>
+
+                  {getActiveTargetStyle() === 'dualtone' && (
+                    <div className="mt-2.5 pt-2.5 border-t border-white/10">
+                      <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
+                        <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
+                          Text Color (SHIV-NARESH)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const sym = getActiveTargetColor();
+                              setActiveTargetColor(dualtoneTextColor);
+                              updateDualtoneTextColor(sym);
+                            }}
+                            className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-white/10 hover:bg-white/20 text-white/85 cursor-pointer"
+                            title="Swap Symbol and Text colors"
+                          >
+                            Swap Symbol / Text
+                          </button>
+                          <span className="text-[10px] font-mono text-emerald-400 font-bold">{dualtoneTextColor}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {BRAND_COLOR_PRESETS.map((p) => (
+                          <button
+                            key={`txt-${p.hex}`}
+                            type="button"
+                            onClick={() => updateDualtoneTextColor(p.hex)}
+                            title={`Text: ${p.name} (${p.hex})`}
+                            className={`w-5 h-5 rounded-full border transition-all cursor-pointer ${dualtoneTextColor.toLowerCase() === p.hex.toLowerCase()
+                                ? 'ring-2 ring-emerald-500 scale-110 border-white'
+                                : 'border-white/30 opacity-80 hover:opacity-100 hover:scale-105'
+                              }`}
+                            style={{ backgroundColor: p.hex }}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={normalizeHexColor(dualtoneTextColor) || '#ffffff'}
+                          onChange={(e) => updateDualtoneTextColor(e.target.value)}
+                          className="w-5 h-5 rounded-full cursor-pointer border-0 bg-transparent p-0"
+                          title="Pick custom text color"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* 3. Position Presets + Nudge + Size + Rotation (Basic) */}
@@ -14841,7 +14973,7 @@ return (
                 <div className={`flex items-center justify-between rounded-xl p-2.5 border ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/5 bg-black/40'}`}>
                   <div className="flex items-center gap-3">
                     <div className="w-16 h-8 bg-neutral-900 border border-white/10 rounded-lg flex items-center justify-center p-1 overflow-hidden">
-                      <ShivNareshSvgLogo color={getActiveTargetColor()} logoStyle={getActiveTargetStyle()} customLogoUrl={customLogoUrl} className="max-h-full max-w-full" />
+                      <ShivNareshSvgLogo color={getActiveTargetColor()} textColor={dualtoneTextColor} logoStyle={getActiveTargetStyle()} customLogoUrl={customLogoUrl} className="max-h-full max-w-full" />
                     </div>
                     <div className="text-[10px]">
                       <p className="font-bold text-white/90">
@@ -17343,6 +17475,7 @@ return (
                     >
                       <ShivNareshSvgLogo
                         color={chestLogoColor || hdLogoColor}
+                        textColor={dualtoneTextColor}
                         logoStyle={chestLogoStyle}
                         customLogoUrl={customLogoUrl}
                         curvatureDepth={hdLogoCurvature}
@@ -17377,6 +17510,7 @@ return (
                     >
                       <ShivNareshSvgLogo
                         color={pantLogoColor || hdLogoColor}
+                        textColor={dualtoneTextColor}
                         logoStyle={pantLogoStyle}
                         customLogoUrl={customLogoUrl}
                         curvatureDepth={10}
@@ -17411,6 +17545,7 @@ return (
                     >
                       <ShivNareshSvgLogo
                         color={backLogoColor || hdLogoColor}
+                        textColor={dualtoneTextColor}
                         logoStyle={backLogoStyle}
                         customLogoUrl={customLogoUrl}
                         curvatureDepth={12}
@@ -17445,6 +17580,7 @@ return (
                     >
                       <ShivNareshSvgLogo
                         color={extraLogoColor || hdLogoColor}
+                        textColor={dualtoneTextColor}
                         logoStyle={extraLogoStyle}
                         customLogoUrl={customLogoUrl}
                         curvatureDepth={8}
@@ -18157,6 +18293,15 @@ return (
                       title="SN Monogram Logo"
                     >
                       SN
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTargetStyle('dualtone')}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-all cursor-pointer ${getActiveTargetStyle() === 'dualtone' ? 'bg-emerald-500 text-white shadow-xs' : 'text-current opacity-70 hover:opacity-100'
+                        }`}
+                      title="Dual-Tone Textured Cheetah + Separate Text Color"
+                    >
+                      Dual-Tone
                     </button>
                     {customLogoUrl && (
                       <button
