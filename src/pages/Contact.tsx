@@ -104,9 +104,11 @@ Message: ${message}`;
       }`}>
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 sm:px-6 py-4">
           <a href="/"data-cursor="OPEN"className="flex items-center gap-2.5 sm:gap-3 min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e5373f] text-xs font-semibold text-white">
-              SB
-            </span>
+            <img
+              src="/pixeljadu-logo.png"
+              alt="PixelJadu"
+              className="h-8 w-8 shrink-0 rounded-lg bg-white p-0.5 object-contain shadow-sm"
+            />
             <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
               PixelJadu
             </span>

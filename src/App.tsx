@@ -9,7 +9,7 @@ const Terms = lazy(() => import('./pages/Terms'));
 const ShareView = lazy(() => import('./pages/ShareView'));
 import SiteFooter from './components/SiteFooter';
 import { useTheme, ThemeToggle } from './lib/theme';
-import { api } from './lib/api';
+import { api, getThumbnailUrl } from './lib/api';
 
 /* ------------------------------------------------------------------ */
 /* Assets                                                             */
@@ -782,6 +782,34 @@ function Hero() {
 export default function App() {
   const { theme } = useTheme();
   const path = typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/$/, "") || "/";
+  const [devProfile, setDevProfile] = useState<{ name: string; college: string; degree: string; year: string; email: string; mobile: string; avatar: string }>(() => {
+    try {
+      const c = localStorage.getItem('cached_dev_profile');
+      if (c) return JSON.parse(c);
+    } catch { }
+    return {
+      name: 'Pawan Kumar',
+      college: 'ARSD College, University of Delhi',
+      degree: 'B.Sc. Computer Science',
+      year: '3rd Year Student',
+      email: 'lpawankumar015221684@gmail.com',
+      mobile: '6398743132',
+      avatar: '',
+    };
+  });
+
+  useEffect(() => {
+    if (path !== '/') return;
+    api.developerProfile().then((res) => {
+      if (res && res.name) {
+        setDevProfile((prev) => {
+          const merged = { ...prev, ...res };
+          try { localStorage.setItem('cached_dev_profile', JSON.stringify(merged)); } catch { }
+          return merged;
+        });
+      }
+    }).catch(() => { });
+  }, [path]);
 
   useEffect(() => {
     const items = Array.from(document.querySelectorAll<HTMLElement>('.stagger-item'));
@@ -867,21 +895,31 @@ export default function App() {
               </div>
 
               <div className="lg:col-span-5 rounded-2xl border border-white/15 bg-black/25 p-6 space-y-4">
-                <div className="flex items-center gap-3">
-                  <img
-                    src="/pixeljadu-logo.png"
-                    alt="PixelJadu"
-                    className="h-12 w-12 rounded-xl bg-white p-1 object-contain"
-                  />
+                <div className="flex items-center gap-4">
+                  {devProfile.avatar ? (
+                    <img
+                      src={getThumbnailUrl(devProfile.avatar, 600)}
+                      alt={devProfile.name}
+                      loading="eager"
+                      decoding="async"
+                      className="h-20 w-20 shrink-0 rounded-2xl object-cover border border-white/20 shadow-md"
+                    />
+                  ) : (
+                    <img
+                      src="/pixeljadu-logo.png"
+                      alt="PixelJadu"
+                      className="h-16 w-16 shrink-0 rounded-2xl bg-white p-1 object-contain"
+                    />
+                  )}
                   <div>
-                    <h3 className="text-sm font-semibold">Engineering &amp; Developer</h3>
-                    <p className="text-xs opacity-75">Pawan Kumar &middot; ARSD College, University of Delhi</p>
+                    <h3 className="text-base font-semibold">{devProfile.name}</h3>
+                    <p className="text-xs opacity-80">{devProfile.degree} &middot; {devProfile.year}</p>
+                    <p className="text-xs opacity-70">{devProfile.college}</p>
                   </div>
                 </div>
                 <div className="space-y-2 border-t border-white/10 pt-4 text-xs opacity-85">
-                  <p><strong>Degree:</strong> B.Sc. Computer Science (3rd Year)</p>
                   <p><strong>Focus:</strong> Full-stack React + Node.js, Neural Garment Try-On, &amp; Vector Branding</p>
-                  <p><strong>Contact:</strong> +91 6398743132 &middot; lpawankumar015221684@gmail.com</p>
+                  <p><strong>Contact:</strong> +91 {devProfile.mobile} &middot; {devProfile.email}</p>
                 </div>
               </div>
             </div>

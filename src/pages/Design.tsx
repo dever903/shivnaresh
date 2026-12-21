@@ -3879,7 +3879,7 @@ function MySetsPanel({
                                   el.src = nextAlt;
                                   return;
                                 }
-                                if (!curSrc.includes('/api/proxy-image') && primary.startsWith('http')) {
+                                if (!curSrc.includes('/api/proxy-image') && primary.startsWith('http') && !/onrender\.com\/(uploads|generated)\//i.test(primary)) {
                                   const proxied = getProxiedImageUrl(primary);
                                   if (!tried.includes(proxied)) {
                                     tried.push(proxied);
@@ -16804,7 +16804,7 @@ return (
         </section>
 
         {/* Result Aside Canvas */}
-        <aside className="space-y-5 min-w-0">
+        <aside className="space-y-5 min-w-0 lg:sticky lg:top-20 lg:self-start">
           <div className={`overflow-hidden rounded-3xl border ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/10 bg-white/[0.02]'}`}>
             <div className={`flex items-center justify-between border-b px-4 py-3 ${isLight ? 'border-gray-200 bg-gray-50 text-gray-900' : 'border-white/10'}`}>
               <span className={`text-[11px] font-bold uppercase tracking-[0.2em] ${isLight ? 'text-slate-900' : 'text-white/60'}`}>Result Canvas</span>

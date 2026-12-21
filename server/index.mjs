@@ -1340,8 +1340,8 @@ async function listModels(forceFresh = false) {
         const fileName = parts.length > 1 ? parts[1] : (m.name || 'model');
         const safeLocalUrl = `/models/${encodeURIComponent(m.category)}/${encodeURIComponent(fileName)}`;
         const fallbackAssetUrl = `/api/models/asset?id=${encodeURIComponent(m.id)}`;
-        const validRemote = (m.remoteUrl && !m.remoteUrl.includes('ibb.co') && !m.remoteUrl.includes('imgbb')) ? m.remoteUrl : null;
-        const validUrl = (m.url && !m.url.includes('ibb.co') && !m.url.includes('imgbb')) ? m.url : null;
+        const validRemote = m.remoteUrl && /^https?:\/\//i.test(m.remoteUrl) ? m.remoteUrl : null;
+        const validUrl = m.url && /^https?:\/\//i.test(m.url) ? m.url : null;
         const isUploadedAtRuntime = Number(m.createdAt || 0) > 0;
         const resolvedUrl =
           validRemote ||
@@ -2685,12 +2685,11 @@ async function readCursorSettings() {
 }
 
 app.get('/api/cursor-settings', async (_req, res) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   try {
     const settings = await readCursorSettings();
-    res.set('Cache-Control', 'public, max-age=30');
     res.json(settings);
   } catch {
-    res.set('Cache-Control', 'public, max-age=30');
     res.json({ ...DEFAULT_CURSOR_SETTINGS });
   }
 });
@@ -4368,7 +4367,12 @@ app.get('/api/models/asset', async (req, res) => {
     }
     const db = await getMongoDb().catch(() => null);
     if (db) {
-      const doc = await db.collection('studio_models').findOne({ id, deleted: { $ne: true } });
+      const baseName = parts.length > 1 ? parts[1] : id;
+      const stem = baseName.replace(/\.[^.]+$/, '');
+      const doc = await db.collection('studio_models').findOne({
+        deleted: { $ne: true },
+        $or: [{ id }, { id: baseName }, ...(stem ? [{ name: stem }] : [])],
+      });
       if (doc?.dataUrl && typeof doc.dataUrl === 'string') {
         const match = /^data:([^;]+);base64,(.*)$/is.exec(doc.dataUrl.trim());
         if (match) {
@@ -4377,7 +4381,7 @@ app.get('/api/models/asset', async (req, res) => {
           return res.send(Buffer.from(match[2], 'base64'));
         }
       }
-      if (doc?.remoteUrl && !doc.remoteUrl.includes('ibb.co')) {
+      if (doc?.remoteUrl && /^https?:\/\//i.test(doc.remoteUrl)) {
         return res.redirect(302, doc.remoteUrl);
       }
     }
@@ -8892,18 +8896,23 @@ app.get('/api/admin/storage-stats', requireAdmin, async (_req, res) => {
     }
     const collections = {};
     let totalBytes = 0;
-    for (const name of targetCollections) {
-      try {
-        const stats = await db.command({ collStats: name });
-        const sizeBytes = Number(stats.size || 0);
-        const storageBytes = Number(stats.storageSize || 0);
-        const count = Number(stats.count || 0);
-        collections[name] = { count, sizeBytes, storageBytes, sizeMB: Number((storageBytes / (1024 * 1024)).toFixed(2)) };
-        totalBytes += storageBytes;
-      } catch {
-        const count = await db.collection(name).countDocuments().catch(() => 0);
-        collections[name] = { count, sizeBytes: 0, storageBytes: 0, sizeMB: 0 };
-      }
+    const collResults = await Promise.all(
+      targetCollections.map(async (name) => {
+        try {
+          const stats = await db.command({ collStats: name });
+          const sizeBytes = Number(stats.size || 0);
+          const storageBytes = Number(stats.storageSize || 0);
+          const count = Number(stats.count || 0);
+          return { name, count, sizeBytes, storageBytes, sizeMB: Number((storageBytes / (1024 * 1024)).toFixed(2)) };
+        } catch {
+          const count = await db.collection(name).countDocuments().catch(() => 0);
+          return { name, count, sizeBytes: 0, storageBytes: 0, sizeMB: 0 };
+        }
+      })
+    );
+    for (const r of collResults) {
+      collections[r.name] = { count: r.count, sizeBytes: r.sizeBytes, storageBytes: r.storageBytes, sizeMB: r.sizeMB };
+      totalBytes += r.storageBytes;
     }
     const totalMB = Number((totalBytes / (1024 * 1024)).toFixed(2));
     const remainingMB = Number(Math.max(0, LIMIT_MB - totalMB).toFixed(2));

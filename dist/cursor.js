@@ -9,8 +9,8 @@
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (isTouchOnly || prefersReduced) return;
 
-  var IDLE_SRC = '/assets/idle.webp?v=2';
-  var CLICK_SRC = '/assets/click.webp?v=2';
+  var IDLE_SRC = '/assets/idle.webp?v=3';
+  var CLICK_SRC = '/assets/click.webp?v=3';
   var FALLBACK_SRC = '/assets/idle-fallback.png';
   var CLICK_DURATION_MS = 3000;
   var REFRESH_INTERVAL_MS = 30000;
@@ -219,10 +219,17 @@
         clickObjUrl = URL.createObjectURL(clickBlob);
         clickImg.src = clickObjUrl;
       } else {
-        clickImg.src = CLICK_SRC + '?t=' + Date.now();
+        clickImg.src = CLICK_SRC + '&t=' + Date.now();
       }
-      idleImg.style.display = 'none';
-      clickImg.style.display = 'block';
+      var showClickFrame = function () {
+        idleImg.style.display = 'none';
+        clickImg.style.display = 'block';
+      };
+      if (typeof clickImg.decode === 'function') {
+        clickImg.decode().then(showClickFrame).catch(showClickFrame);
+      } else {
+        showClickFrame();
+      }
 
       clickTimer = window.setTimeout(function () {
         clickImg.style.display = 'none';
