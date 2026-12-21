@@ -2388,11 +2388,11 @@ function UserProfileModal({
               </span>
               <span className={`rounded-full px-2.5 py-0.5 text-[9px] font-bold uppercase border ${isLight ? 'bg-cyan-100 text-cyan-950 border-cyan-300' : 'bg-cyan-500/15 border-cyan-500/30 text-cyan-400'
                 }`}>
-                {Math.floor((user.modelsGenerated || 0) / 6)} / {user.photoshoots || user.maxModels || 20} Photoshoots
+                {Math.floor((user.modelsGenerated || 0) / 5)} / {user.photoshoots || user.maxModels || 20} Photoshoots
               </span>
             </div>
             <p className="mt-1 text-[9px] opacity-60">
-              1 photoshoot = 6 poses. All generated poses (including test/imperfect) count toward quota ({user.modelsGenerated || 0}/{(user.photoshoots || user.maxModels || 20) * 6} poses).
+              1 photoshoot = 5 poses. All generated poses (including test/imperfect) count toward quota ({user.modelsGenerated || 0}/{(user.photoshoots || user.maxModels || 20) * 5} poses).
             </p>
           </div>
         </div>
@@ -2675,20 +2675,18 @@ function MySetsPanel({
     setCopyingLinks(true);
     try {
       const urls: string[] = [];
-      for (let i = 0; i < targets.length; i += 15) {
-        const chunk = targets.slice(i, i + 15);
-        const results = await Promise.allSettled(
-          chunk.map(async (gen) => {
-            const url = getBestGenUrl(gen);
-            if (!url) return '';
-            const res = await api.createShareLink([
-              { id: gen.id, url, title: gen.title || gen.prompt || `Render #${gen.id.slice(0, 6)}` },
-            ]);
-            return `${window.location.origin}${res?.sharePath || `/share/${res?.token}`}`;
-          })
-        );
-        for (const r of results) {
-          if (r.status === 'fulfilled' && r.value) urls.push(r.value);
+      const payloadItems = targets
+        .map((gen) => {
+          const url = getBestGenUrl(gen);
+          if (!url) return null;
+          return { id: gen.id, url, title: gen.title || gen.prompt || `Render #${gen.id.slice(0, 6)}` };
+        })
+        .filter((it): it is { id: string; url: string; title: string } => Boolean(it));
+      for (let i = 0; i < payloadItems.length; i += 50) {
+        const chunk = payloadItems.slice(i, i + 50);
+        const res = await api.createShareLinksBatch(chunk);
+        for (const link of res?.links || []) {
+          urls.push(`${window.location.origin}${link.sharePath || `/share/${link.token}`}`);
         }
       }
       if (urls.length === 0) {
@@ -3460,7 +3458,7 @@ function MySetsPanel({
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight">My Sets & Production Archive</h1>
-            <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${isLight ? 'bg-[#263B32] border-[#C9A468]/40 text-[#00827F]' : 'bg-[#e5373f]/20 border-[#e5373f]/40 text-[#ff9aa0]'}`}>
+            <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${isLight ? 'bg-[#263B32] border-[#C9A468]/40 text-[#f5f0e7]' : 'bg-[#e5373f]/20 border-[#e5373f]/40 text-[#ff9aa0]'}`}>
               {totalCount} Total Items
             </span>
           </div>
@@ -3495,7 +3493,7 @@ function MySetsPanel({
               refreshGenerations();
               if (filter === 'bin') void loadBinGenerations();
             }}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] hover:bg-[#4e4139] text-[#00827F]' : 'border-white/15 hover:bg-white/10 text-white/70'
+            className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] hover:bg-[#4e4139] text-[#f5f0e7]' : 'border-white/15 hover:bg-white/10 text-white/70'
               }`}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${(loadingSets || loadingGenerations || loadingBin) ? 'animate-spin' : ''}`} />
@@ -3557,7 +3555,7 @@ function MySetsPanel({
               className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors ${filter === tab.id
                 ? 'bg-[#e5373f] text-white shadow-md'
                 : isLight
-                  ? 'bg-[#5E4F45] text-[#00827F]/85 hover:bg-[#4e4139] border border-[#C9A468]/25'
+                  ? 'bg-[#5E4F45] text-[#f5f0e7]/85 hover:bg-[#4e4139] border border-[#C9A468]/25'
                   : 'bg-white/5 text-white/50 hover:bg-white/10 hover:text-white'
                 }`}
             >
@@ -3573,7 +3571,7 @@ function MySetsPanel({
       </div>
 
       {formOpen && (
-        <div className={`mt-6 rounded-2xl border p-6 ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#00827F] shadow-md' : 'border-white/15 bg-white/[0.03]'}`}>
+        <div className={`mt-6 rounded-2xl border p-6 ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#f5f0e7] shadow-md' : 'border-white/15 bg-white/[0.03]'}`}>
           <h3 className={`text-xs font-semibold uppercase tracking-wider ${isLight ? 'text-[#E7CFA4]' : 'text-white/60'}`}>
             Save pair to permanent archive
           </h3>
@@ -3593,7 +3591,7 @@ function MySetsPanel({
                 ) : (
                   <>
                     <Layers className="h-6 w-6 mb-1 text-current/40" />
-                    <span className={`text-xs font-semibold ${isLight ? 'text-[#00827F]' : 'text-white'}`}>Select garment image</span>
+                    <span className={`text-xs font-semibold ${isLight ? 'text-[#f5f0e7]' : 'text-white'}`}>Select garment image</span>
                     <span className={`text-[10px] mt-0.5 ${isLight ? 'text-[#E2DDD4]' : 'text-white/35'}`}>Click to preview and confirm</span>
                   </>
                 )}
@@ -3614,7 +3612,7 @@ function MySetsPanel({
                 ) : (
                   <>
                     <UserIcon className="h-6 w-6 mb-1 text-current/40" />
-                    <span className={`text-xs font-semibold ${isLight ? 'text-[#00827F]' : 'text-white'}`}>Select model image</span>
+                    <span className={`text-xs font-semibold ${isLight ? 'text-[#f5f0e7]' : 'text-white'}`}>Select model image</span>
                     <span className={`text-[10px] mt-0.5 ${isLight ? 'text-[#E2DDD4]' : 'text-white/35'}`}>Click to preview and confirm</span>
                   </>
                 )}
@@ -3629,7 +3627,7 @@ function MySetsPanel({
               value={setPromptText}
               onChange={(e) => setSetPromptText(e.target.value)}
               placeholder="e.g. Athletic runner pose, high stadium contrast lighting"
-              className={`mt-1.5 w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none ${isLight ? 'border-[#C9A468]/40 bg-[#4e4139] text-[#00827F] placeholder:text-[#C5BFB4] focus:border-[#C9A468]' : 'border-white/10 bg-black/50 text-white focus:border-white/40'
+              className={`mt-1.5 w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none ${isLight ? 'border-[#C9A468]/40 bg-[#4e4139] text-[#f5f0e7] placeholder:text-[#C5BFB4] focus:border-[#C9A468]' : 'border-white/10 bg-black/50 text-white focus:border-white/40'
                 }`}
             />
           </div>
@@ -3640,7 +3638,7 @@ function MySetsPanel({
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className={`rounded-full px-4 py-2 text-xs ${isLight ? 'text-[#E2DDD4] hover:text-[#00827F]' : 'text-white/50'}`}
+              className={`rounded-full px-4 py-2 text-xs ${isLight ? 'text-[#E2DDD4] hover:text-[#f5f0e7]' : 'text-white/50'}`}
             >
               Cancel
             </button>
@@ -3675,7 +3673,7 @@ function MySetsPanel({
                 {videoGenerations.map((gen) => (
                   <div
                     key={gen.id}
-                    className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm transition-colors ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#00827F]' : 'border-white/10 bg-black/50'
+                    className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm transition-colors ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#f5f0e7]' : 'border-white/10 bg-black/50'
                       }`}
                   >
                     <div>
@@ -3704,7 +3702,7 @@ function MySetsPanel({
                       <button
                         type="button"
                         onClick={() => safeOpenMediaInNewTab(gen.highResUrl || gen.url, `shivnaresh-video-${gen.id.slice(0, 6)}`)}
-                        className={`rounded-full border p-2 text-xs transition-colors ${isLight ? 'border-[#C9A468]/40 text-[#00827F] hover:bg-[#4e4139]' : 'border-white/15 text-white hover:bg-white/10'
+                        className={`rounded-full border p-2 text-xs transition-colors ${isLight ? 'border-[#C9A468]/40 text-[#f5f0e7] hover:bg-[#4e4139]' : 'border-white/15 text-white hover:bg-white/10'
                           }`}
                         title="Open full video in new tab"
                       >
@@ -3729,7 +3727,7 @@ function MySetsPanel({
                     type="button"
                     onClick={() => setVisibleImageCount((c) => c + 48)}
                     className={`rounded-full border px-6 py-2.5 text-xs font-bold transition cursor-pointer ${isLight
-                      ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#00827F] hover:bg-[#4e4139]'
+                      ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#f5f0e7] hover:bg-[#4e4139]'
                       : 'border-white/15 bg-white/5 text-white hover:bg-white/10'
                       }`}
                   >
@@ -3766,7 +3764,7 @@ function MySetsPanel({
                         setSelectedGenIds(displayedImages.map((g) => g.id));
                       }
                     }}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#00827F] hover:bg-[#4e4139]' : 'border-white/10 bg-black/40 hover:bg-white/10'
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#f5f0e7] hover:bg-[#4e4139]' : 'border-white/10 bg-black/40 hover:bg-white/10'
                       }`}
                   >
                     {displayedImages.length > 0 && selectedGenIds.length === displayedImages.length ? 'Deselect All' : 'Select All'}
@@ -3927,7 +3925,7 @@ function MySetsPanel({
                     }}
                     title="Drag to reorder · Ctrl+Click to multi-select"
                     className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm transition-shadow cursor-grab active:cursor-grabbing ${draggedGenId === gen.id ? 'opacity-45 ring-2 ring-[#C9A468]' : isDropTarget ? 'ring-2 ring-emerald-400 border-emerald-400' : isSelected ? 'ring-2 ring-[#e5373f]' : ''
-                      } ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#00827F]' : 'edge-light border-[var(--line-1)] bg-[var(--ink-1)]'
+                      } ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#f5f0e7]' : 'edge-light border-[var(--line-1)] bg-[var(--ink-1)]'
                       }`}
                   >
                     <div>
@@ -3948,7 +3946,7 @@ function MySetsPanel({
                           }
                           return (
                             <img
-                              src={getThumbnailUrl(primary, 900)}
+                              src={getThumbnailUrl(primary, 480, gen.thumbUrl)}
                               alt=""
                               loading="lazy"
                               decoding="async"
@@ -4116,7 +4114,7 @@ function MySetsPanel({
                             );
                           }
                         }}
-                        className="key-press w-full rounded-xl bg-[#263B32] text-[#00827F] hover:bg-[#1e3028] text-center py-2 px-3 text-xs font-bold tracking-wide transition-colors shadow-md cursor-pointer flex items-center justify-center gap-2 border border-[#C9A468]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        className="key-press w-full rounded-xl bg-[#263B32] text-[#f5f0e7] hover:bg-[#1e3028] text-center py-2 px-3 text-xs font-bold tracking-wide transition-colors shadow-md cursor-pointer flex items-center justify-center gap-2 border border-[#C9A468]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         title="Download high-resolution catalog standard image (1807 × 3000 px)"
                       >
                         <Download className="h-4 w-4 shrink-0" />
@@ -4300,7 +4298,7 @@ function MySetsPanel({
                     type="button"
                     onClick={() => setVisibleImageCount((c) => c + 48)}
                     className={`rounded-full border px-6 py-2.5 text-xs font-bold transition cursor-pointer ${isLight
-                      ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#00827F] hover:bg-[#4e4139]'
+                      ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#f5f0e7] hover:bg-[#4e4139]'
                       : 'border-white/15 bg-white/5 text-white hover:bg-white/10'
                       }`}
                   >
@@ -4349,7 +4347,7 @@ function MySetsPanel({
                         setDragOverSetId(null);
                       }}
                       title="Drag to reorder set"
-                      className={`flex flex-col justify-between rounded-2xl border p-5 shadow-sm cursor-grab active:cursor-grabbing transition-colors ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#00827F]' : 'border-white/10 bg-black/50'} ${isDragging ? 'opacity-40 scale-95' : ''} ${isDragOver ? 'border-[#e5373f] ring-2 ring-[#e5373f]/50' : ''}`}
+                      className={`flex flex-col justify-between rounded-2xl border p-5 shadow-sm cursor-grab active:cursor-grabbing transition-colors ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#f5f0e7]' : 'border-white/10 bg-black/50'} ${isDragging ? 'opacity-40 scale-95' : ''} ${isDragOver ? 'border-[#e5373f] ring-2 ring-[#e5373f]/50' : ''}`}
                     >
                       <div>
                         <div className="flex items-center justify-between mb-3">
@@ -4400,7 +4398,7 @@ function MySetsPanel({
                         </div>
 
                         {set.prompt && (
-                          <p onCopy={handlePlainTextCopy} className={`mt-3 rounded-xl p-2 text-[10px] line-clamp-2 ${isLight ? 'bg-[#4e4139] text-[#00827F]' : 'bg-white/5 text-white/60'}`}>
+                          <p onCopy={handlePlainTextCopy} className={`mt-3 rounded-xl p-2 text-[10px] line-clamp-2 ${isLight ? 'bg-[#4e4139] text-[#f5f0e7]' : 'bg-white/5 text-white/60'}`}>
                             "{set.prompt}"
                           </p>
                         )}
@@ -4417,7 +4415,7 @@ function MySetsPanel({
                         <button
                           type="button"
                           onClick={() => safeOpenMediaInNewTab(set.clothUrl || set.modelUrl, set.clothName || 'Outfit Set')}
-                          className={`rounded-full border p-2 text-xs transition-colors ${isLight ? 'border-[#C9A468]/40 text-[#00827F] hover:bg-[#4e4139]' : 'border-white/15 text-white hover:bg-white/10'
+                          className={`rounded-full border p-2 text-xs transition-colors ${isLight ? 'border-[#C9A468]/40 text-[#f5f0e7] hover:bg-[#4e4139]' : 'border-white/15 text-white hover:bg-white/10'
                             }`}
                           title="Open images in new tab"
                         >
@@ -4553,7 +4551,7 @@ function MySetsPanel({
                     return (
                       <div
                         key={gen.id}
-                        className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#00827F]' : 'border-white/10 bg-black/50'}`}
+                        className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#f5f0e7]' : 'border-white/10 bg-black/50'}`}
                       >
                         <div>
                           <div className="relative rounded-xl overflow-hidden bg-black/60 aspect-[4/5]">
@@ -4576,7 +4574,7 @@ function MySetsPanel({
                             </label>
                             {primary && !brokenImgIds[gen.id] ? (
                               <img
-                                src={getThumbnailUrl(primary, 480)}
+                                src={getThumbnailUrl(primary, 480, gen.thumbUrl)}
                                 alt=""
                                 loading="lazy"
                                 decoding="async"
@@ -4664,7 +4662,7 @@ function MySetsPanel({
                         if (selectedUploadIds.length === uploads.length) setSelectedUploadIds([]);
                         else setSelectedUploadIds(uploads.map((u) => u.id));
                       }}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#00827F] hover:bg-[#4e4139]' : 'border-white/10 bg-black/40 hover:bg-white/10'}`}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${isLight ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#f5f0e7] hover:bg-[#4e4139]' : 'border-white/10 bg-black/40 hover:bg-white/10'}`}
                     >
                       {selectedUploadIds.length === uploads.length ? 'Deselect All' : 'Select All'}
                     </button>
@@ -4734,7 +4732,7 @@ function MySetsPanel({
                             );
                           }
                         }}
-                        className={`flex flex-col justify-between rounded-2xl border p-3.5 shadow-sm transition-shadow ${isSelected ? 'ring-2 ring-[#e5373f]' : ''} ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#00827F]' : 'border-[var(--line-1)] bg-[var(--ink-1)]'}`}
+                        className={`flex flex-col justify-between rounded-2xl border p-3.5 shadow-sm transition-shadow ${isSelected ? 'ring-2 ring-[#e5373f]' : ''} ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#f5f0e7]' : 'border-[var(--line-1)] bg-[var(--ink-1)]'}`}
                         title="Ctrl+Click to multi-select"
                       >
                         <div>
@@ -5460,7 +5458,7 @@ function CustomRequestsPanel({
       <div className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-6 ${isLight ? 'border-gray-200' : 'border-white/10'}`}>
         <div>
           <div className="flex items-center gap-2">
-            <h1 className={`text-2xl font-bold tracking-tight ${isLight ? 'text-[#00827F]' : 'text-white'}`}>Bespoke Custom Requests & Deliveries</h1>
+            <h1 className={`text-2xl font-bold tracking-tight ${isLight ? 'text-[#f5f0e7]' : 'text-white'}`}>Bespoke Custom Requests & Deliveries</h1>
             <span className="rounded-full bg-[#e5373f]/20 border border-[#e5373f]/40 px-2.5 py-0.5 text-[9px] font-bold text-[#e5373f] uppercase tracking-wider">
               24–48h Delivery Guarantee
             </span>
@@ -12928,7 +12926,7 @@ const canRun = ready && !isGlobalBusy && missing.length === 0 && !uploading && !
 const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 return (
-  <div className={`min-h-screen overflow-x-clip selection:bg-[#e5373f] selection:text-white font-sans antialiased transition-colors ${isLight ? 'bg-[#756357] text-[#00827F]' : 'bg-[#08080a] text-white'
+  <div className={`min-h-screen overflow-x-clip selection:bg-[#e5373f] selection:text-white font-sans antialiased transition-colors ${isLight ? 'bg-[#756357] text-[#f5f0e7]' : 'bg-[#08080a] text-white'
     }`}>
     {/* 2K Resolution Tier Lock Modal */}
     {showTierLockModal && (
@@ -13218,7 +13216,7 @@ return (
       }`}>
       <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5 sm:px-8">
         <div className="flex items-center gap-3">
-          <a href="/" className={`flex items-center gap-2 text-xs font-semibold tracking-[0.2em] ${isLight ? 'text-[#00827F]' : 'text-white'}`}>
+          <a href="/" className={`flex items-center gap-2 text-xs font-semibold tracking-[0.2em] ${isLight ? 'text-[#f5f0e7]' : 'text-white'}`}>
             <img src="/pixeljadu-logo.png" alt="PixelJadu" className="h-7 w-auto object-contain rounded-sm" />
             PixelJadu
           </a>
@@ -13256,7 +13254,7 @@ return (
             const leftCount = Math.max(0, totalQuota - doneCount);
             return (
               <span
-                className={`hidden sm:inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${isLight ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#00827F]' : 'border-white/10 bg-white/5 text-slate-200'
+                className={`hidden sm:inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${isLight ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#f5f0e7]' : 'border-white/10 bg-white/5 text-slate-200'
                   }`}
                 title={`Photoshoots: ${doneCount}/${totalQuota} used (${leftCount} left)`}
               >
@@ -13298,7 +13296,7 @@ return (
               type="button"
               onClick={() => setShowProfileModal(true)}
               className={`flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${isLight
-                ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#00827F] hover:bg-[#3f342d] hover:border-[#C9A468] shadow-sm'
+                ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#f5f0e7] hover:bg-[#3f342d] hover:border-[#C9A468] shadow-sm'
                 : 'border-white/15 bg-white/5 text-white hover:bg-white/10 hover:border-white/30'
                 }`}
               title="View & Edit Profile"
@@ -13316,7 +13314,7 @@ return (
 
           <div className={`h-4 w-px hidden sm:block ${isLight ? 'bg-[#C9A468]/30' : 'bg-white/10'}`} />
 
-          <a href="/pricing" className={`hidden sm:inline-block transition-colors ${isLight ? 'text-[#E2DDD4] hover:text-[#00827F]' : 'text-white/50 hover:text-white'}`}>
+          <a href="/pricing" className={`hidden sm:inline-block transition-colors ${isLight ? 'text-[#E2DDD4] hover:text-[#f5f0e7]' : 'text-white/50 hover:text-white'}`}>
             Pricing
           </a>
 
@@ -13375,10 +13373,10 @@ return (
               }}
               className={`rounded-lg border px-3.5 py-2 text-xs font-medium tracking-normal transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${pageView === v.id
                 ? isLight
-                  ? 'border-[#C9A468] bg-[#1E3028] text-[#00827F] shadow-sm'
+                  ? 'border-[#C9A468] bg-[#1E3028] text-[#f5f0e7] shadow-sm'
                   : 'border-[#C9A468] bg-white/10 text-white shadow-sm'
                 : isLight
-                  ? 'border-[#C9A468]/20 bg-transparent text-[#D5CFC4] hover:border-[#C9A468]/50 hover:bg-[#1E3028]/60 hover:text-[#00827F]'
+                  ? 'border-[#C9A468]/20 bg-transparent text-[#D5CFC4] hover:border-[#C9A468]/50 hover:bg-[#1E3028]/60 hover:text-[#f5f0e7]'
                   : 'border-white/10 bg-transparent text-white/60 hover:border-white/25 hover:bg-white/5 hover:text-white'
                 }`}
             >

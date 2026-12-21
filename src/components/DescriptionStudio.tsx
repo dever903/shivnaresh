@@ -924,13 +924,13 @@ export default function DescriptionStudio({
     showToast('All history cleared');
   };
 
-  // Theme classes (Light mode uses site's Brown #756357 + Forest #263B32 + Cream #00827F palette)
-  const shellBg = studioLight ? 'bg-[#756357] text-[#00827F]' : 'bg-[#09090c] text-zinc-100';
+  // Theme classes (Light mode uses site's Brown #756357 + Forest #263B32 + Cream #f5f0e7 palette)
+  const shellBg = studioLight ? 'bg-[#756357] text-[#f5f0e7]' : 'bg-[#09090c] text-zinc-100';
   const sidebarBg = studioLight
-    ? 'bg-[#5E4F45] border-[#8B7668]/50 text-[#00827F]'
+    ? 'bg-[#5E4F45] border-[#8B7668]/50 text-[#f5f0e7]'
     : 'bg-[#0e0f13] border-white/10 text-zinc-200';
   const cardBg = studioLight
-    ? 'bg-[#263B32] border-[#C9A468]/35 text-[#00827F]'
+    ? 'bg-[#263B32] border-[#C9A468]/35 text-[#f5f0e7]'
     : 'bg-[#121318] border-white/10 text-zinc-100';
   const mutedText = studioLight ? 'text-[#E2DDD4]' : 'text-zinc-400';
 
@@ -970,10 +970,10 @@ export default function DescriptionStudio({
                 className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer transition border ${
                   isActive
                     ? studioLight
-                      ? 'bg-[#263B32] border-[#C9A468]/60 text-[#00827F]'
+                      ? 'bg-[#263B32] border-[#C9A468]/60 text-[#f5f0e7]'
                       : 'bg-white/10 border-[#e5373f]/40 text-white'
                     : studioLight
-                      ? 'border-transparent hover:bg-[#756357]/60 text-[#00827F]'
+                      ? 'border-transparent hover:bg-[#756357]/60 text-[#f5f0e7]'
                       : 'border-transparent hover:bg-white/5 text-zinc-300'
                 }`}
               >
@@ -1038,7 +1038,7 @@ export default function DescriptionStudio({
           onClick={() => setStudioLight((prev) => !prev)}
           className={`w-full py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-between border transition cursor-pointer ${
             studioLight
-              ? 'border-[#C9A468]/40 bg-[#263B32] hover:bg-[#1f3129] text-[#00827F]'
+              ? 'border-[#C9A468]/40 bg-[#263B32] hover:bg-[#1f3129] text-[#f5f0e7]'
               : 'border-white/10 bg-white/5 hover:bg-white/10 text-zinc-200'
           }`}
           title="Toggle Dark & Light mode"
@@ -1117,7 +1117,7 @@ export default function DescriptionStudio({
         {/* Top Bar */}
         <header
           className={`sticky top-0 z-20 flex items-center justify-between gap-3 px-4 py-3 border-b shrink-0 ${
-            studioLight ? 'bg-[#5E4F45] border-[#8B7668]/50 text-[#00827F]' : 'bg-[#0e0f13]/90 border-white/10'
+            studioLight ? 'bg-[#5E4F45] border-[#8B7668]/50 text-[#f5f0e7]' : 'bg-[#0e0f13]/90 border-white/10'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1148,7 +1148,7 @@ export default function DescriptionStudio({
                 showMySetsDrawer
                   ? 'bg-amber-500/20 border-amber-500/40 text-amber-400'
                   : studioLight
-                    ? 'border-[#C9A468]/40 bg-[#263B32] hover:bg-[#1f3129] text-[#00827F]'
+                    ? 'border-[#C9A468]/40 bg-[#263B32] hover:bg-[#1f3129] text-[#f5f0e7]'
                     : 'border-white/10 bg-white/5 hover:bg-white/10 text-zinc-200'
               }`}
             >
@@ -1161,7 +1161,7 @@ export default function DescriptionStudio({
               onClick={() => fileInputRef.current?.click()}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer transition ${
                 studioLight
-                  ? 'border-[#C9A468]/40 bg-[#263B32] hover:bg-[#1f3129] text-[#00827F]'
+                  ? 'border-[#C9A468]/40 bg-[#263B32] hover:bg-[#1f3129] text-[#f5f0e7]'
                   : 'border-white/10 bg-white/5 hover:bg-white/10 text-zinc-200'
               }`}
             >
@@ -1175,7 +1175,7 @@ export default function DescriptionStudio({
         {showMySetsDrawer && (
           <div
             className={`px-4 py-3 border-b shrink-0 space-y-2 ${
-              studioLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#00827F]' : 'bg-[#121318] border-white/10'
+              studioLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#f5f0e7]' : 'bg-[#121318] border-white/10'
             }`}
           >
             <div className="flex items-center justify-between">
@@ -1259,7 +1259,7 @@ export default function DescriptionStudio({
                 <div className="space-y-1.5">
                   <h2
                     className="text-xl font-bold tracking-tight"
-                    style={{ color: studioLight ? '#00827F' : '#F4F4F5' }}
+                    style={{ color: studioLight ? '#f5f0e7' : '#F4F4F5' }}
                   >
                     Gemini AI Studio
                   </h2>
@@ -1603,7 +1603,7 @@ export default function DescriptionStudio({
                 }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer transition disabled:opacity-40 ${
                   studioLight
-                    ? 'border-[#C9A468]/40 bg-[#263B32] text-[#00827F] hover:bg-[#1f3129]'
+                    ? 'border-[#C9A468]/40 bg-[#263B32] text-[#f5f0e7] hover:bg-[#1f3129]'
                     : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
                 }`}
               >
@@ -1625,7 +1625,7 @@ export default function DescriptionStudio({
                 onClick={() => fileInputRef.current?.click()}
                 className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${
                   studioLight
-                    ? 'hover:bg-[#756357]/50 text-[#E2DDD4] hover:text-[#00827F]'
+                    ? 'hover:bg-[#756357]/50 text-[#E2DDD4] hover:text-[#f5f0e7]'
                     : 'hover:bg-white/10 text-zinc-400 hover:text-white'
                 }`}
                 title="Attach garment image"
@@ -1649,7 +1649,7 @@ export default function DescriptionStudio({
                     ? 'Describe the image you want Gemini to generate...'
                     : 'Ask Gemini anything, paste a prompt, or say "generate an image of..."'
                 }
-                style={{ color: studioLight ? '#00827F' : '#F4F4F5' }}
+                style={{ color: studioLight ? '#f5f0e7' : '#F4F4F5' }}
                 className={`flex-1 bg-transparent text-xs sm:text-sm py-2 px-1 resize-none max-h-36 focus:outline-none ${
                   studioLight ? 'placeholder:text-[#C5BFB4]' : 'placeholder:text-zinc-500'
                 }`}

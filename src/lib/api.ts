@@ -292,6 +292,7 @@ export type UserGeneration = {
   highResUrl: string;
   remoteUrl?: string;
   outputUrl?: string;
+  thumbUrl?: string;
   prompt: string;
   color?: string;
   colorName?: string;
@@ -570,19 +571,22 @@ export function resolveImageUrl(url: string | null | undefined): string {
 }
 
 /**
- * Returns a lightweight Cloudinary thumbnail URL for card grids (`f_auto,q_auto,w_<width>`),
- * leaving non-Cloudinary URLs and full-res download/studio paths untouched.
+ * Returns the pre-generated WebP thumbnail URL when available (0 Cloudinary transformations).
+ * Otherwise snaps Cloudinary URLs to ONE shared fixed variant (`f_webp,q_auto:good,w_480,c_limit`)
+ * so every grid reuses a single cached thumbnail. Full-res downloads/studio always use `resolveImageUrl`.
  */
-export function getThumbnailUrl(url: string | null | undefined, width = 900): string {
+export function getThumbnailUrl(url: string | null | undefined, _width = 480, thumbUrl?: string | null): string {
+  if (thumbUrl && thumbUrl.trim()) {
+    return resolveImageUrl(thumbUrl);
+  }
   const resolved = resolveImageUrl(url);
   if (!resolved || !resolved.includes('res.cloudinary.com') || !resolved.includes('/image/upload/')) {
     return resolved;
   }
-  if (/\/image\/upload\/[^/]*(w_|f_auto|q_auto|c_)/.test(resolved)) {
+  if (/\/image\/upload\/[^/]*(w_|f_auto|f_webp|q_auto|c_)/.test(resolved)) {
     return resolved;
   }
-  const safeWidth = Math.max(width, 900);
-  return resolved.replace('/image/upload/', `/image/upload/f_auto,q_auto:best,w_${safeWidth},c_limit/`);
+  return resolved.replace('/image/upload/', '/image/upload/f_webp,q_auto:good,w_480,c_limit/');
 }
 
 let renderFallbackUntil = 0;
@@ -691,6 +695,45 @@ async function deleteRequest<T>(path: string): Promise<T> {
   }
 }
 
+async function createWebpThumbnail(
+  fileOrDataUrl: File | Blob | string,
+  maxSize = 480,
+  quality = 0.8
+): Promise<Blob | null> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return null;
+  let objectUrl = '';
+  try {
+    const src = typeof fileOrDataUrl === 'string'
+      ? fileOrDataUrl
+      : (objectUrl = URL.createObjectURL(fileOrDataUrl));
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('thumb_decode_failed'));
+      el.src = src;
+    });
+    const natW = img.naturalWidth || img.width;
+    const natH = img.naturalHeight || img.height;
+    if (!natW || !natH) return null;
+    // Skip creating a separate thumb if the original is already tiny
+    if (Math.max(natW, natH) <= maxSize) return null;
+    const scale = maxSize / Math.max(natW, natH);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(natW * scale));
+    canvas.height = Math.max(1, Math.round(natH * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b && b.type === 'image/webp' ? b : null), 'image/webp', quality)
+    );
+  } catch {
+    return null;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export async function uploadDirectToCloudinary(
   fileOrDataUrl: File | Blob | string,
   folder?: string
@@ -730,6 +773,26 @@ export async function uploadDirectToCloudinary(
   }
 }
 
+/**
+ * Option 2: Uploads full-HD original untouched AND a tiny browser-made 480px WebP thumbnail
+ * in parallel (0 Cloudinary transformations ever, ~25KB one-time storage per image).
+ */
+export async function uploadDirectToCloudinaryWithThumb(
+  fileOrDataUrl: File | Blob | string,
+  folder?: string
+): Promise<{ url: string; thumbUrl: string } | null> {
+  const [url, thumbBlob] = await Promise.all([
+    uploadDirectToCloudinary(fileOrDataUrl, folder),
+    createWebpThumbnail(fileOrDataUrl, 480, 0.8),
+  ]);
+  if (!url) return null;
+  let thumbUrl = '';
+  if (thumbBlob) {
+    thumbUrl = (await uploadDirectToCloudinary(thumbBlob, folder ? `${folder}/thumbs` : 'thumbs')) || '';
+  }
+  return { url, thumbUrl };
+}
+
 export const api = {
   /* accounts */
   authConfig: () => request<{ google: boolean; storage: 'mongodb' | 'local' }>('/api/auth/config'),
@@ -750,14 +813,24 @@ export const api = {
 
   /* customer studio */
   studio: () => request<Studio>('/api/studio'),
-  models: (fresh = false) => request<{ categories: ModelCategory[]; seasons?: string[] }>(`/api/models?t=${Date.now()}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' }),
+  models: (fresh = false) =>
+    request<{ categories: ModelCategory[]; seasons?: string[] }>(
+      fresh ? `/api/models?fresh=1&t=${Date.now()}` : '/api/models',
+      { cache: fresh ? 'no-store' : 'default' }
+    ),
   uploads: () => request<{ items: { id: string; name: string; url: string; kind?: string; at?: number }[] }>('/api/uploads'),
   upload: async (dataUrl: string, kind: 'cloth' | 'model', name: string, opts?: { skipTempRecord?: boolean; sync?: boolean }) => {
-    const secureUrl = dataUrl.startsWith('data:')
-      ? await uploadDirectToCloudinary(dataUrl, `uploads/${kind}`)
+    const uploaded = dataUrl.startsWith('data:')
+      ? await uploadDirectToCloudinaryWithThumb(dataUrl, `uploads/${kind}`)
       : null;
-    const payload = secureUrl
-      ? { url: secureUrl, kind, name, ...(opts?.skipTempRecord ? { skipTempRecord: true } : {}) }
+    const payload = uploaded?.url
+      ? {
+          url: uploaded.url,
+          ...(uploaded.thumbUrl ? { thumbUrl: uploaded.thumbUrl } : {}),
+          kind,
+          name,
+          ...(opts?.skipTempRecord ? { skipTempRecord: true } : {}),
+        }
       : { dataUrl, kind, name, ...(opts?.skipTempRecord ? { skipTempRecord: true } : {}), ...(opts?.sync ? { sync: true } : {}) };
     return request<{
       url: string;
@@ -798,8 +871,10 @@ export const api = {
     request<{ ok: boolean; deletedCount?: number }>('/api/uploads/batch-delete', json({ ids, permanent })),
   createShareLink: (items: ShareLinkItem[]) =>
     request<{ ok: boolean; token: string; sharePath: string; items: ShareLinkItem[] }>('/api/share-links', json({ items })),
+  createShareLinksBatch: (items: ShareLinkItem[]) =>
+    request<{ ok: boolean; links: { token: string; sharePath: string; item: ShareLinkItem }[] }>('/api/share-links/batch', json({ items })),
   getShareLink: (token: string) =>
-    request<{ token: string; items: ShareLinkItem[]; createdAt: number }>(`/api/share-links/${encodeURIComponent(token)}`),
+    request<{ token: string; items: ShareLinkItem[]; createdAt: number }>(`/api/share-links/${encodeURIComponent(token)}`, { cache: 'default' }, 2),
   deleteShareLink: (token: string) =>
     deleteRequest<{ ok: boolean }>(`/api/share-links/${encodeURIComponent(token)}`),
   collections: () => request<{ items: Collection[] }>('/api/collections'),
@@ -933,8 +1008,22 @@ export const api = {
     request<{ ok: boolean }>(`/api/user/generations/${encodeURIComponent(id)}/permanent-delete`, { method: 'POST' }),
   batchPermanentDeleteBinGenerations: (ids: string[]) =>
     request<{ ok: boolean; deletedCount: number }>('/api/user/generations/bin/batch-delete', json({ ids })),
-  saveUserGeneration: (body: Partial<UserGeneration>) =>
-    request<UserGeneration>('/api/user/generations', json(body)),
+  saveUserGeneration: async (body: Partial<UserGeneration>) => {
+    let payload: Partial<UserGeneration> = body;
+    if (typeof body.url === 'string' && body.url.startsWith('data:')) {
+      const uploaded = await uploadDirectToCloudinaryWithThumb(body.url, 'edited');
+      if (uploaded?.url) {
+        payload = {
+          ...body,
+          url: uploaded.url,
+          highResUrl: uploaded.url,
+          remoteUrl: uploaded.url,
+          ...(uploaded.thumbUrl ? { thumbUrl: uploaded.thumbUrl } : {}),
+        };
+      }
+    }
+    return request<UserGeneration>('/api/user/generations', json(payload));
+  },
   updateUserGeneration: (id: string, body: Partial<UserGeneration>) =>
     request<{ ok: boolean; item?: UserGeneration }>(`/api/user/generations/${encodeURIComponent(id)}/update`, json(body)),
   batchRenameUserGenerations: (ids: string[], title: string) =>
@@ -1169,7 +1258,7 @@ export const api = {
   hostStatus: () => request<HostStatus>('/api/admin/host'),
   startHostSync: () => request<{ started: boolean; running: boolean }>('/api/admin/host', { method: 'POST' }),
   saveAdminSettings: (patch: Record<string, unknown>) =>
-    request<{ ok: boolean }>('/api/admin/settings', json(patch)),
+    request<{ ok: boolean }>('/api/admin/settings', { ...json(patch), method: 'PUT' }),
   plans: () => request<{ ok: boolean; plans: Record<string, PlanConfig> }>('/api/plans'),
   adminUpdatePlans: (plans: Record<string, Partial<PlanConfig>>) =>
     request<{ ok: boolean; message: string; plans: Record<string, PlanConfig> }>('/api/admin/plans', json({ plans })),

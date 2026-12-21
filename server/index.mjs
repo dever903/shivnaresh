@@ -308,22 +308,30 @@ const writeJson = (file, value) => {
 
 let cachedAppState = null;
 let cachedStateTime = 0;
+let hasLoadedDbState = false;
 
 const readState = async (forceFresh = false) => {
   const now = Date.now();
-  if (!forceFresh && cachedAppState && now - cachedStateTime < 10_000) {
+  if (!forceFresh && cachedAppState && hasLoadedDbState && now - cachedStateTime < 10_000) {
     return cachedAppState;
   }
   let dbState = null;
+  let dbReadOk = false;
+  let db = null;
   try {
-    const db = await getMongoDb();
+    db = await getMongoDb();
     if (db) {
       dbState = await db.collection('app_state').findOne({ _id: 'global_state' });
+      dbReadOk = true;
     }
   } catch (err) {
     console.warn('[state] MongoDB readState fallback:', err.message);
   }
-  const localState = await readJson(STATE_FILE, {});
+  // If MongoDB is transiently unreachable, serve last-known-good DB state instead of caching empty defaults.
+  if (!dbReadOk && cachedAppState && hasLoadedDbState) {
+    return cachedAppState;
+  }
+  const localState = dbReadOk ? {} : await readJson(STATE_FILE, {});
   const merged = { ...DEFAULTS, ...SEED_STATE, ...localState, ...(dbState || {}) };
   if (localState.plans || dbState?.plans) {
     merged.plans = {
@@ -340,8 +348,14 @@ const readState = async (forceFresh = false) => {
     };
   }
   delete merged._id;
-  cachedAppState = merged;
-  cachedStateTime = now;
+  if (dbReadOk && dbState) {
+    cachedAppState = merged;
+    cachedStateTime = now;
+    hasLoadedDbState = true;
+  } else if (!process.env.MONGODB_URI && !localState.mongoUri) {
+    cachedAppState = merged;
+    cachedStateTime = now;
+  }
   return merged;
 };
 
@@ -1313,11 +1327,31 @@ async function syncStudioModelsToDisk() {
 
 async function listModels(forceFresh = false) {
   const now = Date.now();
-  if (!forceFresh && cachedModelCategories && now - cachedModelsTime < 30_000) {
+  if (!forceFresh && cachedModelCategories && now - cachedModelsTime < 300_000) {
     return cachedModelCategories;
   }
   const categoriesMap = new Map();
   const deletedSet = new Set();
+
+  // Scan public/models once into a memory Set (avoids blocking fsSync.existsSync per model)
+  const diskCategories = new Map();
+  const diskModelIds = new Set();
+  let dirs = [];
+  try {
+    dirs = await fs.readdir(MODELS_DIR, { withFileTypes: true });
+  } catch {
+    dirs = [];
+  }
+  await Promise.all(
+    dirs
+      .filter((d) => d.isDirectory())
+      .map(async (dir) => {
+        const files = (await fs.readdir(path.join(MODELS_DIR, dir.name)).catch(() => []))
+          .filter((f) => /\.(webp|png|jpe?g)$/i.test(f));
+        diskCategories.set(dir.name, files);
+        for (const file of files) diskModelIds.add(`${dir.name}/${file}`);
+      })
+  );
 
   // 1. Fetch persistent studio models and deleted markers from MongoDB (projection excludes multi-MB dataUrl)
   try {
@@ -1343,7 +1377,7 @@ async function listModels(forceFresh = false) {
         const validRemote = m.remoteUrl && /^https?:\/\//i.test(m.remoteUrl) ? m.remoteUrl : null;
         const validUrl = m.url && /^https?:\/\//i.test(m.url) ? m.url : null;
         const isUploadedAtRuntime = Number(m.createdAt || 0) > 0;
-        const onLocalDisk = fsSync.existsSync(path.join(MODELS_DIR, m.category, fileName));
+        const onLocalDisk = diskModelIds.has(`${m.category}/${fileName}`);
         const resolvedUrl =
           validRemote ||
           (onLocalDisk ? safeLocalUrl : null) ||
@@ -1364,18 +1398,8 @@ async function listModels(forceFresh = false) {
     console.warn('[models] MongoDB studio_models read error:', err.message);
   }
 
-  // 2. Read local disk models from public/models (built-in repository models)
-  let dirs = [];
-  try {
-    dirs = await fs.readdir(MODELS_DIR, { withFileTypes: true });
-  } catch {
-    dirs = [];
-  }
-  for (const dir of dirs) {
-    if (!dir.isDirectory()) continue;
-    const catName = dir.name;
-    const files = (await fs.readdir(path.join(MODELS_DIR, catName)).catch(() => [])).filter((f) => /\.(webp|png|jpe?g)$/i.test(f));
-
+  // 2. Merge local disk models from public/models (built-in repository models)
+  for (const [catName, files] of diskCategories.entries()) {
     if (!categoriesMap.has(catName)) {
       categoriesMap.set(catName, new Map());
     }
@@ -1901,24 +1925,34 @@ app.use('/guidelines', express.static(path.join(PUBLIC_DIR, 'guidelines'), { max
 app.use('/guidelines', express.static(path.join(ROOT, 'public', 'guidelines'), { maxAge: '7d' }));
 
 const patchState = async (patch) => {
-  const current = await readState();
-  const next = { ...current, ...patch };
-  delete next._id;
-  cachedAppState = next;
-  cachedStateTime = Date.now();
-  await writeJson(STATE_FILE, next);
-  try {
-    const db = await getMongoDb();
-    if (db) {
-      await db.collection('app_state').updateOne(
-        { _id: 'global_state' },
-        { $set: next },
-        { upsert: true }
-      );
-    }
-  } catch (err) {
-    console.warn('[state] MongoDB patchState warning:', err.message);
+  const cleanPatch = {};
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (k === '_id' || v === undefined) continue;
+    cleanPatch[k] = v;
   }
+  const current = cachedAppState || (await readState());
+  const next = { ...current, ...cleanPatch };
+  delete next._id;
+  if (Object.keys(cleanPatch).length > 0) {
+    try {
+      const db = await getMongoDb();
+      if (db) {
+        // Atomic partial update: never overwrite unrelated secrets from a stale readState()
+        await db.collection('app_state').updateOne(
+          { _id: 'global_state' },
+          { $set: cleanPatch },
+          { upsert: true }
+        );
+      }
+    } catch (err) {
+      console.warn('[state] MongoDB patchState warning:', err.message);
+    }
+  }
+  if (hasLoadedDbState || (!process.env.MONGODB_URI && !next.mongoUri)) {
+    cachedAppState = next;
+    cachedStateTime = Date.now();
+  }
+  await writeJson(STATE_FILE, next).catch(() => {});
   return next;
 };
 const updateState = patchState;
@@ -1944,7 +1978,7 @@ const updateState = patchState;
   }
 })();
 
-const auth = createAuth({ dataDir: DATA, getState: readState, patchState, env: process.env });
+const auth = createAuth({ dataDir: DATA, getState: readState, patchState, getMongoDb, env: process.env });
 /* resolve the session before any route — including the auth router itself */
 app.use(auth.attachUser);
 app.use('/api/auth', auth.router);
@@ -2321,10 +2355,31 @@ const isAdmin = async (req) => {
 };
 
 const requireAdmin = async (req, res, next) => {
-  if (await isAdmin(req)) return next();
+  if (req.authDbUnavailable) {
+    return res.status(503).json({
+      error: 'db_unavailable',
+      message: 'Database temporarily unavailable. Please retry in a moment.',
+    });
+  }
+  if (!req.user || !req.user.email) {
+    return res.status(401).json({
+      error: 'unauthorized',
+      message: 'Please sign in as admin to continue.',
+    });
+  }
+  const email = String(req.user.email).trim().toLowerCase();
+  if (email !== PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+    return res.status(403).json({
+      error: 'forbidden',
+      message: `Admin access is restricted to ${PRIMARY_ADMIN_EMAIL}.`,
+    });
+  }
+  const state = await readState();
+  if (!state.admin2faEnabled) return next();
+  if (Boolean(req.user.admin2fa || req.tokenPayload?.admin2fa)) return next();
   return res.status(403).json({
-    error: 'forbidden',
-    message: 'This panel is strictly restricted to authorized administrators (Jaatshab11223315@gmail.com) with 2FA authorization. Please complete verification.',
+    error: '2fa_required',
+    message: 'Admin 2FA verification is required. Please complete OTP verification.',
   });
 };
 
@@ -2353,6 +2408,9 @@ app.get('/api/admin/fashn-credits', requireAdmin, async (_req, res) => {
     const state = await readState();
     const apiKey = state.apiKey || process.env.FASHN_API_KEY;
     if (!apiKey) {
+      if (!hasLoadedDbState && (process.env.MONGODB_URI || state.mongoUri)) {
+        return res.status(503).json({ error: 'db_unavailable', message: 'Database temporarily unavailable while loading API settings.' });
+      }
       return res.json({ configured: false, total: 0, subscription: 0, onDemand: 0 });
     }
     // Return cached balance if within 5 seconds, otherwise fetch live from Fashn.ai
@@ -2409,7 +2467,8 @@ app.post('/api/admin/claim', async (req, res) => {
 });
 
 app.get('/api/admin/settings', requireAdmin, async (_req, res) => {
-  const s = await readState();
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const s = await readState(true);
   res.json({
     apiKeySet: Boolean(s.apiKey),
     apiKeyMasked: mask(s.apiKey),
@@ -2660,6 +2719,7 @@ async function handleUpdateAdminSettings(req, res) {
   });
 }
 
+app.post('/api/admin/settings', requireAdmin, handleUpdateAdminSettings);
 app.put('/api/admin/settings', requireAdmin, handleUpdateAdminSettings);
 app.patch('/api/admin/settings', requireAdmin, handleUpdateAdminSettings);
 
@@ -4403,7 +4463,7 @@ app.get('/api/models/asset', async (req, res) => {
 
 app.get('/api/models', async (req, res) => {
   const forceFresh = String(req.query?.fresh || '') === '1';
-  res.setHeader('Cache-Control', forceFresh ? 'no-store' : 'public, max-age=120');
+  res.setHeader('Cache-Control', forceFresh ? 'no-store' : 'public, max-age=300, s-maxage=300, stale-while-revalidate=600');
   const categories = await listModels(forceFresh);
   const state = await readState();
   const seasons = Array.isArray(state.seasons) && state.seasons.length > 0 ? state.seasons : ['Summer', 'Winter'];
@@ -4672,6 +4732,45 @@ app.post('/api/share-links', auth.requireUser, async (req, res) => {
   }
 });
 
+app.post('/api/share-links/batch', auth.requireUser, async (req, res) => {
+  try {
+    const rawItems = req.body?.items;
+    if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 50) {
+      return res.status(400).json({ error: 'invalid_items', message: 'items must be an array of 1 to 50 entries.' });
+    }
+    const db = await getMongoDb();
+    if (!db) {
+      return res.status(503).json({ error: 'db_unavailable', message: 'Database unavailable.' });
+    }
+    const ownerId = String(req.user._id || req.user.id || '');
+    const ownerEmail = String(req.user.email || '').toLowerCase().trim();
+    const createdAt = Date.now();
+    const docs = [];
+    const links = [];
+    for (const it of rawItems) {
+      if (!it || typeof it !== 'object') {
+        return res.status(400).json({ error: 'invalid_item', message: 'Each item must be an object with a valid url.' });
+      }
+      const url = String(it.url || '').trim();
+      if (!url || !(/^(https?:\/\/|\/)/i.test(url))) {
+        return res.status(400).json({ error: 'invalid_url', message: 'Each item url must start with http://, https://, or /.' });
+      }
+      const cleanItem = {
+        url,
+        ...(it.title !== undefined ? { title: String(it.title).slice(0, 200) } : {}),
+        ...(it.id !== undefined ? { id: String(it.id).slice(0, 120) } : {}),
+      };
+      const token = crypto.randomBytes(16).toString('hex');
+      docs.push({ token, items: [cleanItem], ownerId, ownerEmail, createdAt });
+      links.push({ token, sharePath: '/share/' + token, item: cleanItem });
+    }
+    await db.collection('share_links').insertMany(docs, { ordered: true });
+    res.json({ ok: true, links });
+  } catch (err) {
+    res.status(500).json({ error: 'share_batch_failed', message: err.message });
+  }
+});
+
 app.get('/api/share-links/:token', async (req, res) => {
   try {
     const token = String(req.params.token || '').trim();
@@ -4689,7 +4788,7 @@ app.get('/api/share-links/:token', async (req, res) => {
     if (!doc) {
       return res.status(404).json({ error: 'not_found' });
     }
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=600');
     res.json({ token: doc.token, items: doc.items || [], createdAt: doc.createdAt });
   } catch (err) {
     res.status(500).json({ error: 'share_fetch_failed', message: err.message });
@@ -4867,11 +4966,12 @@ app.get('/api/cloudinary-signature', async (_req, res) => {
 
 app.post('/api/upload', async (req, res) => {
   try {
-    const { name = 'upload', dataUrl, url: directUrl, kind = 'cloth', skipTempRecord = false, sync = false } = req.body || {};
+    const { name = 'upload', dataUrl, url: directUrl, thumbUrl: directThumbUrl = '', kind = 'cloth', skipTempRecord = false, sync = false } = req.body || {};
 
     // Direct HTTPS URL upload (e.g. client-side direct Cloudinary upload)
     if (typeof directUrl === 'string' && /^https:\/\//i.test(directUrl.trim()) && !dataUrl) {
       const cleanUrl = directUrl.trim();
+      const cleanThumb = typeof directThumbUrl === 'string' && /^https:\/\//i.test(directThumbUrl.trim()) ? directThumbUrl.trim() : '';
       const extMatch = /\.([a-z0-9]{3,4})(?:[?#]|$)/i.exec(cleanUrl);
       const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.jpg';
       const file = `${kind}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}${ext}`;
@@ -4884,6 +4984,7 @@ app.post('/api/upload', async (req, res) => {
               name: String(name || file),
               url: cleanUrl,
               remoteUrl: cleanUrl,
+              ...(cleanThumb ? { thumbUrl: cleanThumb } : {}),
               kind: String(kind || 'cloth'),
               ...(req.user ? {
                 userId: String(req.user._id || req.user.id || ''),
@@ -4898,7 +4999,8 @@ app.post('/api/upload', async (req, res) => {
         url: cleanUrl,
         remoteUrl: cleanUrl,
         preview: cleanUrl,
-        thumb: cleanUrl,
+        thumb: cleanThumb || cleanUrl,
+        ...(cleanThumb ? { thumbUrl: cleanThumb } : {}),
         hosted: true,
         name,
       });
@@ -6784,12 +6886,30 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
       list = await readGenerations();
     }
 
-    const items = list
-      .filter((g) => {
-        if (g.deleted === true || g.isDeleted === true) return false;
-        if (canViewAll) return true;
-        return isGenerationOwner(g, req.user);
-      }).map((g) => {
+    let generatedFilesSet = null;
+    const ensureGeneratedFiles = async () => {
+      if (generatedFilesSet) return generatedFilesSet;
+      try {
+        const entries = await fs.readdir(GENERATED);
+        generatedFilesSet = new Set(entries);
+      } catch {
+        generatedFilesSet = new Set();
+      }
+      return generatedFilesSet;
+    };
+    const filteredList = list.filter((g) => {
+      if (g.deleted === true || g.isDeleted === true) return false;
+      if (canViewAll) return true;
+      return isGenerationOwner(g, req.user);
+    });
+    const needsLocalCheck = filteredList.some((g) => {
+      const cands = [g.outputUrl, g.highResUrl, g.url, g.remoteUrl, (Array.isArray(g.output) ? g.output[0] : '')]
+        .filter((u) => typeof u === 'string' && u.trim().length > 0);
+      return cands.length > 0 && !cands.some((u) => u.includes('res.cloudinary.com') || (!u.includes('ibb.co') && !u.includes('imgbb.com')));
+    });
+    if (needsLocalCheck) await ensureGeneratedFiles();
+
+    const items = filteredList.map((g) => {
       const candidates = [g.outputUrl, g.highResUrl, g.url, g.remoteUrl, (Array.isArray(g.output) ? g.output[0] : '')]
         .filter(Boolean)
         .filter((u) => typeof u === 'string' && u.trim().length > 0);
@@ -6803,8 +6923,7 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
       const cleanCandidate = cloudinaryCandidate || candidates.find((u) => !u.includes('ibb.co') && !u.includes('imgbb.com')) || null;
       let fallbackUrl = '';
       if (!cleanCandidate && g.id && g.id.length > 5 && !g.id.startsWith('agent_')) {
-        const localPath = path.join(GENERATED, `${g.id}-0.png`);
-        if (fsSync.existsSync(localPath)) {
+        if (generatedFilesSet?.has(`${g.id}-0.png`)) {
           fallbackUrl = `/generated/${g.id}-0.png`;
         }
       }
@@ -6877,6 +6996,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       url,
       highResUrl,
       remoteUrl,
+      thumbUrl = '',
       prompt = '',
       color = '',
       colorName = '',
@@ -6885,6 +7005,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       aspectRatio = '9:16',
       title = '',
     } = req.body || {};
+    const safeThumbUrl = typeof thumbUrl === 'string' && /^(https?:\/\/|\/)/i.test(thumbUrl.trim()) ? thumbUrl.trim() : '';
 
     if (!url) {
       return res.status(400).json({ error: 'url_required', message: 'Generation URL is required.' });
@@ -6993,6 +7114,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       existing.url = finalUrl || existing.url;
       existing.highResUrl = finalHighRes || resolvedRemoteUrl || existing.highResUrl || finalUrl;
       existing.remoteUrl = resolvedRemoteUrl || existing.remoteUrl || '';
+      if (safeThumbUrl) existing.thumbUrl = safeThumbUrl;
       existing.status = 'completed';
       existing.updatedAt = now;
       if (prompt && !prompt.startsWith('Multi-Angle Garment Synthesis')) existing.prompt = String(prompt).slice(0, 600);
@@ -7040,6 +7162,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       url: finalUrl,
       highResUrl: finalHighRes || resolvedRemoteUrl || finalUrl,
       remoteUrl: resolvedRemoteUrl || (typeof finalHighRes === 'string' && /^https?:/.test(finalHighRes) ? finalHighRes : ''),
+      ...(safeThumbUrl ? { thumbUrl: safeThumbUrl } : {}),
       prompt: String(prompt || '').slice(0, 600),
       color: String(color || ''),
       colorName: String(colorName || ''),

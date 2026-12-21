@@ -11,7 +11,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { getApiUrl, resolveImageUrl } from '../lib/api';
+import { api, ApiError, resolveImageUrl } from '../lib/api';
 import { ThemeToggle, useTheme } from '../lib/theme';
 
 type ShareItem = {
@@ -64,15 +64,7 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
     setLoading(true);
     setError('');
 
-    fetch(getApiUrl(`/api/share-links/${encodeURIComponent(token)}`), {
-      method: 'GET',
-      cache: 'default',
-    })
-      .then(async (res) => {
-        if (res.status === 404) throw new Error('This share link was not found or has been removed.');
-        if (!res.ok) throw new Error('Unable to load shared images right now.');
-        return (await res.json()) as SharePayload;
-      })
+    api.getShareLink(token)
       .then((payload) => {
         if (cancelled) return;
         const items = Array.isArray(payload?.items)
@@ -86,7 +78,11 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Unable to load shared images.');
+        if (err instanceof ApiError && err.status === 404) {
+          setError('This share link was not found or has been removed.');
+        } else {
+          setError(err instanceof Error ? err.message : 'Unable to load shared images right now.');
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -183,7 +179,7 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
     <div
       className={`min-h-screen flex flex-col transition-colors ${
         isLight
-          ? 'bg-[#756357] text-[#00827F]'
+          ? 'bg-[#756357] text-[#f5f0e7]'
           : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'
       }`}
     >
@@ -223,7 +219,7 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
                 onClick={handleCopyLink}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
                   isLight
-                    ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#00827F] hover:bg-[#4A3E36]'
+                    ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#f5f0e7] hover:bg-[#4A3E36]'
                     : 'border-white/15 bg-white/5 text-white/90 hover:bg-white/10'
                 }`}
               >

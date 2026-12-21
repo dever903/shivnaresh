@@ -45,16 +45,15 @@ const MAX_OTP_ATTEMPTS = 5;
 
 const b64 = (input) => Buffer.from(input).toString('base64url');
 
-export function createAuth({ dataDir, getState, patchState, env = {} }) {
+export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {} }) {
   const usersFile = path.join(dataDir, 'users.json');
   const attempts = new Map();
   /* In-memory OTP storage: email -> { hash, salt, expiresAt, attempts, blockedUntil } */
   const otpStore = new Map();
   /* Single-use reset tokens: token -> { email, expiresAt } */
   const resetTokens = new Map();
-  const dbName = env.MONGODB_DB || 'shivnaresh';
-  let cached = { uri: '', db: null, failedAt: 0 };
   let ephemeralIndexReady = false;
+  let cachedSecret = '';
 
   async function ephemeralGet(ns, key, l1Map) {
     const mem = l1Map.get(key);
@@ -99,132 +98,27 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
   }
 
   /* ---------------------------------------------------------- storage */
+  // Reuse the single shared MongoClient pool from server/db.mjs (avoids duplicate connection storms).
   async function getDb() {
-    const saved = await getState();
-    const uri = String(saved.mongoUri || env.MONGODB_URI || '').trim();
-    if (!uri) return null;
-    if (cached.db && cached.uri === uri) return cached.db;
-    if (cached.uri === uri && Date.now() - cached.failedAt < 30_000) return null;
+    if (typeof getMongoDb !== 'function') return null;
     try {
-      const { MongoClient } = await import('mongodb');
-      const client = new MongoClient(uri, {
-        serverSelectionTimeoutMS: 5000,
-        connectTimeoutMS: 5000,
-        maxPoolSize: 10,
-        minPoolSize: 1,
-      });
-      await client.connect();
-      const db = client.db(dbName);
-      await db.collection('users').createIndex({ email: 1 }, { unique: true });
-      cached = { uri, db, failedAt: 0 };
-      return db;
-    } catch (error) {
-      cached = { uri, db: null, failedAt: Date.now() };
-      const isSslAlert = error.message && (error.message.includes('alert number 80') || error.message.includes('0A000438'));
-      if (isSslAlert) {
-        console.warn('[auth] MongoDB Atlas SSL Alert 80: Host IP is not whitelisted in Atlas. To enable Atlas, add 0.0.0.0/0 in MongoDB Atlas -> Network Access. Seamlessly using local file store fallback.');
-      } else {
-        console.warn('[auth] MongoDB unreachable, using local file store:', error.message);
-      }
+      return await getMongoDb();
+    } catch {
       return null;
     }
   }
 
-  // Pre-configured default users (admin & initial accounts) guaranteed to exist across cloud deploys
-  const DEFAULT_USERS = [
-    {
-      _id: "50af2efd-8c9e-4e38-9883-3219b3782395",
-      email: "jaatshab11223315@gmail.com",
-      name: "Jaat Shab",
-      provider: "google",
-      createdAt: "2026-10-30T08:38:56.129Z",
-      salt: "0de555d4a4aea5b7a944e63321faf70d",
-      hash: "6e3a5c1341cd1f86b3982bc242695e60c98ae27316b86cf3d9a2df91c04fb51d0c797ccf8c8314758710bf25fb0aece43f2aa7acb2e13ed6ba36c2cb2469f203",
-      passwordSetAt: "2026-10-30T08:39:07.499Z",
-      googleId: "105192009141743489539",
-      credits: 394,
-      creditsLocked: false,
-      phone: "+916398743132",
-      avatar: "",
-      isAdmin: true,
-      role: "admin",
-      tier: "ultra"
-    },
-    {
-      _id: "49d56d0c-5117-4ea4-8a60-62b6bbf29a0b",
-      email: "order@shivnaresh.com",
-      name: "Order Department",
-      provider: "password",
-      createdAt: "2026-11-01T00:00:00.000Z",
-      salt: "0de555d4a4aea5b7a944e63321faf70d",
-      hash: "cdda2ad81e5c7fbae4a6e9387c8ba644ec8c3b4e64b9c6a6808096609b5db290e63659a21fe20776b0b0218ed9f9bdaae80cf60675e5e81bf24db3bf5990ff06",
-      passwordSetAt: "2026-11-01T00:00:00.000Z",
-      credits: 500,
-      tier: "ultra",
-      role: "admin",
-      isAdmin: true
-    },
-    {
-      _id: "4a57b413-d672-480c-81e4-819303a591e5",
-      email: "yashveerja8@gmail.com",
-      name: "Yashveer Singh",
-      provider: "google",
-      credits: 10,
-      createdAt: "2026-11-01T05:34:22.917Z",
-      salt: "63834a79410910ebcac9dc56d81daf5a",
-      hash: "367f0513d934d0446fcfc12a0a602ea0229bddd83d5be950613fc4c2cd351cca14856ae8e4580e401fcf5d1d785fd4d6fbd231d1968b0da2f341d0978dfc6df2",
-      passwordSetAt: "2026-11-01T05:34:34.218Z",
-      tier: "free"
-    },
-    {
-      _id: "bbb5a008-603c-4886-8bf9-6bfc00dbf628",
-      email: "45059@arsd.du.ac.in",
-      name: "PAWAN KUMAR",
-      avatar: "https://lh3.googleusercontent.com/a/ACg8ocJf5kByRd34Uewo7wx1agr6aWyGULgwLCKbjNu1j0rbWkahVw=s96-c",
-      provider: "google",
-      credits: 10,
-      createdAt: "2026-11-01T15:20:57.981Z",
-      salt: "3fb57aaa026634620f9a96be46286692",
-      hash: "ba5218b66f56410c86b4a5519b7539d2af4a48fa0064d51c1dc6b3a3735218cc49022d350ba4eb39ef25425f8a887bc8f26ec75e28070f3fb43555783cfb0ccb",
-      passwordSetAt: "2026-11-01T15:21:11.253Z"
-    }
-  ];
+  function isMongoConfigured() {
+    return Boolean(String(env.MONGODB_URI || process.env.MONGODB_URI || '').trim());
+  }
 
-  let defaultsSeeded = false;
   const readLocal = async () => {
-    let localData = [];
     try {
-      localData = JSON.parse(await fs.readFile(usersFile, 'utf8'));
-      if (!Array.isArray(localData)) localData = [];
-    } catch {}
-
-    if (!defaultsSeeded) {
-      defaultsSeeded = true;
-      const map = new Map(localData.map(u => [normalise(u.email), u]));
-      let changed = false;
-      for (const def of DEFAULT_USERS) {
-        const key = normalise(def.email);
-        if (key && !map.has(key)) {
-          map.set(key, def);
-          changed = true;
-        }
-      }
-      if (changed) {
-        localData = Array.from(map.values());
-        await writeLocal(localData).catch(() => {});
-      }
-      const db = await getDb().catch(() => null);
-      if (db) {
-        try {
-          const count = await db.collection('users').estimatedDocumentCount();
-          if (count === 0) {
-            await db.collection('users').insertMany(DEFAULT_USERS, { ordered: false }).catch(() => {});
-          }
-        } catch {}
-      }
+      const localData = JSON.parse(await fs.readFile(usersFile, 'utf8'));
+      return Array.isArray(localData) ? localData : [];
+    } catch {
+      return [];
     }
-
-    return localData;
   };
   const writeLocal = (list) => fs.writeFile(usersFile, JSON.stringify(list, null, 2));
 
@@ -266,6 +160,11 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       } catch {}
     }
 
+    if (isMongoConfigured()) {
+      const cachedMem = cachedId ? userMemoryCache.get(cachedId)?.user : null;
+      return cachedMem || null;
+    }
+
     const local = (await readLocal()).find((u) => normalise(u.email) === key);
     if (local) {
       const strId = String(local._id || '');
@@ -300,8 +199,9 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       } catch {}
     }
 
-    // Return in-memory object if MongoDB timed out rather than reading disk synchronously
+    // Return last-known-good in-memory object if MongoDB timed out
     if (mem?.user) return mem.user;
+    if (isMongoConfigured()) return null;
 
     const local = (await readLocal()).find((u) => String(u._id) === rawId || String(u.id) === rawId || (u.email && normalise(u.email) === normalise(rawId)));
     if (local) {
@@ -320,15 +220,6 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
     userMemoryCache.set(record._id, { user: record, time: Date.now() });
     emailToIdMap.set(record.email, record._id);
 
-    const list = await readLocal();
-    const existingIdx = list.findIndex((u) => normalise(u.email) === record.email);
-    if (existingIdx !== -1) {
-      list[existingIdx] = { ...list[existingIdx], ...record };
-    } else {
-      list.push(record);
-    }
-    await writeLocal(list).catch(() => {});
-
     const db = await getDb().catch(() => null);
     if (db) {
       try {
@@ -337,10 +228,23 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
           { $set: record },
           { upsert: true }
         );
+        return record;
       } catch (dbErr) {
         console.warn('[auth] MongoDB user upsert warning:', dbErr.message);
+        if (isMongoConfigured()) throw dbErr;
       }
+    } else if (isMongoConfigured()) {
+      throw new Error('MongoDB unavailable; cannot create user.');
     }
+
+    const list = await readLocal();
+    const existingIdx = list.findIndex((u) => normalise(u.email) === record.email);
+    if (existingIdx !== -1) {
+      list[existingIdx] = { ...list[existingIdx], ...record };
+    } else {
+      list.push(record);
+    }
+    await writeLocal(list).catch(() => {});
     return record;
   }
 
@@ -362,12 +266,16 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       try {
         await db.collection('users').updateOne(buildUserFilter(rawId), { $set: patch });
         return;
-      } catch {
-        /* retried on the next successful write */
+      } catch (err) {
+        console.warn('[auth] MongoDB patchUser warning:', err.message);
+        if (isMongoConfigured()) return;
       }
+    } else if (isMongoConfigured()) {
+      console.warn('[auth] MongoDB unavailable; skipping ephemeral disk patchUser for', rawId);
+      return;
     }
 
-    // 3. Persist to local disk file
+    // 3. Persist to local disk file (only when MongoDB is not configured)
     try {
       const list = await readLocal();
       const index = list.findIndex((u) => String(u._id) === rawId || String(u.id) === rawId || (u.email && normalise(u.email) === normalise(rawId)));
@@ -380,27 +288,31 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
 
   async function deleteUser(id) {
     userMemoryCache.delete(id);
-    const list = await readLocal();
-    const filtered = list.filter((u) => u._id !== id);
-    await writeLocal(filtered).catch(() => {});
-
     const db = await getDb().catch(() => null);
     if (db) {
       try {
         await db.collection('users').deleteOne({ _id: id });
-      } catch {
-        /* retried or local is enough */
+        return;
+      } catch (err) {
+        console.warn('[auth] MongoDB deleteUser warning:', err.message);
+        if (isMongoConfigured()) throw err;
       }
+    } else if (isMongoConfigured()) {
+      throw new Error('MongoDB unavailable; cannot delete user.');
     }
+
+    const list = await readLocal();
+    const filtered = list.filter((u) => u._id !== id);
+    await writeLocal(filtered).catch(() => {});
   }
 
   async function getAllUsers() {
-    // MongoDB is durable source of truth: remote accounts ALWAYS take precedence over local seed
+    // MongoDB is the sole source of truth when configured (never merge stale local users.json)
     const db = await getDb().catch(() => null);
     if (db) {
       try {
         const remote = await db.collection('users').find({}, { projection: { hash: 0, salt: 0 } }).toArray();
-        if (Array.isArray(remote) && remote.length > 0) {
+        if (Array.isArray(remote)) {
           const map = new Map();
           for (const u of remote) {
             const strId = String(u._id || '');
@@ -408,20 +320,11 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
             userMemoryCache.set(strId, { user: u, time: Date.now() });
             if (u.email) emailToIdMap.set(normalise(u.email), strId);
           }
-          // Only add local user if not present in remote MongoDB
-          const local = await readLocal();
-          for (const u of local) {
-            const strId = String(u._id || '');
-            if (!map.has(strId)) {
-              map.set(strId, u);
-              userMemoryCache.set(strId, { user: u, time: Date.now() });
-              if (u.email) emailToIdMap.set(normalise(u.email), strId);
-            }
-          }
           return [...map.values()];
         }
       } catch {}
     }
+    if (isMongoConfigured()) return [];
     return await readLocal();
   }
 
@@ -440,12 +343,26 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
 
   /* ----------------------------------------------------------- tokens */
   const secret = async () => {
-    const saved = await getState();
-    let value = String(saved.authSecret || '').trim();
-    if (!value) {
-      value = crypto.randomBytes(32).toString('hex');
-      await Promise.resolve(patchState({ authSecret: value })).catch(() => { });
+    const saved = await getState().catch(() => ({}));
+    let value = String(saved?.authSecret || '').trim();
+    if (value) {
+      cachedSecret = value;
+      return value;
     }
+    if (cachedSecret) return cachedSecret;
+    const envSecret = String(env.AUTH_SECRET || process.env.AUTH_SECRET || '').trim();
+    if (envSecret) {
+      cachedSecret = envSecret;
+      return envSecret;
+    }
+    // Only create & persist a new authSecret if MongoDB is actually reachable and missing it.
+    const db = await getDb().catch(() => null);
+    if (!db && isMongoConfigured()) {
+      throw new Error('auth_secret_unavailable');
+    }
+    value = crypto.randomBytes(32).toString('hex');
+    cachedSecret = value;
+    await Promise.resolve(patchState({ authSecret: value })).catch(() => { });
     return value;
   };
 
@@ -515,19 +432,15 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
       const match = /^Bearer\s+(.+)$/i.exec(header);
       const payload = match ? await readToken(match[1]) : null;
       req.tokenPayload = payload;
+      req.authDbUnavailable = false;
       req.user = payload ? await findUserById(payload.sub) : null;
 
-      /* The signature is already verified, so the token itself proves who this
-         is. If the account cannot be read right now (cloud database down), keep
-         the session alive from the token instead of signing the person out. */
+      // Never fabricate a fake user (credits: 5 / tier: free) during a transient DB outage.
       if (payload && !req.user) {
-        req.user = {
-          _id: payload.sub,
-          email: normalise(payload.email),
-          name: '',
-          provider: 'restored',
-          createdAt: null,
-        };
+        const db = await getDb().catch(() => null);
+        if (!db && isMongoConfigured()) {
+          req.authDbUnavailable = true;
+        }
       }
       if (payload && req.user) {
         req.user.admin2fa = Boolean(payload.admin2fa);
@@ -539,6 +452,9 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
   };
 
   const requireUser = (req, res, next) => {
+    if (req.authDbUnavailable) {
+      return res.status(503).json({ error: 'db_unavailable', message: 'Database temporarily unavailable. Please retry in a moment.' });
+    }
     if (!req.user) return res.status(401).json({ error: 'unauthorized', message: 'Please sign in.' });
     next();
   };
@@ -581,6 +497,12 @@ export function createAuth({ dataDir, getState, patchState, env = {} }) {
   });
 
   router.get('/me', async (req, res) => {
+    if (req.authDbUnavailable) {
+      return res.status(503).json({
+        error: 'db_unavailable',
+        message: 'Database temporarily unavailable. Please retry in a moment.',
+      });
+    }
     let out = publicUser(req.user);
     if (out && req.user?.creditOwnerId) {
       const parent = await findUserById(req.user.creditOwnerId).catch(() => null);
