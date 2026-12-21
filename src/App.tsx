@@ -137,8 +137,8 @@ function NavBar() {
                   aria-current={isCurrent ? 'page' : undefined}
                   className={
                     isCurrent
-                      ? 'relative z-10 text-[#F5F0E7] text-sm font-semibold px-3 py-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]'
-                      : 'relative z-10 text-[#F5F0E7]/85 text-sm font-medium px-3 py-1.5 rounded-full hover:bg-white/10 hover:text-[#E7CFA4] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]'
+                      ? 'relative z-10 text-[#00827F] text-sm font-semibold px-3 py-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]'
+                      : 'relative z-10 text-[#00827F]/85 text-sm font-medium px-3 py-1.5 rounded-full hover:bg-white/10 hover:text-[#E7CFA4] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]'
                   }
                 >
                   <span className="text-swap">
@@ -152,7 +152,7 @@ function NavBar() {
           {showStartDesign && (
             <a
               href="/design"
-              className={`btn-fill-swipe text-sm font-semibold px-5 py-1.5 rounded-full ml-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${theme === 'light' ? 'bg-[#F5F0E7] text-[#1A1408]' : 'bg-[var(--text-hi,#F5F2EC)] text-[var(--ink-0,#0C0C0E)]'
+              className={`btn-fill-swipe text-sm font-semibold px-5 py-1.5 rounded-full ml-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${theme === 'light' ? 'bg-[#00827F] text-[#1A1408]' : 'bg-[var(--text-hi,#F5F2EC)] text-[var(--ink-0,#0C0C0E)]'
                 }`}
             >
               Start design
@@ -185,7 +185,7 @@ function NavBar() {
       </nav>
 
       {open && (
-        <div className={`nav-drop fixed top-0 left-0 right-0 z-40 w-full pt-16 pb-6 px-5 shadow-lg md:hidden ${theme === 'light' ? 'bg-[#263B32] text-[#F5F0E7] border-b border-[#C9A468]/30' : 'edge-light bg-[var(--ink-1,#141418)] text-[var(--text-hi,#F5F2EC)] border-b border-white/10'
+        <div className={`nav-drop fixed top-0 left-0 right-0 z-40 w-full pt-16 pb-6 px-5 shadow-lg md:hidden ${theme === 'light' ? 'bg-[#263B32] text-[#00827F] border-b border-[#C9A468]/30' : 'edge-light bg-[var(--ink-1,#141418)] text-[var(--text-hi,#F5F2EC)] border-b border-white/10'
           }`}>
           {visibleNavLinks.map((link) => (
             <a
@@ -765,7 +765,7 @@ function Hero() {
           </a>
           <a
             href="#home-about-background"
-            className="inline-flex items-center justify-center rounded-full border border-white/30 bg-black/45 px-5 py-3 text-sm font-medium text-[#F5F0E7] backdrop-blur-sm transition-colors hover:border-[#C9A468] hover:text-[#E7CFA4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
+            className="inline-flex items-center justify-center rounded-full border border-white/30 bg-black/45 px-5 py-3 text-sm font-medium text-[#00827F] backdrop-blur-sm transition-colors hover:border-[#C9A468] hover:text-[#E7CFA4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
           >
             About
           </a>
@@ -859,7 +859,7 @@ export default function App() {
           <section
             id="home-about-background"
             className={`border-t px-6 py-16 sm:py-20 ${theme === 'light'
-              ? 'border-[#C9A468]/25 bg-[#66564B] text-[#F5F0E7]'
+              ? 'border-[#C9A468]/25 bg-[#66564B] text-[#00827F]'
               : 'border-white/10 bg-[#101214] text-[#F5F2EC]'
               }`}
           >
@@ -886,7 +886,7 @@ export default function App() {
                   </a>
                   <a
                     href="/design"
-                    className="inline-flex items-center justify-center rounded-full border border-white/25 bg-black/25 px-5 py-2.5 text-xs font-semibold text-[#F5F0E7] transition hover:border-[#C9A468]"
+                    className="inline-flex items-center justify-center rounded-full border border-white/25 bg-black/25 px-5 py-2.5 text-xs font-semibold text-[#00827F] transition hover:border-[#C9A468]"
                   >
                     Launch PixelJadu Studio
                   </a>

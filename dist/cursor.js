@@ -9,8 +9,8 @@
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (isTouchOnly || prefersReduced) return;
 
-  var IDLE_SRC = '/assets/idle.webp?v=4';
-  var CLICK_SRC = '/assets/click.webp?v=4';
+  var IDLE_SRC = '/assets/idle.webp?v=5';
+  var CLICK_SRC = '/assets/click.webp?v=5';
   var FALLBACK_SRC = '/assets/idle-fallback.png';
   var CLICK_DURATION_MS = 900;
   var REFRESH_INTERVAL_MS = 30000;
@@ -90,9 +90,18 @@
     applyEnabledState();
   }
 
+  function isUserDisabled() {
+    try {
+      return localStorage.getItem('pixeljadu_user_cursor_mode') === 'normal';
+    } catch {
+      return false;
+    }
+  }
+
   function applyEnabledState() {
     var head = document.head || document.documentElement;
-    if (settings.enabled) {
+    var active = settings.enabled && !isUserDisabled();
+    if (active) {
       if (head && !document.getElementById('bird-cursor-hide-style')) {
         head.appendChild(styleEl);
       }
@@ -109,6 +118,8 @@
       stopLoop();
     }
   }
+
+  window.addEventListener('pixeljadu-cursor-toggle', applyEnabledState);
 
   function fetchSettings() {
     fetch('/api/cursor-settings', { method: 'GET', cache: 'no-store' })
@@ -131,7 +142,7 @@
   }
 
   function renderFrame(now) {
-    if (!settings.enabled) {
+    if (!settings.enabled || isUserDisabled()) {
       rafId = null;
       return;
     }
@@ -139,31 +150,21 @@
     lastTime = now;
 
     if (hasMoved) {
-      var targetX = mouseX;
-      var targetY = mouseY;
-      if (isHoveringInteractive && hoveredEl && hoveredEl.getBoundingClientRect) {
-        var rect = hoveredEl.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0 && rect.width < 360 && rect.height < 140) {
-          var cx = rect.left + rect.width / 2;
-          var cy = rect.top + rect.height / 2;
-          targetX = mouseX + (cx - mouseX) * 0.35;
-          targetY = mouseY + (cy - mouseY) * 0.35;
-        }
-      }
-      var dx = targetX - curX;
-      var dy = targetY - curY;
+      var dx = mouseX - curX;
+      var dy = mouseY - curY;
       // Frame-rate-independent smoothing (zero trailing lag on 60Hz/120Hz/144Hz)
       var alpha = 1 - Math.pow(1 - settings.followSpeed, dt * 60);
       if (Math.abs(dx) < 0.25 && Math.abs(dy) < 0.25) {
-        curX = targetX;
-        curY = targetY;
+        curX = mouseX;
+        curY = mouseY;
       } else {
         curX += dx * alpha;
         curY += dy * alpha;
       }
 
       var tilt = Math.max(-20, Math.min(20, dx * 0.35));
-      var scale = isHoveringInteractive ? 1.25 : 1;
+      // Shrink smoothly over buttons/links so button text stays visible and clicks land accurately
+      var scale = isHoveringInteractive ? 0.55 : 1;
       var half = settings.cursorSize / 2;
       wrapper.style.transform =
         'translate3d(' +
@@ -202,7 +203,7 @@
         curX = mouseX;
         curY = mouseY;
         hasMoved = true;
-        if (settings.enabled) wrapper.style.display = 'block';
+        if (settings.enabled && !isUserDisabled()) wrapper.style.display = 'block';
       }
       var target = e.target;
       hoveredEl = target && target.closest ? target.closest(HOVER_SELECTOR) : null;
@@ -216,13 +217,13 @@
   });
 
   document.addEventListener('mouseenter', function () {
-    if (hasMoved && settings.enabled) wrapper.style.display = 'block';
+    if (hasMoved && settings.enabled && !isUserDisabled()) wrapper.style.display = 'block';
   });
 
   window.addEventListener(
     'mousedown',
     function () {
-      if (!settings.enabled) return;
+      if (!settings.enabled || isUserDisabled()) return;
       if (clickTimer) {
         window.clearTimeout(clickTimer);
         clickTimer = null;

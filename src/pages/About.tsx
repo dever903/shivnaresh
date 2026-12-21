@@ -84,7 +84,7 @@ export default function About() {
   }, []);
 
   return (
-    <div className={`min-h-screen overflow-x-clip ${isLight ? 'bg-[#756357] text-[#F5F0E7]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'}`}>
+    <div className={`min-h-screen overflow-x-clip ${isLight ? 'bg-[#756357] text-[#00827F]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'}`}>
       {/* Navigation Header */}
       <header className={`sticky top-0 z-50 border-b transition-all duration-200 ${
         isLight
@@ -102,7 +102,7 @@ export default function About() {
               alt="PixelJadu"
               className="h-8 w-8 shrink-0 rounded-lg bg-white p-0.5 object-contain shadow-sm"
             />
-            <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-[#F5F0E7]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
+            <span className={`truncate text-sm font-semibold tracking-wider ${isLight ? 'text-[#00827F]' : 'text-[var(--text-hi,#F5F2EC)]'}`}>
               PixelJadu
             </span>
             <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium border ${
@@ -116,7 +116,7 @@ export default function About() {
             <button
               type="button"
               onClick={toggleTheme}
-              className={`key-press rounded-lg border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight ? 'border-[#C9A468]/30 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4A3E36]' : 'border-white/10 bg-white/5 text-white/70 hover:text-white'}`}
+              className={`key-press rounded-lg border p-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${isLight ? 'border-[#C9A468]/30 bg-[#5E4F45] text-[#00827F] hover:bg-[#4A3E36]' : 'border-white/10 bg-white/5 text-white/70 hover:text-white'}`}
               title="Toggle theme"
             >
               {isLight ? <Moon size={15} /> : <Sun size={15} />}
@@ -142,13 +142,13 @@ export default function About() {
           <h1 className="text-3xl font-medium tracking-tight sm:text-4xl">
             About the Developer & the Studio
           </h1>
-          <p className={`mx-auto max-w-2xl text-xs sm:text-sm leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
+          <p className={`mx-auto max-w-2xl text-xs sm:text-sm leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'opacity-75'}`}>
             PixelJadu AI Studio was built to streamline athletic apparel previews through realistic fitting, multi-angle poses, and bespoke team kit production.
           </p>
         </div>
 
         {/* Developer Profile Card */}
-        <div className={`stagger-item mt-12 overflow-hidden rounded-2xl border transition-colors shadow-sm ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+        <div className={`stagger-item mt-12 overflow-hidden rounded-2xl border transition-colors shadow-sm ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#00827F]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
           <div className="grid md:grid-cols-3 gap-8 p-6 sm:p-10 items-center">
             {/* Developer Image */}
             <div className="flex flex-col items-center text-center">
@@ -178,27 +178,27 @@ export default function About() {
                 <p className={`text-xs font-medium mt-0.5 ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
                   {profile.degree} &middot; {profile.year}
                 </p>
-                <div className={`flex items-center gap-1.5 text-xs mt-1 font-normal ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
+                <div className={`flex items-center gap-1.5 text-xs mt-1 font-normal ${isLight ? 'text-[#00827F]/75' : 'opacity-75'}`}>
                   <GraduationCap size={14} className={`shrink-0 ${isLight ? 'text-[#E7CFA4]' : 'text-gray-500'}`} />
                   <span>{profile.college}</span>
                 </div>
               </div>
 
-              <p className={`text-xs leading-relaxed pt-2 border-t ${isLight ? 'text-[#F5F0E7]/85 border-[#C9A468]/20' : 'opacity-80 border-white/10'}`}>
+              <p className={`text-xs leading-relaxed pt-2 border-t ${isLight ? 'text-[#00827F]/85 border-[#C9A468]/20' : 'opacity-80 border-white/10'}`}>
                 {profile.bio}
               </p>
 
               {/* Verified Contact Details Grid */}
               <div className="grid sm:grid-cols-2 gap-3 pt-2">
-                <div className={`rounded-xl border p-3 text-xs min-w-0 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-2,#1C1C22)] border-white/10'}`}>
-                  <p className={`text-[11px] font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'text-gray-500'}`}>Direct email</p>
+                <div className={`rounded-xl border p-3 text-xs min-w-0 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#00827F]' : 'edge-light bg-[var(--ink-2,#1C1C22)] border-white/10'}`}>
+                  <p className={`text-[11px] font-medium ${isLight ? 'text-[#00827F]/75' : 'text-gray-500'}`}>Direct email</p>
                   <a href={`mailto:${profile.email}`} data-cursor="OPEN"className={`link-border-draw font-medium truncate block mt-0.5 ${isLight ? 'text-[#E7CFA4]' : 'text-[var(--accent,#C9A468)]'}`}>
                     {profile.email}
                   </a>
                 </div>
 
-                <div className={`rounded-xl border p-3 text-xs min-w-0 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-2,#1C1C22)] border-white/10'}`}>
-                  <p className={`text-[11px] font-medium ${isLight ? 'text-[#F5F0E7]/75' : 'text-gray-500'}`}>Direct phone</p>
+                <div className={`rounded-xl border p-3 text-xs min-w-0 ${isLight ? 'bg-[#263B32] border-[#C9A468]/30 text-[#00827F]' : 'edge-light bg-[var(--ink-2,#1C1C22)] border-white/10'}`}>
+                  <p className={`text-[11px] font-medium ${isLight ? 'text-[#00827F]/75' : 'text-gray-500'}`}>Direct phone</p>
                   <a href={`tel:${profile.mobile}`} data-cursor="OPEN"className="link-border-draw font-medium text-emerald-400 block mt-0.5">
                     +91 {profile.mobile}
                   </a>
@@ -219,7 +219,7 @@ export default function About() {
                   href="/contact"
                   data-cursor="OPEN"
                   className={`key-press link-border-draw inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
-                    isLight ? 'border-[#C9A468]/30 text-[#F5F0E7] hover:bg-[#4A3E36]' : 'border-white/20'
+                    isLight ? 'border-[#C9A468]/30 text-[#00827F] hover:bg-[#4A3E36]' : 'border-white/20'
                   }`}
                 >
                   Contact desk &rarr;
@@ -231,32 +231,32 @@ export default function About() {
 
         {/* Brand Story Section */}
         <div className="mt-14 grid gap-6 md:grid-cols-3">
-          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#00827F]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isLight ? 'bg-[#263B32] text-[#ff8a8e]' : 'bg-red-500/10 text-[#e5373f]'}`}>
               <Activity size={16} />
             </div>
             <h3 className="text-sm font-semibold">Athletic garment fit</h3>
-            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
+            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'opacity-75'}`}>
               Engineered to preserve the fabric drape, seam alignment, and contours of technical activewear and team jerseys on athletic body models.
             </p>
           </div>
 
-          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#00827F]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isLight ? 'bg-[#263B32] text-blue-300' : 'bg-blue-500/10 text-blue-500'}`}>
               <Layers size={16} />
             </div>
             <h3 className="text-sm font-semibold">5-Pose multi-angle sequence</h3>
-            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
+            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'opacity-75'}`}>
               Generate full front view, side profile, rear view, and action angles to preview complete uniform sets before production.
             </p>
           </div>
 
-          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#F5F0E7]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
+          <div className={`stagger-item rounded-2xl border p-5 space-y-2.5 ${isLight ? 'bg-[#5E4F45] border-[#C9A468]/30 text-[#00827F]' : 'edge-light bg-[var(--ink-1,#141418)] border-white/10'}`}>
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isLight ? 'bg-[#263B32] text-emerald-300' : 'bg-emerald-500/10 text-emerald-600'}`}>
               <CheckCircle size={16} />
             </div>
             <h3 className="text-sm font-semibold">Master tailor verification</h3>
-            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'opacity-75'}`}>
+            <p className={`text-xs leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'opacity-75'}`}>
               Bespoke orders are reviewed and processed directly with our master tailors within a 24 to 48-hour delivery window.
             </p>
           </div>

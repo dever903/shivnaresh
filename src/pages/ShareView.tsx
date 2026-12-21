@@ -183,7 +183,7 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
     <div
       className={`min-h-screen flex flex-col transition-colors ${
         isLight
-          ? 'bg-[#756357] text-[#F5F0E7]'
+          ? 'bg-[#756357] text-[#00827F]'
           : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'
       }`}
     >
@@ -223,7 +223,7 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
                 onClick={handleCopyLink}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
                   isLight
-                    ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#F5F0E7] hover:bg-[#4A3E36]'
+                    ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#00827F] hover:bg-[#4A3E36]'
                     : 'border-white/15 bg-white/5 text-white/90 hover:bg-white/10'
                 }`}
               >

@@ -1866,7 +1866,7 @@ export default function ColorSwapStudio({
               if (activeImage) handleOpenInPaintStudio(resolveImageUrl(activeImage.url), activeImage.title);
             }}
             className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${isLight
-              ? 'border-[#C9A468] bg-[#1E3028] text-[#F5F0E7] font-bold shadow-sm'
+              ? 'border-[#C9A468] bg-[#1E3028] text-[#00827F] font-bold shadow-sm'
               : 'border-[#2563EB] bg-[#2563EB] text-white font-bold shadow-md'
               }`}
           >

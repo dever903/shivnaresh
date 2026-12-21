@@ -54,7 +54,7 @@ html.light {
   --ink-3: #182720;
   --line-1: rgba(201, 164, 104, 0.22);
   --line-2: rgba(201, 164, 104, 0.45);
-  --text-hi: #F5F0E7;
+  --text-hi: #00827F;
   --text-mid: #D5CFC4;
   --text-low: #927447;
   --text-heading: #252824;
@@ -76,20 +76,20 @@ html.light {
   --shadow-glow: 0 0 28px -4px rgba(201, 164, 104, 0.34);
 }
 
-/* Light theme: dark forest background (#756357) text -> #F5F0E7 / #D5CFC4 */
+/* Light theme: dark forest background (#756357) text -> #00827F / #D5CFC4 */
 html.light .bg-\[\#756357\] {
-  color: #F5F0E7;
+  color: #00827F;
 }
 
 html.light .bg-\[\#756357\] :is(h1, h2, h3, h4, .text-gray-900, .text-gray-800, .text-gray-700, .text-slate-900, .text-slate-800, .text-slate-700) {
-  color: #F5F0E7 !important;
+  color: #00827F !important;
 }
 
 html.light .bg-\[\#756357\] :is(p, .text-gray-600, .text-gray-500, .text-slate-600, .text-slate-500) {
   color: #E2DDD4 !important;
 }
 
-/* Light theme: convert ALL white / light-gray / mint surface areas across the site to #263B32 with #F5F0E7 text */
+/* Light theme: convert ALL white / light-gray / mint surface areas across the site to #263B32 with #00827F text */
 html.light .bg-white,
 html.light [class*='bg-white/'],
 html.light .bg-gray-50,
@@ -104,7 +104,7 @@ html.light [class*='bg-slate-100/'],
 html.light .bg-emerald-50,
 html.light [class*='bg-emerald-50/'] {
   background-color: #263B32 !important;
-  color: #F5F0E7 !important;
+  color: #00827F !important;
   border-color: rgba(231, 207, 164, 0.35) !important;
 }
 
@@ -113,7 +113,7 @@ html.light [class*='bg-white/'] :is(h1, h2, h3, h4),
 html.light [class*='bg-gray-'] :is(h1, h2, h3, h4),
 html.light [class*='bg-slate-'] :is(h1, h2, h3, h4),
 html.light [class*='bg-emerald-50'] :is(h1, h2, h3, h4) {
-  color: #F5F0E7 !important;
+  color: #00827F !important;
 }
 
 html.light .bg-white :is(.text-gray-900, .text-gray-800, .text-gray-700, .text-slate-900, .text-slate-800, .text-slate-700, .text-black, .text-emerald-900, .text-emerald-800, .text-emerald-700, .text-emerald-600),
@@ -121,7 +121,7 @@ html.light [class*='bg-white/'] :is(.text-gray-900, .text-gray-800, .text-gray-7
 html.light [class*='bg-gray-'] :is(.text-gray-900, .text-gray-800, .text-gray-700, .text-slate-900, .text-slate-800, .text-slate-700, .text-black),
 html.light [class*='bg-slate-'] :is(.text-gray-900, .text-gray-800, .text-gray-700, .text-slate-900, .text-slate-800, .text-slate-700, .text-black),
 html.light [class*='bg-emerald-50'] :is(.text-emerald-900, .text-emerald-800, .text-emerald-700, .text-emerald-600, .text-emerald-500) {
-  color: #F5F0E7 !important;
+  color: #00827F !important;
 }
 
 html.light .bg-white :is(.text-gray-500, .text-gray-600, .text-slate-500, .text-slate-600),

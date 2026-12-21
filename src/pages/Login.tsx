@@ -24,7 +24,7 @@ function PasswordInput({
 }) {
   const [visible, setVisible] = useState(false);
   const inputClass = isLight
-    ? 'mt-2 w-full rounded-xl border border-[#C9A468]/30 bg-[#263B32] px-3.5 py-3 pr-11 text-sm text-[#F5F0E7] placeholder:text-[#F5F0E7]/50 focus:border-[#C9A468] focus:outline-none focus:ring-0 shadow-sm'
+    ? 'mt-2 w-full rounded-xl border border-[#C9A468]/30 bg-[#263B32] px-3.5 py-3 pr-11 text-sm text-[#00827F] placeholder:text-[#00827F]/50 focus:border-[#C9A468] focus:outline-none focus:ring-0 shadow-sm'
     : FIELD;
 
   return (
@@ -45,7 +45,7 @@ function PasswordInput({
         aria-label={visible ? 'Hide password' : 'Show password'}
         aria-pressed={visible}
         className={`absolute inset-y-0 right-0 mt-2 flex w-11 items-center justify-center transition-colors ${
-          isLight ? 'text-[#F5F0E7]/60 hover:text-[#F5F0E7]' : 'text-white/35 hover:text-white'
+          isLight ? 'text-[#00827F]/60 hover:text-[#00827F]' : 'text-white/35 hover:text-white'
         }`}
       >
         {visible ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -345,12 +345,12 @@ export default function Login() {
   }
 
   const field = isLight
-    ? 'mt-2 w-full rounded-xl border border-[#C9A468]/30 bg-[#263B32] px-3.5 py-3 text-sm text-[#F5F0E7] placeholder:text-[#F5F0E7]/50 focus:border-[#C9A468] focus:outline-none focus:ring-0 shadow-sm'
+    ? 'mt-2 w-full rounded-xl border border-[#C9A468]/30 bg-[#263B32] px-3.5 py-3 text-sm text-[#00827F] placeholder:text-[#00827F]/50 focus:border-[#C9A468] focus:outline-none focus:ring-0 shadow-sm'
     : 'mt-2 w-full rounded-xl border border-white/12 bg-black/50 px-3.5 py-3 text-sm text-white placeholder:text-white/25 focus:border-white/45 focus:outline-none focus:ring-0';
 
   return (
     <div className={`relative min-h-screen overflow-x-clip ${
-      isLight ? 'bg-[#756357] text-[#F5F0E7]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'
+      isLight ? 'bg-[#756357] text-[#00827F]' : 'bg-[var(--ink-0,#0C0C0E)] text-[var(--text-hi,#F5F2EC)]'
     }`}>
       <div
         className="pointer-events-none absolute inset-0 opacity-[0.07]"
@@ -378,7 +378,7 @@ export default function Login() {
       }`}>
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-1.5 sm:gap-2 px-3 py-3.5 sm:px-8 sm:py-4">
           <a href="/" className={`flex items-center gap-1.5 sm:gap-2 shrink-0 rounded-lg text-[10px] sm:text-[11px] font-semibold tracking-[0.14em] sm:tracking-[0.2em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
-            isLight ? 'text-[#F5F0E7] font-bold' : 'text-[var(--text-hi,#F5F2EC)]'
+            isLight ? 'text-[#00827F] font-bold' : 'text-[var(--text-hi,#F5F2EC)]'
           }`}>
             <img
               src="/pixeljadu-logo.png"
@@ -390,7 +390,7 @@ export default function Login() {
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
             <a href="/" className={`rounded-lg px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] uppercase tracking-[0.12em] sm:tracking-[0.2em] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
-              isLight ? 'text-[#F5F0E7]/75 hover:text-[#F5F0E7] font-semibold' : 'text-white/60 hover:text-white'
+              isLight ? 'text-[#00827F]/75 hover:text-[#00827F] font-semibold' : 'text-white/60 hover:text-white'
             }`}>
               <span className="sm:hidden">Home</span>
               <span className="hidden sm:inline">Back to home</span>
@@ -400,23 +400,23 @@ export default function Login() {
       </header>
 
       <main className="relative z-10 mx-auto flex max-w-md flex-col px-4 pb-16 pt-6 sm:px-0 sm:pt-10">
-        <div className={`stagger-item ${isLight ? 'rounded-2xl border border-[#C9A468]/30 bg-[#5E4F45] p-6 sm:p-8 shadow-2xl text-[#F5F0E7]' : 'edge-light rounded-2xl border border-white/10 bg-[var(--ink-1,#141418)]/95 p-6 sm:p-8 shadow-2xl backdrop-blur-md text-[var(--text-hi,#F5F2EC)]'}`}>
+        <div className={`stagger-item ${isLight ? 'rounded-2xl border border-[#C9A468]/30 bg-[#5E4F45] p-6 sm:p-8 shadow-2xl text-[#00827F]' : 'edge-light rounded-2xl border border-white/10 bg-[var(--ink-1,#141418)]/95 p-6 sm:p-8 shadow-2xl backdrop-blur-md text-[var(--text-hi,#F5F2EC)]'}`}>
           {step === 'password' ? (
             <>
               <h1 className="text-2xl font-semibold tracking-[-0.02em]">Create a password</h1>
-              <p className={`mt-1.5 text-sm leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/45'}`}>
+              <p className={`mt-1.5 text-sm leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/45'}`}>
                 You signed in with {account?.provider === 'google' ? 'Google' : 'email'}, so this account has no password
                 yet. Set one now and next time you can open it with just your email and password.
               </p>
               <p className={`mt-3 rounded-xl border px-3 py-2 text-[12px] ${
-                isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7]' : 'border-white/10 bg-white/[0.03] text-white/55'
+                isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#00827F]' : 'border-white/10 bg-white/[0.03] text-white/55'
               }`}>
                 {account?.email}
               </p>
 
               <form onSubmit={(e) => void savePassword(e)} className="mt-5 space-y-4">
                 <label className="block">
-                  <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#F5F0E7]/75 font-semibold' : 'text-white/40'}`}>New password</span>
+                  <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#00827F]/75 font-semibold' : 'text-white/40'}`}>New password</span>
                   <PasswordInput
                     value={newPassword}
                     onChange={setNewPassword}
@@ -448,7 +448,7 @@ export default function Login() {
                 type="button"
                 onClick={() => window.location.replace(next)}
                 className={`mt-4 text-center text-[11px] uppercase tracking-[0.16em] transition-colors ${
-                  isLight ? 'text-[#F5F0E7]/75 hover:text-[#F5F0E7] font-medium' : 'text-white/35 hover:text-white/70'
+                  isLight ? 'text-[#00827F]/75 hover:text-[#00827F] font-medium' : 'text-white/35 hover:text-white/70'
                 }`}
               >
                 Skip for now — keep using Google
@@ -459,7 +459,7 @@ export default function Login() {
               <h1 className="text-2xl font-semibold tracking-[-0.02em]">
                 {mode === 'signin' ? 'Sign in' : 'Create your account'}
               </h1>
-              <p className={`mt-1.5 text-sm ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/45'}`}>
+              <p className={`mt-1.5 text-sm ${isLight ? 'text-[#00827F]/75' : 'text-white/45'}`}>
                 {mode === 'signin'
                   ? 'Your designs, renders and collections — in one place.'
                   : 'Save every kit you design, then come back to it any time.'}
@@ -481,10 +481,10 @@ export default function Login() {
                       'key-press flex-1 rounded-full px-4 py-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5373f] '+
                       (mode === id
                         ? isLight
-                          ? 'bg-[#5E4F45] text-[#F5F0E7] font-bold shadow-sm'
+                          ? 'bg-[#5E4F45] text-[#00827F] font-bold shadow-sm'
                           : 'bg-white text-gray-900 font-semibold shadow-sm'
                         : isLight
-                        ? 'text-[#F5F0E7]/75 hover:text-[#F5F0E7] font-medium'
+                        ? 'text-[#00827F]/75 hover:text-[#00827F] font-medium'
                         : 'text-white/60 hover:text-white')
                     }
                   >
@@ -497,7 +497,7 @@ export default function Login() {
                 {mode === 'signup' && (
                   <>
                     <label className="block">
-                      <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#F5F0E7]/75 font-semibold' : 'text-white/40'}`}>Full Name</span>
+                      <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#00827F]/75 font-semibold' : 'text-white/40'}`}>Full Name</span>
                       <input
                         required
                         value={name}
@@ -508,7 +508,7 @@ export default function Login() {
                       />
                     </label>
                     <label className="block">
-                      <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#F5F0E7]/75 font-semibold' : 'text-white/40'}`}>Phone Number (Optional)</span>
+                      <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#00827F]/75 font-semibold' : 'text-white/40'}`}>Phone Number (Optional)</span>
                       <input
                         type="tel"
                         value={phone}
@@ -522,7 +522,7 @@ export default function Login() {
                 )}
 
                 <label className="block">
-                  <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#F5F0E7]/75 font-semibold' : 'text-white/40'}`}>Email</span>
+                  <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#00827F]/75 font-semibold' : 'text-white/40'}`}>Email</span>
                   <input
                     type="email"
                     required
@@ -536,7 +536,7 @@ export default function Login() {
 
                 <label className="block">
                   <div className="flex items-center justify-between">
-                    <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#F5F0E7]/75 font-semibold' : 'text-white/40'}`}>Password</span>
+                    <span className={`text-[10px] uppercase tracking-[0.18em] ${isLight ? 'text-[#00827F]/75 font-semibold' : 'text-white/40'}`}>Password</span>
                     {mode === 'signin' && (
                       <button
                         type="button"
@@ -548,7 +548,7 @@ export default function Login() {
                           setShowForgotModal(true);
                         }}
                         className={`link-border-draw text-[11px] font-semibold transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
-                          isLight ? 'text-[#E7CFA4] hover:text-[#F5F0E7]' : 'text-[var(--accent,#C9A468)] hover:opacity-80'
+                          isLight ? 'text-[#E7CFA4] hover:text-[#00827F]' : 'text-[var(--accent,#C9A468)] hover:opacity-80'
                         }`}
                       >
                         Forgot password?
@@ -583,7 +583,7 @@ export default function Login() {
               </form>
 
               <div className={`my-6 flex items-center gap-3 text-[10px] uppercase tracking-[0.18em] ${
-                isLight ? 'text-[#F5F0E7]/75' : 'text-white/25'
+                isLight ? 'text-[#00827F]/75' : 'text-white/25'
               }`}>
                 <span className={`h-px flex-1 ${isLight ? 'bg-[#C9A468]/30' : 'bg-white/10'}`} />
                 or
@@ -594,7 +594,7 @@ export default function Login() {
                 href={getApiUrl(`/api/auth/google/start?next=${encodeURIComponent(next)}&origin=${encodeURIComponent(typeof window !== 'undefined' ? window.location.origin : '')}`)}
                 className={`flex w-full items-center justify-center gap-3 rounded-full border px-6 py-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${
                   isLight
-                    ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7] hover:bg-[#4A3E36] shadow-sm'
+                    ? 'border-[#C9A468]/30 bg-[#263B32] text-[#00827F] hover:bg-[#4A3E36] shadow-sm'
                     : 'border-white/15 bg-white/[0.03] text-white hover:border-white/35 hover:bg-white/[0.07]'
                 }`}
               >
@@ -619,12 +619,12 @@ export default function Login() {
                 Continue with Google
               </a>
               {googleReady === false && (
-                <p className={`mt-2 text-center text-[11px] leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/35'}`}>
+                <p className={`mt-2 text-center text-[11px] leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/35'}`}>
                   Add a Google client ID and secret in Admin to switch this on.
                 </p>
               )}
 
-              <p className={`mt-8 text-[11px] leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/30'}`}>
+              <p className={`mt-8 text-[11px] leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/30'}`}>
                 By continuing you agree to us storing your account and saved designs. Your password is hashed — we never
                 see it.
               </p>
@@ -637,13 +637,13 @@ export default function Login() {
       {showForgotModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
           <div className={`modal-scale-in relative w-full max-w-md rounded-2xl border p-7 shadow-2xl transition-all ${
-            isLight ? 'border-[#C9A468]/30 bg-[#5E4F45] text-[#F5F0E7] shadow-2xl' : 'border-white/15 bg-[#0f0f13] text-white'
+            isLight ? 'border-[#C9A468]/30 bg-[#5E4F45] text-[#00827F] shadow-2xl' : 'border-white/15 bg-[#0f0f13] text-white'
           }`}>
             <button
               onClick={() => setShowForgotModal(false)}
               aria-label="Close forgot password modal"
               className={`absolute top-5 right-5 p-2 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e5373f] ${
-                isLight ? 'text-[#F5F0E7]/75 hover:text-[#F5F0E7] hover:bg-white/10' : 'text-white/40 hover:text-white hover:bg-white/10'
+                isLight ? 'text-[#00827F]/75 hover:text-[#00827F] hover:bg-white/10' : 'text-white/40 hover:text-white hover:bg-white/10'
               }`}
             >
               <X size={18} />
@@ -655,13 +655,13 @@ export default function Login() {
                   <Mail size={22} />
                 </div>
                 <h3 className="text-xl font-bold tracking-tight">Forgot Password</h3>
-                <p className={`mt-1 text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/50'}`}>
+                <p className={`mt-1 text-xs leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/50'}`}>
                   Enter your registered email address. We will dispatch a secure 6-digit OTP code to verify your identity.
                 </p>
 
                 <form onSubmit={handleSendOtp} className="mt-5 space-y-4">
                   <div>
-                    <label className={`text-[10px] uppercase font-bold tracking-[0.16em] ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/40'}`}>Email Address</label>
+                    <label className={`text-[10px] uppercase font-bold tracking-[0.16em] ${isLight ? 'text-[#00827F]/75' : 'text-white/40'}`}>Email Address</label>
                     <input
                       type="email"
                       required
@@ -686,8 +686,8 @@ export default function Login() {
                     </p>
                   )}
 
-                  <p className={`text-[11px] text-center leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/45'}`}>
-                    Not in primary inbox? Please check your <b className={isLight ? 'text-[#F5F0E7]' : 'text-white/80'}>Spam</b> or <b className={isLight ? 'text-[#F5F0E7]' : 'text-white/80'}>Promotions</b> folder.
+                  <p className={`text-[11px] text-center leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/45'}`}>
+                    Not in primary inbox? Please check your <b className={isLight ? 'text-[#00827F]' : 'text-white/80'}>Spam</b> or <b className={isLight ? 'text-[#00827F]' : 'text-white/80'}>Promotions</b> folder.
                   </p>
 
                   <button
@@ -709,14 +709,14 @@ export default function Login() {
                   <KeyRound size={22} />
                 </div>
                 <h3 className="text-xl font-bold tracking-tight">Enter Verification Code</h3>
-                <p className={`mt-1 text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/50'}`}>
-                  We sent a 6-digit OTP to <span className={`font-semibold ${isLight ? 'text-[#F5F0E7]' : 'text-white'}`}>{forgotEmail}</span>.
+                <p className={`mt-1 text-xs leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/50'}`}>
+                  We sent a 6-digit OTP to <span className={`font-semibold ${isLight ? 'text-[#00827F]' : 'text-white'}`}>{forgotEmail}</span>.
                 </p>
 
                 <div className={`mt-3 flex items-center justify-between px-3.5 py-2.5 rounded-xl border ${
                   isLight ? 'border-[#C9A468]/30 bg-[#263B32]' : 'border-white/10 bg-white/[0.03]'
                 }`}>
-                  <span className={`text-[11px] ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/55'}`}>Expires strictly in:</span>
+                  <span className={`text-[11px] ${isLight ? 'text-[#00827F]/75' : 'text-white/55'}`}>Expires strictly in:</span>
                   <span className={`font-mono text-xs font-bold ${otpSecondsLeft < 30 ? 'text-[#ff5252]' : 'text-emerald-400'}`}>
                     ⏱️ {Math.floor(otpSecondsLeft / 60)}:{(otpSecondsLeft % 60).toString().padStart(2, '0')}
                   </span>
@@ -724,7 +724,7 @@ export default function Login() {
 
                 <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
                   <div>
-                    <label className={`text-[10px] uppercase font-bold tracking-[0.16em] ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/40'}`}>6-Digit OTP Code</label>
+                    <label className={`text-[10px] uppercase font-bold tracking-[0.16em] ${isLight ? 'text-[#00827F]/75' : 'text-white/40'}`}>6-Digit OTP Code</label>
                     <input
                       type="text"
                       maxLength={6}
@@ -733,7 +733,7 @@ export default function Login() {
                       onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, ''))}
                       placeholder="••••••"
                       className={`mt-2 w-full text-center tracking-[0.5em] text-2xl font-mono rounded-xl border px-4 py-3.5 focus:border-[#ff5252] focus:outline-none ${
-                        isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#F5F0E7] placeholder:text-[#F5F0E7]/50' : 'border-white/15 bg-black/60 text-white'
+                        isLight ? 'border-[#C9A468]/30 bg-[#263B32] text-[#00827F] placeholder:text-[#00827F]/50' : 'border-white/15 bg-black/60 text-white'
                       }`}
                     />
                   </div>
@@ -752,8 +752,8 @@ export default function Login() {
                     </p>
                   )}
 
-                  <p className={`text-[11px] text-center leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/45'}`}>
-                    Not in primary inbox? Please check your <b className={isLight ? 'text-[#F5F0E7]' : 'text-white/80'}>Spam</b> or <b className={isLight ? 'text-[#F5F0E7]' : 'text-white/80'}>Promotions</b> folder.
+                  <p className={`text-[11px] text-center leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/45'}`}>
+                    Not in primary inbox? Please check your <b className={isLight ? 'text-[#00827F]' : 'text-white/80'}>Spam</b> or <b className={isLight ? 'text-[#00827F]' : 'text-white/80'}>Promotions</b> folder.
                   </p>
 
                   <button
@@ -771,7 +771,7 @@ export default function Login() {
                       type="button"
                       onClick={() => setForgotStep('email')}
                       className={`inline-flex items-center gap-1.5 text-xs transition-colors ${
-                        isLight ? 'text-[#F5F0E7]/75 hover:text-[#F5F0E7]' : 'text-white/40 hover:text-white'
+                        isLight ? 'text-[#00827F]/75 hover:text-[#00827F]' : 'text-white/40 hover:text-white'
                       }`}
                     >
                       <ArrowLeft size={13} /> Change Email
@@ -797,13 +797,13 @@ export default function Login() {
                   <ShieldCheck size={22} />
                 </div>
                 <h3 className="text-xl font-bold tracking-tight">Create New Password</h3>
-                <p className={`mt-1 text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/50'}`}>
+                <p className={`mt-1 text-xs leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/50'}`}>
                   Identity verified. Enter a secure new password (at least 8 characters) for your account.
                 </p>
 
                 <form onSubmit={handleResetPassword} className="mt-5 space-y-4">
                   <div>
-                    <label className={`text-[10px] uppercase font-bold tracking-[0.16em] ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/40'}`}>New Password</label>
+                    <label className={`text-[10px] uppercase font-bold tracking-[0.16em] ${isLight ? 'text-[#00827F]/75' : 'text-white/40'}`}>New Password</label>
                     <PasswordInput
                       value={forgotNewPassword}
                       onChange={setForgotNewPassword}
@@ -815,7 +815,7 @@ export default function Login() {
                   </div>
 
                   <div>
-                    <label className={`text-[10px] uppercase font-bold tracking-[0.16em] ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/40'}`}>Confirm Password</label>
+                    <label className={`text-[10px] uppercase font-bold tracking-[0.16em] ${isLight ? 'text-[#00827F]/75' : 'text-white/40'}`}>Confirm Password</label>
                     <PasswordInput
                       value={forgotConfirmPassword}
                       onChange={setForgotConfirmPassword}
@@ -840,8 +840,8 @@ export default function Login() {
                     </p>
                   )}
 
-                  <p className={`text-[11px] text-center leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/45'}`}>
-                    Not in primary inbox? Please check your <b className={isLight ? 'text-[#F5F0E7]' : 'text-white/80'}>Spam</b> or <b className={isLight ? 'text-[#F5F0E7]' : 'text-white/80'}>Promotions</b> folder.
+                  <p className={`text-[11px] text-center leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/45'}`}>
+                    Not in primary inbox? Please check your <b className={isLight ? 'text-[#00827F]' : 'text-white/80'}>Spam</b> or <b className={isLight ? 'text-[#00827F]' : 'text-white/80'}>Promotions</b> folder.
                   </p>
 
                   <button
@@ -861,7 +861,7 @@ export default function Login() {
                   <ShieldCheck size={32} />
                 </div>
                 <h3 className="text-xl font-bold">Password Reset Complete!</h3>
-                <p className={`mt-2 text-xs leading-relaxed ${isLight ? 'text-[#F5F0E7]/75' : 'text-white/60'}`}>
+                <p className={`mt-2 text-xs leading-relaxed ${isLight ? 'text-[#00827F]/75' : 'text-white/60'}`}>
                   Your password has been securely updated. You can now log into your account with your new credentials.
                 </p>
                 <button
