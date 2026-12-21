@@ -585,25 +585,34 @@ export function getThumbnailUrl(url: string | null | undefined, width = 900): st
   return resolved.replace('/image/upload/', `/image/upload/f_auto,q_auto:best,w_${safeWidth},c_limit/`);
 }
 
+let renderFallbackUntil = 0;
+
 async function request<T>(url: string, init?: RequestInit, retries = 4): Promise<T> {
   const headers = new Headers(init?.headers);
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
 
-  const targetUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const cleanRelUrl = url.startsWith('/') ? url : `/${url}`;
+  const isCrossOriginApi = Boolean(API_BASE) && !url.startsWith('http') && cleanRelUrl.startsWith('/api');
+  const isLocalHost = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+  const sameOriginFallback = isCrossOriginApi && !isLocalHost ? cleanRelUrl : '';
+
+  const primaryUrl = url.startsWith('http') ? url : getApiUrl(url);
+  let activeUrl = sameOriginFallback && Date.now() < renderFallbackUntil ? sameOriginFallback : primaryUrl;
+
   const method = (init?.method || 'GET').toUpperCase();
   const isHeavyEndpoint = url.includes('/generate') || url.includes('/generations') || url.includes('/upload') || url.includes('/job');
   const timeoutMs = isHeavyEndpoint ? 90000 : 35000;
-  // Never auto-retry non-idempotent mutations (POST/PUT/PATCH/DELETE), except idempotent auth login during Render wake-up
+  // Never auto-retry non-idempotent mutations on the same host, except idempotent auth or seamless same-origin fallback
   const isRetryableAuth = url.includes('/api/auth/login') || url.includes('/api/auth/me');
-  const effectiveRetries = method !== 'GET' && method !== 'HEAD' ? (isRetryableAuth ? 2 : 0) : retries;
+  const effectiveRetries = method !== 'GET' && method !== 'HEAD' ? (isRetryableAuth ? 2 : sameOriginFallback ? 1 : 0) : retries;
 
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= effectiveRetries; attempt++) {
     try {
       const signal = init?.signal || AbortSignal.timeout(timeoutMs);
       const cache = init?.cache ?? (method === 'GET' ? 'no-store' : undefined);
-      const response = await fetch(targetUrl, { ...init, headers, signal, cache });
+      const response = await fetch(activeUrl, { ...init, headers, signal, cache });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status === 429) {
@@ -631,6 +640,14 @@ async function request<T>(url: string, init?: RequestInit, retries = 4): Promise
           throw err;
         }
       }
+      // If cross-origin Render failed due to sleep/network/502-504, switch immediately to same-origin /api/*
+      const isTransientDrop =
+        !(err instanceof ApiError) || err.status === 502 || err.status === 503 || err.status === 504;
+      if (sameOriginFallback && activeUrl !== sameOriginFallback && isTransientDrop) {
+        renderFallbackUntil = Date.now() + 60_000;
+        activeUrl = sameOriginFallback;
+        continue;
+      }
       // Wait and retry with progressive backoff on transient network/429/502/redeploy errors
       if (attempt < effectiveRetries) {
         const delayMs = err?.status === 429 ? 2500 * (attempt + 1) : Math.min(8000, 1500 * (attempt + 1));
@@ -646,7 +663,7 @@ async function request<T>(url: string, init?: RequestInit, retries = 4): Promise
       throw new Error('Studio render request timed out. The server is processing your render — please check My Sets or click Generate again.');
     }
     if (msg.includes('failed to fetch') || lastError.name === 'TypeError') {
-      throw new Error(`Server connection was momentarily interrupted (${targetUrl}). Please try again.`);
+      throw new Error(`Server connection was momentarily interrupted (${activeUrl}). Please try again.`);
     }
     if (lastError instanceof ApiError && lastError.status === 429) {
       throw new Error('Server is temporarily busy (429). Please wait a moment and try again.');
