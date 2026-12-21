@@ -189,7 +189,7 @@ export const DEFAULT_PLANS = {
     maxVideos: 1,
     maxModels: 3,
     photoshoots: 3,
-    photoshootRule: '1 photoshoot = 6 poses',
+    photoshootRule: '1 photoshoot = 5 poses',
     active: true,
     deleted: false,
   },
@@ -203,7 +203,7 @@ export const DEFAULT_PLANS = {
     maxVideos: 2,
     maxModels: 20,
     photoshoots: 20,
-    photoshootRule: '1 photoshoot = 6 poses',
+    photoshootRule: '1 photoshoot = 5 poses',
     active: true,
     deleted: false,
   },
@@ -217,7 +217,7 @@ export const DEFAULT_PLANS = {
     maxVideos: 4,
     maxModels: 60,
     photoshoots: 60,
-    photoshootRule: '1 photoshoot = 6 poses',
+    photoshootRule: '1 photoshoot = 5 poses',
     active: true,
     deleted: false,
   },
@@ -231,7 +231,7 @@ export const DEFAULT_PLANS = {
     maxVideos: 6,
     maxModels: 100,
     photoshoots: 100,
-    photoshootRule: '1 photoshoot = 6 poses',
+    photoshootRule: '1 photoshoot = 5 poses',
     active: true,
     deleted: false,
   },
@@ -2547,10 +2547,7 @@ app.put('/api/admin/plans', requireAdmin, async (req, res) => {
   res.json({ ok: true, message: 'Plan prices updated successfully', plans: mergedPlans });
 });
 
-app.post('/api/admin/test-email', auth.attachUser, auth.requireUser, async (req, res) => {
-  if (!req.user || req.user.email !== 'jaatshab11223315@gmail.com') {
-    return res.status(403).json({ error: 'forbidden', message: 'Master administrator only.' });
-  }
+app.post('/api/admin/test-email', requireAdmin, async (_req, res) => {
   const testOtp = String(Math.floor(100000 + Math.random() * 900000));
   const sendRes = await auth.sendOtpEmail({
     email: 'jaatshab11223315@gmail.com',
@@ -5866,16 +5863,16 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
       }
     }
 
-    /* Model generation limits (Total quota: 1 photoshoot = 6 generations/poses) */
+    /* Model generation limits (Total quota: 1 photoshoot = 5 generations/poses) */
     const rawPhotoshoots = typeof req.user.photoshoots === 'number' && req.user.photoshoots > 0
       ? req.user.photoshoots
       : (typeof req.user.maxModels === 'number' && req.user.maxModels > 0 ? req.user.maxModels : 0);
-    const maxAllowedGenerations = rawPhotoshoots > 0 ? rawPhotoshoots * 6 : 0;
+    const maxAllowedGenerations = rawPhotoshoots > 0 ? rawPhotoshoots * 5 : 0;
     const modelsGenerated = typeof req.user.modelsGenerated === 'number' ? req.user.modelsGenerated : 0;
     if (maxAllowedGenerations > 0 && modelsGenerated >= maxAllowedGenerations) {
       return res.status(403).json({
         error: 'photoshoot_limit_reached',
-        message: `You have reached your allocated photoshoot limit (${Math.floor(modelsGenerated / 6)}/${rawPhotoshoots} photoshoots · ${modelsGenerated}/${maxAllowedGenerations} poses generated). Wrong or imperfect attempts are also counted in the photoshoot limit. Contact administrator to increase your photoshoot quota.`,
+        message: `You have reached your allocated photoshoot limit (${Math.floor(modelsGenerated / 5)}/${rawPhotoshoots} photoshoots · ${modelsGenerated}/${maxAllowedGenerations} poses generated). Wrong or imperfect attempts are also counted in the photoshoot limit. Contact administrator to increase your photoshoot quota.`,
       });
     }
 

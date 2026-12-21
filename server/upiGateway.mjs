@@ -49,7 +49,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
       maxVideos: 1,
       maxModels: 3,
       photoshoots: 3,
-      photoshootRule: '1 photoshoot = 6 poses',
+      photoshootRule: '1 photoshoot = 5 poses',
       features: { hd2k: false, fivePose: false, video: true, customRequests: false },
     },
     ondemand: {
@@ -61,7 +61,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
       maxVideos: 2,
       maxModels: 20,
       photoshoots: 20,
-      photoshootRule: '1 photoshoot = 6 poses',
+      photoshootRule: '1 photoshoot = 5 poses',
       features: { hd2k: false, fivePose: true, video: true, customRequests: false },
     },
     pro: {
@@ -73,7 +73,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
       maxVideos: 4,
       maxModels: 60,
       photoshoots: 60,
-      photoshootRule: '1 photoshoot = 6 poses',
+      photoshootRule: '1 photoshoot = 5 poses',
       features: { hd2k: false, fivePose: true, video: true, customRequests: true },
     },
     ultra: {
@@ -85,7 +85,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
       maxVideos: 6, // 6 videos only
       maxModels: 100,
       photoshoots: 100,
-      photoshootRule: '1 photoshoot = 6 poses',
+      photoshootRule: '1 photoshoot = 5 poses',
       features: { hd2k: true, fivePose: true, video: true, customRequests: true },
     },
   };
@@ -582,7 +582,8 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
     try {
       const { orderNo } = req.params;
       const orders = await readOrders();
-      const orderIndex = orders.findIndex((o) => o.order_no === orderNo || o.client_order_id === orderNo);
+      // Match strictly by unguessable order_no (prevents enumerating predictable client_order_id)
+      const orderIndex = orders.findIndex((o) => o.order_no === orderNo);
 
       if (orderIndex === -1) {
         return res.status(404).json({ success: false, error: 'Order not found.' });
@@ -617,7 +618,8 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
         }
       }
 
-      res.json({ success: true, data: order });
+      const { provider_response, ...publicOrder } = order;
+      res.json({ success: true, data: publicOrder });
     } catch (err) {
       res.status(500).json({ success: false, error: err.message });
     }
@@ -979,8 +981,12 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
       if (typeof body.payeeName === 'string') patch.payeeName = body.payeeName.trim();
       if (typeof body.paytmMid === 'string') patch.paytmMid = body.paytmMid.trim();
       if (typeof body.upiGatewayUrl === 'string') patch.upiGatewayUrl = body.upiGatewayUrl.trim().replace(/\/+$/, '');
-      if (typeof body.upiGatewayApiKey === 'string') patch.upiGatewayApiKey = body.upiGatewayApiKey.trim();
-      if (typeof body.upiGatewayApiSecret === 'string') patch.upiGatewayApiSecret = body.upiGatewayApiSecret.trim();
+      if (typeof body.upiGatewayApiKey === 'string' && body.upiGatewayApiKey.trim() && !body.upiGatewayApiKey.includes('•')) {
+        patch.upiGatewayApiKey = body.upiGatewayApiKey.trim();
+      }
+      if (typeof body.upiGatewayApiSecret === 'string' && body.upiGatewayApiSecret.trim() && !body.upiGatewayApiSecret.includes('•')) {
+        patch.upiGatewayApiSecret = body.upiGatewayApiSecret.trim();
+      }
 
       if (body.plans && typeof body.plans === 'object') {
         const s = await getState();
@@ -1034,16 +1040,18 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
       const rawBody = typeof req.body === 'string' ? req.body : req.body.toString('utf8');
       const signature = String(req.headers['x-gateway-signature'] || '');
 
-      if (secret) {
-        if (!signature) {
-          return res.status(401).json({ error: 'missing_signature' });
-        }
-        const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-        const sigBuf = Buffer.from(signature);
-        const expBuf = Buffer.from(expected);
-        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-          return res.status(401).json({ error: 'invalid_signature' });
-        }
+      // SECURITY: Fail closed — never allow unauthenticated forged webhooks to mint free plans/credits!
+      if (!secret) {
+        return res.status(401).json({ error: 'webhook_secret_not_configured' });
+      }
+      if (!signature) {
+        return res.status(401).json({ error: 'missing_signature' });
+      }
+      const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+      const sigBuf = Buffer.from(signature);
+      const expBuf = Buffer.from(expected);
+      if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+        return res.status(401).json({ error: 'invalid_signature' });
       }
 
       const eventData = JSON.parse(rawBody);

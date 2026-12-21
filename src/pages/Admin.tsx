@@ -4486,7 +4486,7 @@ ${log.stack || 'None'}
                       </div>
                     </td>
 
-                    {/* Photoshoot Quota (1 photoshoot = 6 poses) */}
+                    {/* Photoshoot Quota (1 photoshoot = 5 poses) */}
                     <td className="py-4 px-3">
                       <div className="flex items-center gap-1">
                         <input
@@ -7358,10 +7358,10 @@ ${log.stack || 'None'}
                   />
                 </div>
 
-                {/* Photoshoots Quota (1 photoshoot = 6 poses) */}
+                {/* Photoshoots Quota (1 photoshoot = 5 poses) */}
                 <div className="mt-3">
                   <label className="text-[10px] font-semibold opacity-70 block uppercase tracking-wider">
-                    Photoshoots (1 = 6 poses)
+                    Photoshoots (1 = 5 poses)
                   </label>
                   <input
                     type="number"
@@ -7378,7 +7378,7 @@ ${log.stack || 'None'}
                     className={`${inputClass} mt-1`}
                   />
                   <span className="text-[9px] text-[#e5373f] opacity-80 mt-1 block font-semibold">
-                    1 photoshoot = 6 poses (Total {(p.photoshoots !== undefined ? p.photoshoots : (p.maxModels ?? (pm.id === 'ultra' ? 100 : pm.id === 'pro' ? 60 : pm.id === 'ondemand' ? 20 : 3))) * 6} poses)
+                    1 photoshoot = 5 poses (Total {(p.photoshoots !== undefined ? p.photoshoots : (p.maxModels ?? (pm.id === 'ultra' ? 100 : pm.id === 'pro' ? 60 : pm.id === 'ondemand' ? 20 : 3))) * 5} poses)
                   </span>
                 </div>
 

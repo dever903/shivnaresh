@@ -15,11 +15,15 @@ build/
 .env.production.local
 
 # Server Databases & Dynamic Content
+server/data/*.json
+server/data/cache/
 server/data/uploads/
 server/data/generated/
 server/data/cloudinary-sets/
 server/data/system-logs/
 server/data/state.json
+api.log
+dev.log
 public/hosted/
 dist/hosted/
 
@@ -52,3 +56,6 @@ __pycache__/
 .DS_Store
 .superpowers/
 Thumbs.db
+
+.vercel
+.env*

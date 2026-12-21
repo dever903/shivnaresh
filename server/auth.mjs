@@ -968,9 +968,17 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
   /* ------------------------------------------------ Admin 2-Factor Authentication (2FA) */
   const admin2FaStore = new Map();
 
+  let lastAdminOtpSentAt = 0;
+
   // Send Admin 2FA Code directly to primary admin email
   router.post('/admin/send-otp', async (req, res) => {
     const email = PRIMARY_ADMIN_EMAIL;
+    if (Date.now() - lastAdminOtpSentAt < 60_000) {
+      return res.status(429).json({
+        error: 'rate_limited',
+        message: 'Please wait 60 seconds before requesting another 2FA code.',
+      });
+    }
     const existing = admin2FaStore.get(email);
     if (existing?.blockedUntil && Date.now() < existing.blockedUntil) {
       const hoursLeft = Math.ceil((existing.blockedUntil - Date.now()) / (60 * 60 * 1000));
@@ -991,8 +999,9 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
       attempts: 0,
       blockedUntil: 0,
     });
+    lastAdminOtpSentAt = Date.now();
 
-    console.log(`[admin-2fa] Dispatched 2FA OTP for ${email}: ${otp}`);
+    console.log(`[admin-2fa] Dispatched 2FA OTP for ${email}`);
 
     const sendRes = await sendOtpEmail({
       email,
@@ -1035,27 +1044,31 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
     const state = await getState();
     const is2faActive = Boolean(state.admin2faEnabled);
 
-    // If password provided, verify it
-    if (password) {
-      const valid = user.hash && user.salt ? (await verifyPassword(password, user.salt, user.hash)) : false;
-      if (!valid) {
-        return res.status(401).json({
-          error: 'invalid_credentials',
-          message: 'Incorrect administrator password.',
-        });
-      }
+    // Password is always required before issuing a session or 2FA OTP
+    if (!password) {
+      return res.status(401).json({
+        error: 'invalid_credentials',
+        message: 'Administrator password is required.',
+      });
+    }
+    const valid = user.hash && user.salt ? (await verifyPassword(password, user.salt, user.hash)) : false;
+    if (!valid) {
+      return res.status(401).json({
+        error: 'invalid_credentials',
+        message: 'Incorrect administrator password.',
+      });
+    }
 
-      if (!is2faActive) {
-        // 2FA is disabled by Admin: directly issue elevated session token
-        const token = await signToken(user, { admin2fa: true });
-        return res.json({
-          ok: true,
-          requires2fa: false,
-          token,
-          user: { ...publicUser(user), admin2fa: true },
-          message: 'Administrator credentials verified. Access granted.',
-        });
-      }
+    if (!is2faActive) {
+      // 2FA is disabled by Admin: directly issue elevated session token
+      const token = await signToken(user, { admin2fa: true });
+      return res.json({
+        ok: true,
+        requires2fa: false,
+        token,
+        user: { ...publicUser(user), admin2fa: true },
+        message: 'Administrator credentials verified. Access granted.',
+      });
     }
 
     // Check 24h lockout
@@ -1081,7 +1094,7 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
       blockedUntil: 0,
     });
 
-    console.log(`[admin-2fa] Dispatched 2FA OTP for ${email}: ${otp}`);
+    console.log(`[admin-2fa] Dispatched 2FA OTP for ${email}`);
 
     const sendRes = await sendOtpEmail({
       email,

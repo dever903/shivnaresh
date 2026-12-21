@@ -422,7 +422,7 @@ const PLANS: Plan[] = [
       'Full access to curated studio photoshoot library',
       'PixelJadu verified branding in prompts',
       'Instant AI pipeline access',
-      '1 photoshoot = 6 poses (wrong attempts count)'
+      '1 photoshoot = 5 poses (wrong attempts count)'
     ]
   },
   {
@@ -431,8 +431,8 @@ const PLANS: Plan[] = [
     tagline: 'Ideal for seasonal sportswear drops and catalogue shoots',
     priceUSD: 49,
     specs: {
-      photoshoots: '20 Photoshoots (approx) · 1 Photoshoot = 6 Poses (120 Images)',
-      models: '20 Photoshoots (approx) · 1 Photoshoot = 6 Poses (120 Images)',
+      photoshoots: '20 Photoshoots (approx) · 1 Photoshoot = 5 Poses (100 Images)',
+      models: '20 Photoshoots (approx) · 1 Photoshoot = 5 Poses (100 Images)',
       videos: '2 High-Def Neural Videos (5-10s)',
       credits: '200 Monthly Credits in Account',
       delivery: 'Instant Neural Engine',
@@ -440,10 +440,10 @@ const PLANS: Plan[] = [
       resolution: 'Studio HD Master Quality'
     },
     features: [
-      '20 Curated Photoshoots (approx) · 1 photoshoot = 6 poses = 120 images total',
+      '20 Curated Photoshoots (approx) · 1 photoshoot = 5 poses = 100 images total',
       '2 High-Def 5-10 second vertical/horizontal sportswear videos',
       '200 active credits in your account (rollover for 30 billing days)',
-      'Wrong/test generations are counted in image generation count (6 poses = 1 photoshoot)',
+      'Wrong/test generations are counted in image generation count (5 poses = 1 photoshoot)',
       'Dual photoshoot swap & fabric color accuracy conditioning',
       '1-hour grace window to edit/delete uploaded assets',
       'Priority email & WhatsApp customer support'
@@ -457,8 +457,8 @@ const PLANS: Plan[] = [
     featured: true,
     badge: 'MOST POPULAR',
     specs: {
-      photoshoots: '60 Photoshoots (approx) · 1 Photoshoot = 6 Poses (360 Images) · 1 Month Expiry',
-      models: '60 Photoshoots (approx) · 1 Photoshoot = 6 Poses (360 Images) · 1 Month Expiry',
+      photoshoots: '60 Photoshoots (approx) · 1 Photoshoot = 5 Poses (300 Images) · 1 Month Expiry',
+      models: '60 Photoshoots (approx) · 1 Photoshoot = 5 Poses (300 Images) · 1 Month Expiry',
       videos: '4 Cinematic 1080p Videos · 1 Month Expiry',
       credits: '400 Credits + 100 Bonus = 500 Total',
       delivery: 'High-Priority Neural Queue',
@@ -466,10 +466,10 @@ const PLANS: Plan[] = [
       resolution: 'Studio Photoreal + 1080p Motion'
     },
     features: [
-      '60 Curated Photoshoots (approx) · 1 photoshoot = 6 poses = 360 images total',
+      '60 Curated Photoshoots (approx) · 1 photoshoot = 5 poses = 300 images total',
       '4 Cinematic 1080p Videos (9:16 Reels & 16:9 Sportswear cuts)',
       '400 Monthly Credits + 100 FREE Bonus Credits (500 credits total)',
-      'Wrong/test generations are counted in image generation count (6 poses = 1 photoshoot)',
+      'Wrong/test generations are counted in image generation count (5 poses = 1 photoshoot)',
       'All photoshoots & videos valid for 1 month subscription cycle',
       'Priority rendering queue for instant zero-wait generation',
       'Dedicated WhatsApp account executive',
@@ -484,8 +484,8 @@ const PLANS: Plan[] = [
     priceUSD: 249,
     badge: 'ENTERPRISE ATELIER',
     specs: {
-      photoshoots: 'Custom Photoshoots (Set by Admin · 1 Photoshoot = 6 Poses) · 1 Month Expiry',
-      models: 'Custom Photoshoots (Set by Admin · 1 Photoshoot = 6 Poses) · 1 Month Expiry',
+      photoshoots: 'Custom Photoshoots (Set by Admin · 1 Photoshoot = 5 Poses) · 1 Month Expiry',
+      models: 'Custom Photoshoots (Set by Admin · 1 Photoshoot = 5 Poses) · 1 Month Expiry',
       videos: '6 Studio Videos (1 Month Expiry)',
       credits: '100 Account Credits (Custom shoots free)',
       delivery: 'Guaranteed 24-48h Delivery',
@@ -494,10 +494,10 @@ const PLANS: Plan[] = [
     },
     features: [
       'Custom Atelier Service: upload cloths & garments in Custom Requests',
-      'Daily Production Quota: Max 10 custom photoshoots (1 photoshoot = 6 poses)',
-      'Customizable Photoshoots (Set by Admin as needed, 6 Poses per shoot) + Studio Videos delivered within 24-48 hours (1 month validity)',
+      'Daily Production Quota: Max 10 custom photoshoots (1 photoshoot = 5 poses)',
+      'Customizable Photoshoots (Set by Admin as needed, 5 Poses per shoot) + Studio Videos delivered within 24-48 hours (1 month validity)',
       '100 active credits in your account for rapid neural experimentation',
-      'Wrong/test generations are counted in image generation count (6 poses = 1 photoshoot)',
+      'Wrong/test generations are counted in image generation count (5 poses = 1 photoshoot)',
       'Photoshoots & studio videos in custom requests do NOT consume your account credits',
       'Post-generation touch-ups, prompt refinements, and multi-pose changes',
       '100% human studio team fulfillment guarantee if neural API undergoes downtime',
@@ -903,7 +903,7 @@ export default function Pricing() {
           </h1>
           <p className={`text-sm sm:text-base max-w-2xl mx-auto leading-relaxed ${isLight ? 'text-[#f5f0e7]/75' : 'text-slate-300 opacity-75'
             }`}>
-            High-resolution photorealistic photoshoot poses (1 photoshoot = 6 poses) and cinematic motion videos with commercial licensing.
+            High-resolution photorealistic photoshoot poses (1 photoshoot = 5 poses) and cinematic motion videos with commercial licensing.
           </p>
         </div>
 
@@ -917,7 +917,7 @@ export default function Pricing() {
           <div>
             <span className="font-bold uppercase tracking-wider text-[11px] block">Generation & Photoshoot Quota Policy</span>
             <p className="mt-0.5 opacity-90">
-              <strong>1 Photoshoot = 6 poses / images.</strong> Every generated pose or image (including wrong or test generations) is strictly counted in your quota. Users will strictly utilize what the studio administrator has allocated for their account. Please review garment photo guidelines before generating.
+              <strong>1 Photoshoot = 5 poses / images.</strong> Every generated pose or image (including wrong or test generations) is strictly counted in your quota. Users will strictly utilize what the studio administrator has allocated for their account. Please review garment photo guidelines before generating.
             </p>
           </div>
         </div>
@@ -1248,7 +1248,7 @@ export default function Pricing() {
               </div>
               <div className="flex items-start gap-2">
                 <Check className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                <span><strong>Photoshoot & Generation Rule:</strong> 1 photoshoot = 6 poses/images. All generated poses (including test or imperfect generations) count toward your quota. Admin-set photoshoot allocations apply.</span>
+                <span><strong>Photoshoot & Generation Rule:</strong> 1 photoshoot = 5 poses/images. All generated poses (including test or imperfect generations) count toward your quota. Admin-set photoshoot allocations apply.</span>
               </div>
               <div className="flex items-start gap-2">
                 <Check className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
