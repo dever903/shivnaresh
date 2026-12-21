@@ -542,8 +542,9 @@ export class ApiError extends Error {
 }
 
 const rawApiBase = (import.meta.env.VITE_API_URL || '').trim();
-// Ignore suspended shivnaresh-api.onrender.com so Vercel same-origin /api works without 503 retry hangs
-export const API_BASE = rawApiBase.includes('shivnaresh-api.onrender.com') ? '' : rawApiBase.replace(/\/+$/, '');
+// Ignore suspended Render origins so requests never hang on 503 retry storms
+const DEAD_RENDER_RE = /shivnaresh-(api|9o5q)\.onrender\.com/i;
+export const API_BASE = DEAD_RENDER_RE.test(rawApiBase) ? '' : rawApiBase.replace(/\/+$/, '');
 
 export function getApiUrl(path: string): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
@@ -553,10 +554,8 @@ export function getApiUrl(path: string): string {
 export function resolveImageUrl(url: string | null | undefined): string {
   if (!url) return '';
   let clean = url.trim();
-  // Rewrite dead suspended Render origin to relative path so it resolves to active API_BASE / Vercel
-  if (clean.startsWith('https://shivnaresh-api.onrender.com')) {
-    clean = clean.slice('https://shivnaresh-api.onrender.com'.length) || '/';
-  }
+  // Rewrite dead suspended Render origins to relative path so they resolve to active API_BASE / Vercel
+  clean = clean.replace(/^https?:\/\/shivnaresh-(api|9o5q)\.onrender\.com/i, '') || '/';
   if (clean.startsWith('data:') || clean.startsWith('blob:') || clean.startsWith('http://') || clean.startsWith('https://')) {
     return clean;
   }

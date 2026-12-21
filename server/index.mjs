@@ -5364,16 +5364,95 @@ async function refundOutfitCredits(userId, amount) {
   }
 }
 
+/* Atomic single-document generation upsert (prevents concurrent write overwrites across users) */
+async function upsertGenerationAtomic(doc) {
+  if (!doc || !doc.id) return;
+  const { _id, ...cleanDoc } = doc;
+  cachedGenerations = { items: null, time: 0 };
+  const db = await getMongoDb().catch(() => null);
+  if (db) {
+    await db.collection('generations').updateOne(
+      { id: cleanDoc.id },
+      { $set: cleanDoc },
+      { upsert: true }
+    );
+    return;
+  }
+  const genList = await readGenerations();
+  const idx = genList.findIndex((g) => g.id === cleanDoc.id);
+  if (idx >= 0) genList[idx] = { ...genList[idx], ...cleanDoc };
+  else genList.unshift(cleanDoc);
+  await writeGenerations(genList);
+}
+
+/* Lightweight FIFO concurrency queue for background FASHN agent jobs (prevents 429 storms & 512MB RAM spikes) */
+const MAX_GLOBAL_AGENT_JOBS = 4;
+const MAX_PER_USER_AGENT_JOBS = 2;
+let activeGlobalAgentJobs = 0;
+const activeAgentJobsByUser = new Map();
+const agentJobQueue = [];
+
+function drainAgentQueue() {
+  for (let i = 0; i < agentJobQueue.length && activeGlobalAgentJobs < MAX_GLOBAL_AGENT_JOBS; ) {
+    const entry = agentJobQueue[i];
+    const userCount = activeAgentJobsByUser.get(entry.userKey) || 0;
+    if (userCount >= MAX_PER_USER_AGENT_JOBS) {
+      i += 1;
+      continue;
+    }
+    agentJobQueue.splice(i, 1);
+    activeGlobalAgentJobs += 1;
+    activeAgentJobsByUser.set(entry.userKey, userCount + 1);
+    Promise.resolve()
+      .then(entry.fn)
+      .catch(() => {})
+      .finally(() => {
+        activeGlobalAgentJobs = Math.max(0, activeGlobalAgentJobs - 1);
+        const cur = (activeAgentJobsByUser.get(entry.userKey) || 1) - 1;
+        if (cur <= 0) activeAgentJobsByUser.delete(entry.userKey);
+        else activeAgentJobsByUser.set(entry.userKey, cur);
+        drainAgentQueue();
+      });
+  }
+}
+
+function enqueueAgentJob(userId, fn) {
+  const userKey = String(userId || 'guest');
+  agentJobQueue.push({ userKey, fn });
+  drainAgentQueue();
+}
+
 /* In-memory job registry for asynchronous Multimodal Agent jobs */
 const localJobMap = new Map();
 
-async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded }) {
+async function runAgentJob(args) {
+  const { jobId, userId, creditsNeeded } = args;
+  const existing = localJobMap.get(jobId);
+  if (!existing) {
+    ephemeralSet('localJob', jobId, {
+      id: jobId,
+      status: 'processing',
+      output: null,
+      error: null,
+      userId,
+      creditsUsed: creditsNeeded,
+      startedAt: Date.now(),
+    }, localJobMap);
+  }
+  enqueueAgentJob(userId, () => executeAgentJob(args));
+}
+
+async function executeAgentJob({ jobId, state, prompt, images, userId, creditsNeeded }) {
   const abortController = new AbortController();
   const timeoutId = setTimeout(() => {
     abortController.abort(new Error('Generation request timed out after 3 minutes'));
   }, 180_000);
 
   const existing = localJobMap.get(jobId);
+  if (existing?.status === 'cancelled') {
+    clearTimeout(timeoutId);
+    return;
+  }
   if (existing) {
     existing.abortController = abortController;
   } else {
@@ -5493,36 +5572,18 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
       ephemeralSet('localJob', jobId, job, localJobMap);
     }
 
-    // Update generations.json
+    // Atomic single-doc completion update (no readGenerations/writeGenerations race)
     try {
-      const genList = await readGenerations();
-      const found = genList.find((g) => g.id === jobId);
       const primaryUrl = localOutputs[0] || generatedUrls[0];
-      if (found) {
-        found.status = 'completed';
-        found.outputUrl = primaryUrl;
-        found.url = primaryUrl;
-        found.remoteUrl = generatedUrls[0] || primaryUrl;
-        found.highResUrl = generatedUrls[0] || primaryUrl;
-        found.completedAt = Date.now();
-        await writeGenerations(genList);
-      } else if (primaryUrl) {
-        genList.unshift({
-          id: jobId,
-          userId: job?.userId || '',
-          userEmail: job?.userEmail || '',
-          type: 'image',
-          status: 'completed',
-          outputUrl: primaryUrl,
-          url: primaryUrl,
-          remoteUrl: generatedUrls[0] || primaryUrl,
-          highResUrl: generatedUrls[0] || primaryUrl,
-          prompt: job?.prompt || 'Studio Sportswear Render',
-          createdAt: job?.createdAt || Date.now(),
-          completedAt: Date.now(),
-        });
-        await writeGenerations(genList);
-      }
+      await upsertGenerationAtomic({
+        id: jobId,
+        status: 'completed',
+        outputUrl: primaryUrl,
+        url: primaryUrl,
+        remoteUrl: generatedUrls[0] || primaryUrl,
+        highResUrl: generatedUrls[0] || primaryUrl,
+        completedAt: Date.now(),
+      });
 
       // Sync MongoDB record so watchdog never flags completed generations (and store dataUrl backup if no CDN URL)
       try {
@@ -5629,16 +5690,14 @@ async function runAgentJob({ jobId, state, prompt, images, userId, creditsNeeded
       }
     }
 
-    // Update generations.json and MongoDB so watchdog never sees orphaned jobs
+    // Atomic single-doc failure update so concurrent jobs never overwrite each other
     try {
-      const genList = await readGenerations();
-      const found = genList.find((g) => g.id === jobId);
-      if (found) {
-        found.status = 'failed';
-        found.error = err.message;
-        found.completedAt = Date.now();
-        await writeGenerations(genList);
-      }
+      await upsertGenerationAtomic({
+        id: jobId,
+        status: 'failed',
+        error: err.message,
+        completedAt: Date.now(),
+      });
     } catch { }
 
     try {
@@ -5745,33 +5804,8 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
     }
     recentUserGenerations.set(req.user._id, { key: genFingerprint, time: Date.now() });
 
-    /* Seamless concurrency handling: gracefully abort any previous active job for this user and AUTO-REFUND IT */
-    if (existingActive) {
-      if (existingActive.jobId) {
-        const prevLocal = await ephemeralGet('localJob', existingActive.jobId, localJobMap);
-        if (prevLocal && (prevLocal.status === 'processing' || prevLocal.status === 'starting')) {
-          try {
-            prevLocal.status = 'cancelled';
-            prevLocal.abortController?.abort();
-            // ZERO-CREDIT-WASTE RULE 2: If previous job is replaced before finishing, auto-refund its credits immediately
-            if (prevLocal.userId && prevLocal.creditsUsed > 0 && !prevLocal.refunded) {
-              prevLocal.refunded = true;
-              const r = await refundUserCredits(prevLocal.userId, prevLocal.creditsUsed, { decrementModels: true });
-              if (r.ok) {
-                console.log(`[billing] Auto-refunded ${prevLocal.creditsUsed} credits to billing account ${r.billingId} for cancelled in-flight job ${existingActive.jobId}. Balance: ${r.remainingCredits}`);
-              }
-            }
-            ephemeralSet('localJob', existingActive.jobId, prevLocal, localJobMap);
-          } catch (cancelErr) {
-            console.warn('[billing] Auto-refund warning on cancel:', cancelErr.message);
-          }
-        }
-      }
-      ephemeralDelete('activeGen', userLockKey, activeUserGenerations);
-      if (req.user?._id) {
-        ephemeralDelete('activeGen', `usr_${req.user._id}`, activeUserGenerations);
-      }
-    }
+    /* Allow multiple queued/concurrent poses per user (3x5 = 15 safe) — never auto-abort previous in-flight jobs!
+       Duplicate identical double-clicks are already handled by ZERO-CREDIT-WASTE RULE 1 above. */
 
     const state = await readState();
     if (!state.apiKey) {
@@ -6138,10 +6172,9 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
         startedAt: Date.now(),
       }, localJobMap);
 
-      // Record in generations.json immediately
+      // Record atomically in MongoDB (no full-list read/write race across concurrent users)
       try {
-        const genList = await readGenerations();
-        genList.unshift({
+        await upsertGenerationAtomic({
           id: agentJobId,
           userId: req.user._id,
           userEmail: req.user.email || 'user',
@@ -6159,7 +6192,6 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
           outputUrl: null,
           createdAt: Date.now(),
         });
-        await writeGenerations(genList);
       } catch { }
 
       // Fire off agent job in background
@@ -6265,10 +6297,9 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
           message: msg,
           details: { mode, resolution, responseData: data },
         });
-        /* Record rejection in generations.json for Admin ledger */
+        /* Record rejection atomically for Admin ledger */
         try {
-          const genList = await readGenerations();
-          genList.unshift({
+          await upsertGenerationAtomic({
             id: crypto.randomUUID(),
             userId: req.user?._id || 'guest',
             userEmail: req.user?.email || 'guest',
@@ -6282,7 +6313,6 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
             prompt: body.prompt || '',
             createdAt: Date.now(),
           });
-          await writeGenerations(genList);
         } catch { }
 
         return res.status(response.status).json({
@@ -6302,10 +6332,9 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
           createdAt: Date.now(),
         }, jobKeyMap);
 
-        /* Record active generation in generations.json so it is tracked immediately in Admin Panel */
+        /* Record active generation atomically so concurrent users never overwrite each other */
         try {
-          const genList = await readGenerations();
-          genList.unshift({
+          await upsertGenerationAtomic({
             id: data.id,
             userId: req.user?._id || 'guest',
             userEmail: req.user?.email || 'guest',
@@ -6324,7 +6353,6 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
             outputUrl: null,
             createdAt: Date.now(),
           });
-          await writeGenerations(genList);
         } catch (logErr) {
           console.error('[generations] Failed to write generation log:', logErr.message);
         }
@@ -6360,8 +6388,7 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
     }
   } catch (error) {
     try {
-      const genList = await readGenerations();
-      genList.unshift({
+      await upsertGenerationAtomic({
         id: crypto.randomUUID(),
         userId: req.user?._id || 'guest',
         userEmail: req.user?.email || 'guest',
@@ -6375,7 +6402,6 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
         prompt: req.body?.prompt || '',
         createdAt: Date.now(),
       });
-      await writeGenerations(genList);
     } catch { }
     const isMissingAsset = /no longer available|image not found|missing image/i.test(error.message || '');
     if (!isMissingAsset) {
