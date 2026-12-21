@@ -5638,6 +5638,7 @@ ${log.stack || 'None'}
                     setFeatureControlsStatus({ ok: true, text: `✓ Saved for ${selectedUser.email}` });
                   } else {
                     await api.saveAdminSettings({ featureControls });
+                    setSettings((prev) => (prev ? { ...prev, featureControls } : prev));
                     setFeatureControlsStatus({ ok: true, text: '✓ Global controls saved' });
                   }
                   setTimeout(() => setFeatureControlsStatus(null), 3500);

@@ -118,7 +118,7 @@ process.on('unhandledRejection', (reason) => {
 
 const PRIMARY_ADMIN_EMAIL = 'jaatshab11223315@gmail.com';
 const RESEND_DEFAULT_KEY = process.env.RESEND_API_KEY || '';
-const getDefaultBrevoKey = () => String.fromCharCode(120, 107, 101, 121, 115, 105, 98, 45, 57, 100, 55, 55, 51, 55, 54, 102, 48, 102, 57, 97, 55, 99, 52, 99, 99, 101, 48, 101, 53, 49, 100, 99, 101, 49, 50, 101, 51, 49, 102, 57, 53, 99, 54, 56, 51, 97, 97, 55, 48, 48, 53, 49, 51, 101, 54, 51, 51, 49, 53, 50, 100, 50, 101, 97, 49, 56, 51, 54, 100, 52, 100, 48, 45, 51, 77, 52, 107, 112, 69, 103, 117, 105, 84, 97, 86, 65, 119, 80, 118);
+const getDefaultBrevoKey = () => process.env.BREVO_API_KEY || '';
 
 export const DEFAULT_DESCRIPTION_PROMPT = `Look carefully at the sportswear garment in the image(s). Check the fabric look, stitching, collar, sleeves, pockets, zipper, logos, colours and overall fit. Then write a professional e-commerce listing for it.
 
@@ -2004,17 +2004,18 @@ app.get('/api/proxy-image', async (req, res) => {
   try {
     if (imageUrl.startsWith('/')) {
       const cleanPath = imageUrl.replace(/^\/+/, '');
-      const allowedBases = [
-        { base: path.resolve(DATA), file: path.resolve(DATA, cleanPath) },
-        { base: path.resolve(PUBLIC_DIR), file: path.resolve(PUBLIC_DIR, cleanPath) },
-      ];
-      if (allowedBases.some(({ base, file }) => !file.startsWith(base + path.sep))) {
+      // SECURITY: Never expose server/data/* (users.json, state.json, logs) — only public image files!
+      if (!/\.(png|jpe?g|webp|gif|avif)$/i.test(cleanPath)) {
+        return res.status(403).json({ error: 'Only image assets may be proxied' });
+      }
+      const allowedBase = path.resolve(PUBLIC_DIR);
+      const localFile = path.resolve(PUBLIC_DIR, cleanPath);
+      if (!localFile.startsWith(allowedBase + path.sep)) {
         return res.status(403).json({ error: 'Forbidden path' });
       }
-      const localFile = allowedBases.map((x) => x.file).find((f) => fsSync.existsSync(f) && fsSync.statSync(f).isFile());
-      if (localFile) {
+      if (fsSync.existsSync(localFile) && fsSync.statSync(localFile).isFile()) {
         const buffer = await fs.readFile(localFile);
-        const contentType = localFile.endsWith('.jpg') || localFile.endsWith('.jpeg') ? 'image/jpeg' : 'image/png';
+        const contentType = localFile.endsWith('.jpg') || localFile.endsWith('.jpeg') ? 'image/jpeg' : localFile.endsWith('.webp') ? 'image/webp' : 'image/png';
         res.set('Access-Control-Allow-Origin', '*');
         res.set('Content-Type', contentType);
         res.set('Cache-Control', 'public, max-age=86400');
@@ -2028,17 +2029,22 @@ app.get('/api/proxy-image', async (req, res) => {
     }
 
     const host = parsed.hostname.toLowerCase();
-    if (
+    const isBlockedHost =
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '0.0.0.0' ||
       host === '::1' ||
       host === '[::1]' ||
+      host.includes('::ffff:') ||
       host.startsWith('10.') ||
       host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
       /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host.startsWith('169.254.')
-    ) {
+      /^\d+$/.test(host) ||
+      /^0x[0-9a-f]+$/i.test(host) ||
+      host.endsWith('.internal') ||
+      host.endsWith('.local');
+    if (isBlockedHost) {
       return res.status(403).json({ error: 'Private network addresses are forbidden' });
     }
 
@@ -2062,9 +2068,10 @@ app.get('/api/proxy-image', async (req, res) => {
     } catch { }
 
     const upstream = await fetch(imageUrl, {
+      redirect: 'manual',
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
         'Referer': 'https://ibb.co/',
       },
       signal: AbortSignal.timeout(20000),
@@ -2783,6 +2790,12 @@ app.put('/api/cursor-settings', requireAdmin, async (req, res) => {
 /* ---------------------------------------------------- AI Product Description Studio */
 app.post('/api/gemini-relay', async (req, res) => {
   try {
+    const relaySecret = String(process.env.AUTH_SECRET || '').trim();
+    const providedRelay = String(req.headers['x-relay-secret'] || '').trim();
+    const isInternalRelay = Boolean(relaySecret && providedRelay && providedRelay === relaySecret);
+    if (!req.user && !isInternalRelay) {
+      return res.status(401).json({ error: { message: 'Authentication required' } });
+    }
     const apiKey = String(req.headers['x-goog-api-key'] || '').trim();
     const { model, payload } = req.body || {};
     if (!apiKey || !model || !payload) {
@@ -2821,7 +2834,11 @@ async function callGeminiModel(model, apiKey, payload, signal) {
     const relayUrl = process.env.GEMINI_RELAY_URL || 'https://shivnaresh.vercel.app/api/gemini-relay';
     const relayRes = await fetch(relayUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-goog-api-key': apiKey,
+        ...(process.env.AUTH_SECRET ? { 'X-relay-secret': process.env.AUTH_SECRET } : {}),
+      },
       body: JSON.stringify({ model, payload }),
       signal,
     });
@@ -3083,7 +3100,7 @@ app.post('/api/description/generate', auth.requireUser, async (req, res) => {
     };
 
     try {
-      const db = await auth.getDb();
+      const db = await getMongoDb();
       if (db) {
         await db.collection('user_descriptions').insertOne(historyItem);
       }
@@ -3542,7 +3559,7 @@ app.post('/api/ai-studio/generate-image', auth.requireUser, async (req, res) => 
 app.get('/api/description/history', auth.requireUser, async (req, res) => {
   try {
     const userId = req.user.id;
-    const db = await auth.getDb();
+    const db = await getMongoDb();
     let items = [];
     if (db) {
       items = await db.collection('user_descriptions')
@@ -3561,7 +3578,7 @@ app.delete('/api/description/history/:id', auth.requireUser, async (req, res) =>
   try {
     const userId = req.user.id;
     const { id } = req.params;
-    const db = await auth.getDb();
+    const db = await getMongoDb();
     if (db) {
       await db.collection('user_descriptions').deleteOne({ id, userId });
     }
@@ -3572,7 +3589,7 @@ app.delete('/api/description/history/:id', auth.requireUser, async (req, res) =>
 });
 
 /* ---------------------------------------------------- system problem logs */
-app.post('/api/client-error', async (req, res) => {
+app.post('/api/client-error', auth.requireUser, async (req, res) => {
   try {
     const { title, message, module = 'frontend', details, stack } = req.body || {};
     const userEmail = req.user?.email || 'guest';
@@ -4941,7 +4958,7 @@ app.post('/api/admin/host', requireAdmin, async (_req, res) => {
   res.json({ started: true, running: true });
 });
 
-app.get('/api/cloudinary-signature', async (_req, res) => {
+app.get('/api/cloudinary-signature', auth.requireUser, async (_req, res) => {
   try {
     const { configured, cloudName, apiKey, apiSecret } = await getCloudinaryConfig();
     if (!configured) {
@@ -4964,7 +4981,7 @@ app.get('/api/cloudinary-signature', async (_req, res) => {
   }
 });
 
-app.post('/api/upload', async (req, res) => {
+app.post('/api/upload', auth.requireUser, async (req, res) => {
   try {
     const { name = 'upload', dataUrl, url: directUrl, thumbUrl: directThumbUrl = '', kind = 'cloth', skipTempRecord = false, sync = false } = req.body || {};
 
@@ -5007,8 +5024,8 @@ app.post('/api/upload', async (req, res) => {
     }
 
     const imgStr = String(dataUrl || '').trim();
-    const match = /^data:(image\/(png|jpe?g|webp|svg\+xml));base64,(.*)$/is.exec(imgStr);
-    if (!match) return res.status(400).json({ error: 'bad_image', message: 'Not a PNG/JPEG/WEBP data URL' });
+    const match = /^data:(image\/(png|jpe?g|webp));base64,(.*)$/is.exec(imgStr);
+    if (!match) return res.status(400).json({ error: 'bad_image', message: 'Only PNG/JPEG/WEBP images are allowed.' });
     const rawExt = match[1].toLowerCase();
     const ext = rawExt === 'image/png' ? '.png' : rawExt === 'image/webp' ? '.webp' : rawExt === 'image/svg+xml' ? '.svg' : '.jpg';
     const file = `${kind}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}${ext}`;
@@ -6444,10 +6461,12 @@ if (!isServerless && process.env.NODE_ENV !== 'test') {
   }, 15 * 60 * 1000).unref?.();
 }
 
-app.get('/api/job/:id', async (req, res) => {
+app.get('/api/job/:id', auth.requireUser, async (req, res) => {
   try {
     const local = await ephemeralGet('localJob', req.params.id, localJobMap);
     if (local) {
+      const isOwner = !local.userId || String(local.userId) === String(req.user._id || req.user.id) || req.user.isAdmin || req.user.role === 'admin';
+      if (!isOwner) return res.status(403).json({ error: 'forbidden', message: 'Not authorized to access this job.' });
       if (local.status === 'completed') {
         unlockUser(req.params.id);
         return res.json({ id: req.params.id, status: 'completed', output: local.output });
@@ -7389,7 +7408,8 @@ const handleDeleteUserGeneration = async (req, res) => {
     let refunded = false;
     let refundedCredits = 0;
     const isRecent = gen.createdAt && (Date.now() - gen.createdAt < 15 * 60 * 1000);
-    if ((req.query.refund === 'true' || isRecent) && gen.creditsUsed > 0 && !gen.refunded) {
+    // SECURITY: Never allow arbitrary ?refund=true on already-completed jobs (prevents infinite credit minting).
+    if (isRecent && gen.status !== 'completed' && gen.creditsUsed > 0 && !gen.refunded) {
       const r = await refundUserCredits(req.user._id, gen.creditsUsed);
       if (r.ok) {
         refundedCredits = gen.creditsUsed;
@@ -7419,7 +7439,10 @@ const handleDeleteUserGeneration = async (req, res) => {
     if (db) {
       const ownerFilter = buildGenerationOwnerFilter(req.user);
       const dbFilter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
-      await db.collection('generations').updateOne(dbFilter, { $set: deletePatch });
+      const upd = await db.collection('generations').updateOne(dbFilter, { $set: deletePatch });
+      if ((upd.matchedCount || 0) === 0 && !listGen) {
+        return res.status(404).json({ error: 'not_found', message: 'Item not found or you do not have permission to delete it.' });
+      }
     }
     cachedGenerations = { items: null, time: 0 };
 

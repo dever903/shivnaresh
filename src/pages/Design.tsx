@@ -62,6 +62,7 @@ import {
   prepareAndStandardizeImage,
   scaleToEcommerceCatalog,
   resolveImageUrl,
+  uploadDirectToCloudinaryWithThumb,
   getToken,
   setToken,
   type AdminDelivery,
@@ -2875,12 +2876,21 @@ function MySetsPanel({
       const uploadedByIndex: (UserGeneration | undefined)[] = new Array(uniqueFiles.length);
       const processOne = async (file: File, fileIdx: number) => {
         const standardized = await prepareAndStandardizeImage(file);
-        const uploaded = await api.upload(standardized.dataUrl, 'cloth', file.name, { skipTempRecord: true, sync: true });
-        const finalUrl = uploaded.url && !uploaded.url.startsWith('/uploads/') ? uploaded.url : standardized.dataUrl;
+        // Fast path: upload directly to Cloudinary (original + 480px WebP thumb with 1 shared signature),
+        // skipping the extra POST /api/upload round-trip entirely!
+        const direct = await uploadDirectToCloudinaryWithThumb(standardized.dataUrl, 'uploads/cloth');
+        let finalUrl = direct?.url || '';
+        let thumbUrl = direct?.thumbUrl || '';
+        if (!finalUrl) {
+          const uploaded = await api.upload(standardized.dataUrl, 'cloth', file.name, { skipTempRecord: true, sync: true });
+          finalUrl = uploaded.url && !uploaded.url.startsWith('/uploads/') ? uploaded.url : standardized.dataUrl;
+          thumbUrl = uploaded.thumb && uploaded.thumb !== uploaded.url ? uploaded.thumb : '';
+        }
         const cleanName = file.name.replace(/\.[^/.]+$/, '');
         const saved = await api.saveUserGeneration({
           type: 'image',
           url: finalUrl,
+          ...(thumbUrl ? { thumbUrl } : {}),
           title: cleanName,
           prompt: `Manual Upload · ${file.name}`,
           resolution: '2k',
@@ -2898,7 +2908,7 @@ function MySetsPanel({
       for (let start = 0; start < uniqueFiles.length; start += BATCH_SIZE) {
         const batchEnd = Math.min(uniqueFiles.length, start + BATCH_SIZE);
         let index = start;
-        const workers = Array(Math.min(6, batchEnd - start)).fill(0).map(async () => {
+        const workers = Array(Math.min(4, batchEnd - start)).fill(0).map(async () => {
           while (index < batchEnd) {
             const i = index++;
             await processOne(uniqueFiles[i], i);

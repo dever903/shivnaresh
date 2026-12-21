@@ -774,22 +774,55 @@ export async function uploadDirectToCloudinary(
 
 /**
  * Option 2: Uploads full-HD original untouched AND a tiny browser-made 480px WebP thumbnail
- * in parallel (0 Cloudinary transformations ever, ~25KB one-time storage per image).
+ * in parallel using ONE shared Cloudinary signature (cuts round-trips in half, 0 Cloudinary transforms).
  */
 export async function uploadDirectToCloudinaryWithThumb(
   fileOrDataUrl: File | Blob | string,
   folder?: string
 ): Promise<{ url: string; thumbUrl: string } | null> {
-  const [url, thumbBlob] = await Promise.all([
-    uploadDirectToCloudinary(fileOrDataUrl, folder),
-    createWebpThumbnail(fileOrDataUrl, 480, 0.8),
-  ]);
-  if (!url) return null;
-  let thumbUrl = '';
-  if (thumbBlob) {
-    thumbUrl = (await uploadDirectToCloudinary(thumbBlob, folder ? `${folder}/thumbs` : 'thumbs')) || '';
+  try {
+    const query = folder ? `?folder=${encodeURIComponent(folder)}` : '';
+    const [sig, thumbBlob] = await Promise.all([
+      request<{
+        configured?: boolean;
+        cloudName?: string;
+        apiKey?: string;
+        timestamp?: number | string;
+        signature?: string;
+        folder?: string;
+      }>(`/api/cloudinary-signature${query}`),
+      createWebpThumbnail(fileOrDataUrl, 480, 0.8),
+    ]);
+
+    if (!sig?.configured || !sig.cloudName || !sig.apiKey || !sig.timestamp || !sig.signature) {
+      return null;
+    }
+
+    const uploadWithSig = async (file: File | Blob | string): Promise<string> => {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('api_key', String(sig.apiKey));
+      form.append('timestamp', String(sig.timestamp));
+      form.append('signature', sig.signature!);
+      const targetFolder = sig.folder || folder;
+      if (targetFolder) form.append('folder', targetFolder);
+      const res = await fetch(
+        `https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName!)}/image/upload`,
+        { method: 'POST', body: form }
+      );
+      if (!res.ok) return '';
+      const data = await res.json().catch(() => null);
+      return typeof data?.secure_url === 'string' ? data.secure_url : '';
+    };
+
+    const [url, thumbUrl] = await Promise.all([
+      uploadWithSig(fileOrDataUrl),
+      thumbBlob ? uploadWithSig(thumbBlob) : Promise.resolve(''),
+    ]);
+    return url ? { url, thumbUrl } : null;
+  } catch {
+    return null;
   }
-  return { url, thumbUrl };
 }
 
 export const api = {
