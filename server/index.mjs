@@ -1462,6 +1462,8 @@ const ALLOWED_CORS_ORIGINS = new Set([
   'http://localhost:8787',
   'https://shivnaresh.vercel.app',
   'https://shivnaresh-9o5q.onrender.com',
+  'https://pixeljadu.live',
+  'https://www.pixeljadu.live',
   ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.replace(/\/+$/, '')] : []),
 ]);
 const VERCEL_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.vercel\.app$/;
