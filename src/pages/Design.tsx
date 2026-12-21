@@ -16426,9 +16426,10 @@ return (
                                   <div key={item.id} className="relative group">
                                     <button
                                       type="button"
-                                      onClick={() => setModelLightboxItem({ url: item.url, name: item.name })}
-                                      title="Click to view large · Use checkbox to select"
-                                      className={`card-lift-glow w-full relative overflow-hidden rounded-md border cursor-zoom-in ${isSelected
+                                      onClick={() => toggleModelSelection({ url: item.url, name: item.name })}
+                                      onDoubleClick={() => setModelLightboxItem({ url: item.url, name: item.name, id: item.id } as any)}
+                                      title="Single click to select · Double click to view large"
+                                      className={`card-lift-glow w-full relative overflow-hidden rounded-md border cursor-pointer ${isSelected
                                         ? 'border-[#e5373f] ring-2 ring-[#e5373f]'
                                         : isLight
                                           ? 'border-gray-200 hover:border-gray-400'
@@ -16436,13 +16437,17 @@ return (
                                         }`}
                                     >
                                       <img
-                                        src={item.url}
+                                        src={getThumbnailUrl(item.url, 400)}
                                         alt={item.name}
                                         loading="lazy"
+                                        decoding="async"
                                         onError={(e) => {
                                           const el = e.currentTarget;
-                                          if (item.id && !el.src.includes(`/models/${encodeURIComponent(item.id)}`)) {
-                                            el.src = `/models/${encodeURIComponent(item.id)}`;
+                                          const fallbackPath = item.id
+                                            ? `/models/${item.id.split('/').map(encodeURIComponent).join('/')}`
+                                            : '';
+                                          if (fallbackPath && !el.src.includes(fallbackPath)) {
+                                            el.src = fallbackPath;
                                           } else {
                                             const parent = el.closest('button, div');
                                             if (parent) (parent as HTMLElement).style.display = 'none';
@@ -16804,7 +16809,7 @@ return (
         </section>
 
         {/* Result Aside Canvas */}
-        <aside className="space-y-5 min-w-0 lg:sticky lg:top-20 lg:self-start">
+        <aside className={`space-y-5 min-w-0 ${mode === 'edit' ? 'lg:sticky lg:top-20 lg:self-start' : ''}`}>
           <div className={`overflow-hidden rounded-3xl border ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/10 bg-white/[0.02]'}`}>
             <div className={`flex items-center justify-between border-b px-4 py-3 ${isLight ? 'border-gray-200 bg-gray-50 text-gray-900' : 'border-white/10'}`}>
               <span className={`text-[11px] font-bold uppercase tracking-[0.2em] ${isLight ? 'text-slate-900' : 'text-white/60'}`}>Result Canvas</span>
@@ -18482,8 +18487,16 @@ return (
           onClick={() => setModelLightboxItem(null)}
         >
           <img
-            src={modelLightboxItem.url}
+            src={resolveImageUrl(modelLightboxItem.url)}
             alt={modelLightboxItem.name}
+            onError={(e) => {
+              const el = e.currentTarget;
+              const mid = (modelLightboxItem as any).id;
+              const fallbackPath = mid ? `/models/${String(mid).split('/').map(encodeURIComponent).join('/')}` : '';
+              if (fallbackPath && !el.src.includes(fallbackPath)) {
+                el.src = fallbackPath;
+              }
+            }}
             className="max-h-[82vh] max-w-[90vw] rounded-xl object-contain shadow-2xl border border-white/15"
           />
           <div className="flex items-center gap-3" onClick={(e) => e.stopPropagation()}>

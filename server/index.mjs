@@ -1343,8 +1343,10 @@ async function listModels(forceFresh = false) {
         const validRemote = m.remoteUrl && /^https?:\/\//i.test(m.remoteUrl) ? m.remoteUrl : null;
         const validUrl = m.url && /^https?:\/\//i.test(m.url) ? m.url : null;
         const isUploadedAtRuntime = Number(m.createdAt || 0) > 0;
+        const onLocalDisk = fsSync.existsSync(path.join(MODELS_DIR, m.category, fileName));
         const resolvedUrl =
           validRemote ||
+          (onLocalDisk ? safeLocalUrl : null) ||
           (validUrl && (!isUploadedAtRuntime || !validUrl.startsWith('/models/')) ? validUrl : null) ||
           (isUploadedAtRuntime ? fallbackAssetUrl : safeLocalUrl);
 
@@ -4384,6 +4386,12 @@ app.get('/api/models/asset', async (req, res) => {
       if (doc?.remoteUrl && /^https?:\/\//i.test(doc.remoteUrl)) {
         return res.redirect(302, doc.remoteUrl);
       }
+      if (doc?.url && doc.url.startsWith('/models/')) {
+        return res.redirect(302, doc.url);
+      }
+    }
+    if (parts.length === 2) {
+      return res.redirect(302, `/models/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`);
     }
     return res.status(404).json({ error: 'model_not_found' });
   } catch (err) {

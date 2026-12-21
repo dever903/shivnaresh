@@ -28,7 +28,6 @@ const NAV_LINKS = [
   { key: 'design', label: 'Design', href: '/design' },
   { key: 'pricing', label: 'Pricing', href: '/pricing' },
   { key: 'about', label: 'About', href: '/about' },
-  { key: 'background', label: 'Background', href: '/about#background' },
   { key: 'contact', label: 'Contact', href: '/contact' },
   { key: 'terms', label: 'Terms', href: '/terms' },
 ] as const;
@@ -90,7 +89,7 @@ function NavBar() {
     }).catch(() => { });
   }, []);
 
-  const visibleNavLinks = NAV_LINKS.filter((l) => l.key === 'about' || l.key === 'background' || headerLinks[l.key] !== false);
+  const visibleNavLinks = NAV_LINKS.filter((l) => l.key === 'about' || headerLinks[l.key] !== false);
   const showStartDesign = headerLinks.startDesign !== false;
 
   useEffect(() => {
@@ -768,7 +767,7 @@ function Hero() {
             href="#home-about-background"
             className="inline-flex items-center justify-center rounded-full border border-white/30 bg-black/45 px-5 py-3 text-sm font-medium text-[#F5F0E7] backdrop-blur-sm transition-colors hover:border-[#C9A468] hover:text-[#E7CFA4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
           >
-            About &amp; Background
+            About
           </a>
         </div>
       </div>
@@ -867,7 +866,7 @@ export default function App() {
             <div className="mx-auto max-w-6xl grid gap-10 lg:grid-cols-12 items-start">
               <div className="lg:col-span-7 space-y-4">
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#E7CFA4]">
-                  About &amp; Background
+                  About
                 </p>
                 <h2 className="text-2xl sm:text-3xl font-medium tracking-tight">
                   PixelJadu Virtual Try-On &amp; Squad Kit Studio
@@ -932,7 +931,6 @@ export default function App() {
 
   return (
     <>
-      <div className="grain-overlay" aria-hidden="true" />
       <Suspense fallback={<div className="min-h-screen bg-[#0C0C0E]" />}>
         {renderPage()}
       </Suspense>
