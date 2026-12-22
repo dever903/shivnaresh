@@ -76,6 +76,12 @@ import {
 } from '../lib/api';
 import { renderRealisticLogoSlot, renderBrandTextLayers, rasterizeBrandTextLayer, type BrandTextLayer, type LogoCutStroke, type LogoPrintFinish } from '../lib/logoFabricBlend';
 import { BrandComposer } from '../components/BrandComposer';
+import {
+  GarmentOptionsPanel,
+  composeGarmentOptionsPrompt,
+  isGarmentOptionsComplete,
+  type GarmentOptions,
+} from '../components/GarmentOptionsPanel';
 const ColorSwapStudio = lazy(() => import('../components/ColorSwapStudio'));
 const DescriptionStudio = lazy(() => import('../components/DescriptionStudio'));
 
@@ -8850,6 +8856,8 @@ const [surfaceWarpEnabled, setSurfaceWarpEnabled] = useState<boolean>(true);
 const [hdLogoPrintFinish, setHdLogoPrintFinish] = useState<LogoPrintFinish>('screenprint');
 const [brandTextLayers, setBrandTextLayers] = useState<BrandTextLayer[]>([]);
 const [draggingTextId, setDraggingTextId] = useState<string | null>(null);
+const [poseOptionsMap, setPoseOptionsMap] = useState<Record<string, GarmentOptions>>({});
+const getPoseOptionsKey = (m: Pick | undefined, idx: number) => `${m?.url || m?.name || 'pose'}__${idx}`;
 
 // Cache rasterized text bitmaps by visual-style signature ONLY (never re-rasterizes during drag/move/rotate!)
 const textRasterCacheRef = useRef<Record<string, { sig: string; dataUrl: string; aspect: number }>>({});
@@ -8870,6 +8878,7 @@ const textLayerPreviews = useMemo(() => {
       layer.outlineWidth,
       layer.letterSpacing,
       layer.lineHeight,
+      layer.stretchX,
     ]);
     const hit = cache[layer.id];
     if (hit && hit.sig === sig) {
@@ -9182,6 +9191,7 @@ type LogoAnglePreset = {
   hdLogoWrapY?: number;
   hdLogoCurvature?: number;
   hdLogoPrintFinish?: LogoPrintFinish;
+  brandTextLayers?: BrandTextLayer[];
   fabricBlendEnabled: boolean;
   autoSkinMaskEnabled: boolean;
   surfaceWarpEnabled: boolean;
@@ -9383,6 +9393,7 @@ const captureCurrentLogoSnapshot = () => ({
   hdLogoWrapY,
   hdLogoCurvature,
   hdLogoPrintFinish,
+  brandTextLayers: brandTextLayers.map((l) => ({ ...l })),
   fabricBlendEnabled,
   autoSkinMaskEnabled,
   surfaceWarpEnabled,
@@ -9444,6 +9455,9 @@ const applyLogoAnglePreset = (preset: LogoAnglePreset) => {
   if (typeof preset.hdLogoCurvature === 'number') setHdLogoCurvature(clampFinite(preset.hdLogoCurvature, -30, 30, 0));
   if (preset.hdLogoPrintFinish === 'sublimation' || preset.hdLogoPrintFinish === 'screenprint' || preset.hdLogoPrintFinish === 'embroidery') {
     setHdLogoPrintFinish(preset.hdLogoPrintFinish);
+  }
+  if (Array.isArray(preset.brandTextLayers)) {
+    setBrandTextLayers(preset.brandTextLayers.map((l) => ({ ...l })));
   }
   setFabricBlendEnabled(Boolean(preset.fabricBlendEnabled));
   setAutoSkinMaskEnabled(Boolean(preset.autoSkinMaskEnabled));
@@ -10693,6 +10707,7 @@ const batchPayloadRef = useRef<{
     sourceModel?: Pick;
     targetModel?: Pick;
     promptSuffix?: string;
+    garmentOptions?: GarmentOptions;
     cancelled?: boolean;
   }>;
 } | null>(null);
@@ -11370,7 +11385,11 @@ useEffect(() => {
               ...(nextItem.sourceModel?.url ? { sourceModel: nextItem.sourceModel.url, source: nextItem.sourceModel.url } : {}),
               ...(nextItem.targetModel?.url ? { targetModel: nextItem.targetModel.url, model: nextItem.targetModel.url } : {}),
             };
-            nextPayload.prompt = `${batchCtx.basePrompt} ${nextItem.promptSuffix || ''}`.trim();
+            const nextPoseOptPrompt = composeGarmentOptionsPrompt(nextItem.garmentOptions);
+            if (nextItem.garmentOptions) {
+              nextPayload.garmentOptions = nextItem.garmentOptions;
+            }
+            nextPayload.prompt = [batchCtx.basePrompt, nextPoseOptPrompt, nextItem.promptSuffix || ''].filter(Boolean).join('. ').trim();
 
             // Resilient launch with auto-unlock and up to 3 retries
             let nextRes: { id: string; credits?: number } | null = null;
@@ -12974,6 +12993,7 @@ async function runActualGeneration() {
         sourceModel?: Pick;
         targetModel?: Pick;
         promptSuffix?: string;
+        garmentOptions?: GarmentOptions;
       }> = [];
 
       if (isSwapBatch) {
@@ -13003,6 +13023,7 @@ async function runActualGeneration() {
             model: m,
             cloth: effectiveCloth,
             promptSuffix: isBack ? 'Back angle view' : 'Front angle view',
+            garmentOptions: poseOptionsMap[getPoseOptionsKey(m, i)],
           };
         });
       }
@@ -13067,7 +13088,11 @@ async function runActualGeneration() {
         ...(firstItem.sourceModel?.url ? { sourceModel: firstItem.sourceModel.url, source: firstItem.sourceModel.url } : {}),
         ...(firstItem.targetModel?.url ? { targetModel: firstItem.targetModel.url, model: firstItem.targetModel.url } : {}),
       };
-      firstPayload.prompt = `${effectivePrompt} ${firstItem.promptSuffix || ''}`.trim();
+      const firstPoseOptPrompt = composeGarmentOptionsPrompt(firstItem.garmentOptions);
+      if (firstItem.garmentOptions) {
+        firstPayload.garmentOptions = firstItem.garmentOptions;
+      }
+      firstPayload.prompt = [effectivePrompt, firstPoseOptPrompt, firstItem.promptSuffix || ''].filter(Boolean).join('. ').trim();
 
       const res1 = await api.generate(firstPayload);
       if (res1.credits !== undefined && user) {
@@ -13102,7 +13127,12 @@ async function runActualGeneration() {
         `${singleModel?.name || ''} ${singleModel?.url || ''}`
       );
       singlePayload.poseAngle = singleIsBack ? 'back' : 'front';
-      singlePayload.prompt = effectivePrompt;
+      const singlePoseOpts = mode === 'tryon' ? poseOptionsMap[getPoseOptionsKey(singleModel, 0)] : undefined;
+      if (singlePoseOpts) {
+        singlePayload.garmentOptions = singlePoseOpts;
+      }
+      const singleOptPrompt = composeGarmentOptionsPrompt(singlePoseOpts);
+      singlePayload.prompt = [effectivePrompt, singleOptPrompt].filter(Boolean).join('. ').trim();
 
       if (mode === 'swap') {
         const activeDraft = validSwapDrafts[0] || swapDrafts[activeSwapDraftIndex] || { source: swapSource, target: swapTarget };
@@ -17283,6 +17313,22 @@ return (
             </>
           )}
 
+          {/* Mandatory Garment Styling Options — shown after user selects model(s) */}
+          {mode === 'tryon' && effectiveModels.length > 0 && (
+            <div className="mb-3">
+              <GarmentOptionsPanel
+                poses={effectiveModels.slice(0, 10).map((m, idx) => ({
+                  key: getPoseOptionsKey(m, idx),
+                  label: m?.name || `Pose ${idx + 1}`,
+                  url: m?.url,
+                }))}
+                poseOptionsMap={poseOptionsMap}
+                onChangePoseOptionsMap={setPoseOptionsMap}
+                isLight={isLight}
+              />
+            </div>
+          )}
+
           {/* Generate Trigger Button — Opens Confirmation Modal */}
           <div className="flex items-center gap-4">
             {/* Pre-Flight Confirmation Pill */}
@@ -17319,6 +17365,15 @@ return (
                       const el = document.getElementById('branding-engine-selector');
                       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                       return;
+                    }
+                    if (effectiveModels.length > 0) {
+                      const missing = effectiveModels.slice(0, 10).filter((m, idx) => !isGarmentOptionsComplete(poseOptionsMap[getPoseOptionsKey(m, idx)]));
+                      if (missing.length > 0) {
+                        setError(`⚠️ Mandatory Garment Style Options missing for ${missing.length} pose${missing.length > 1 ? 's' : ''}. Please select Sleeve, Lower, Ankle (if Full), Logo, Text, Zip & Cap Type.`);
+                        const el = document.getElementById('garment-options-panel');
+                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        return;
+                      }
                     }
                   }
                   if (!user) {
@@ -18382,9 +18437,10 @@ return (
                           } catch { }
                         }
                         let viewTarget = baseToUse;
-                        if (activeRenderOption === 'b' && isAnyLogoActive) {
+                        const hasActiveBrandText = brandTextLayers.some((l) => l && l.enabled !== false && l.text.trim());
+                        if (activeRenderOption === 'b' && (isAnyLogoActive || hasActiveBrandText)) {
                           try {
-                            viewTarget = (await stampHdLogoOntoImage(baseToUse, { targetWidth: 1807, targetHeight: 3000 })) || baseToUse;
+                            viewTarget = (await stampHdLogoOntoImage(baseToUse)) || baseToUse;
                           } catch { viewTarget = baseToUse; }
                         } else if (result) {
                           viewTarget = result;
@@ -18408,9 +18464,10 @@ return (
                       const baseToUse = cleanResultBackup || result;
                       let targetUrl = activeRenderOption === 'b' ? result : baseToUse;
                       if (!targetUrl) return;
-                      if (activeRenderOption === 'b' && isAnyLogoActive) {
+                      const hasActiveBrandText = brandTextLayers.some((l) => l && l.enabled !== false && l.text.trim());
+                      if (activeRenderOption === 'b' && (isAnyLogoActive || hasActiveBrandText)) {
                         try {
-                          targetUrl = await stampHdLogoOntoImage(baseToUse || result, { targetWidth: 1807, targetHeight: 3000 });
+                          targetUrl = await stampHdLogoOntoImage(baseToUse || result);
                         } catch { }
                       }
                       setZoomCropImage(resolveImageUrl(targetUrl));
@@ -18537,10 +18594,10 @@ return (
                           let viewTarget = baseToUse;
                           if (activeRenderOption === 'b') {
                             try {
-                              viewTarget = await stampHdLogoOntoImage(baseToUse, { targetWidth: 1807, targetHeight: 3000 }) || baseToUse;
+                              viewTarget = await stampHdLogoOntoImage(baseToUse) || baseToUse;
                             } catch { viewTarget = baseToUse; }
                           }
-                          safeOpenMediaInNewTab(viewTarget, `PixelJadu Render 1807×3000 (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
+                          safeOpenMediaInNewTab(viewTarget, `PixelJadu Render (${activeRenderOption === 'b' ? 'HD Vector' : 'Clean'})`, win);
                         }}
                         className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${isLight
                             ? 'border-gray-300 text-gray-700 hover:bg-gray-100'
@@ -18561,11 +18618,11 @@ return (
                       if (!result) return;
                       const baseToUse = cleanResultBackup || result;
                       const downloadTarget = activeRenderOption === 'b'
-                        ? await stampHdLogoOntoImage(baseToUse, { targetWidth: 1807, targetHeight: 3000 })
+                        ? await stampHdLogoOntoImage(baseToUse)
                         : baseToUse;
                       await downloadDirectFile(
                         downloadTarget,
-                        `shivnaresh-${activeRenderOption === 'b' ? 'option-b-branded' : 'option-a-clean'}-1807x3000-${Date.now()}.png`
+                        `shivnaresh-${activeRenderOption === 'b' ? 'option-b-branded' : 'option-a-clean'}-${Date.now()}.png`
                       );
                     }}
                     className="rounded-full bg-[#e5373f] hover:bg-[#d42d35] text-white px-3.5 py-1.5 text-xs font-bold transition shadow-sm cursor-pointer flex items-center gap-1 disabled:opacity-50"

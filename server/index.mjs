@@ -5999,6 +5999,67 @@ async function deductUserCredits(user, creditsNeeded, dailyModels = 0) {
   return { ok: true, remainingCredits, modelsGenerated: nextModelsGenerated, dailyModelsUsed: nextDailyModels };
 }
 
+const composeGarmentOptionsServerPrompt = (opts) => {
+  if (!opts || typeof opts !== 'object') {
+    return { promptText: '', negativeAdditions: [], allowHood: false, removeLogo: false, removeText: false };
+  }
+  const parts = [];
+  const negs = [];
+  let allowHood = false;
+  let removeLogo = false;
+  let removeText = false;
+
+  if (opts.sleeve === 'half') parts.push('SLEEVE LENGTH (MANDATORY): half sleeves / short sleeves ending near bicep or elbow');
+  else if (opts.sleeve === 'full') parts.push('SLEEVE LENGTH (MANDATORY): full-length long sleeves reaching all the way to the wrists');
+
+  if (opts.lowerLength === 'half') {
+    parts.push('LOWER LENGTH (MANDATORY): half-length athletic shorts ending above or at the knee');
+  } else if (opts.lowerLength === 'full') {
+    if (opts.lowerHem === 'rubber') {
+      parts.push('LOWER LENGTH & HEM (MANDATORY): full-length athletic track pants with elastic rubber cuffed/jogger ankles gathered neatly above sneakers');
+    } else if (opts.lowerHem === 'open') {
+      parts.push('LOWER LENGTH & HEM (MANDATORY): full-length athletic track pants with straight open-hem leg openings falling freely over sneakers (no elastic ankle cuff)');
+      negs.push('no jogger cuff', 'no elastic ankle cuff');
+    } else {
+      parts.push('LOWER LENGTH (MANDATORY): full-length athletic track pants reaching sneakers');
+    }
+  }
+
+  if (opts.logo === 'with') {
+    parts.push('LOGO (MANDATORY): keep authentic brand logo visible on the garment (no duplicate logos)');
+  } else if (opts.logo === 'none') {
+    removeLogo = true;
+    parts.push('LOGO (MANDATORY): remove all brand logos and emblems completely — render unbranded clean matching fabric');
+    negs.push('no logo', 'no brand emblem', 'no manufacturer logo');
+  }
+
+  if (opts.text === 'with') {
+    parts.push('TEXT (MANDATORY): preserve authentic printed/embroidered text graphics on the garment accurately');
+  } else if (opts.text === 'none') {
+    removeText = true;
+    parts.push('TEXT (MANDATORY): remove all printed/embroidered text, wordmarks, and lettering completely — clean matching fabric only');
+    negs.push('no text on garment', 'no lettering', 'no wordmark', 'no printed slogan');
+  }
+
+  if (opts.zip === 'open') {
+    parts.push('ZIP (MANDATORY): jacket/top zipper must be OPEN showing the neckline/inner layer naturally');
+  } else if (opts.zip === 'close') {
+    parts.push('ZIP (MANDATORY): jacket/top zipper must be fully CLOSED neatly up to the collar');
+  }
+
+  if (opts.capType === 'wear_on_model') {
+    allowHood = true;
+    parts.push('HOODIE CAP (MANDATORY): attached hoodie cap worn UP over the model’s head naturally');
+  } else if (opts.capType === 'on_back') {
+    allowHood = true;
+    parts.push('HOODIE CAP (MANDATORY): attached hoodie cap resting DOWN neatly on the model’s upper back and shoulders');
+  } else if (opts.capType === 'same_as_model') {
+    parts.push('HOODIE CAP / COLLAR (MANDATORY): keep the exact hood/collar style matching the reference garment and model');
+  }
+
+  return { promptText: parts.join('. '), negativeAdditions: negs, allowHood, removeLogo, removeText };
+};
+
 app.post('/api/generate', auth.requireUser, async (req, res) => {
   try {
     const isForce = Boolean(req.body?.forceUnlock || req.query?.force === 'true');
@@ -6205,6 +6266,10 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
       if (body.prompt && typeof body.prompt === 'string' && body.prompt.trim()) {
         testPrompt += `User Instructions: ${body.prompt.trim()}. `;
       }
+      const dryGarmentOpts = composeGarmentOptionsServerPrompt(body.garmentOptions);
+      if (dryGarmentOpts.promptText) {
+        testPrompt += `${dryGarmentOpts.promptText}. `;
+      }
       testPrompt += "CRITICAL POSE & PROP PRESERVATION: Keep model's exact face, skin tone, hair, posture, and props (basketball/gear) completely untouched.";
 
       return res.json({
@@ -6316,19 +6381,25 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
       }
 
       const userPrompt = (body.prompt || '').trim();
+      const garmentOptInfo = composeGarmentOptionsServerPrompt(body.garmentOptions);
       const userWantsRemoveShivNaresh = /remove.*(?:company.*logo|company.*text|shiv-naresh|shiv naresh)|without.*(?:shiv-naresh|shiv naresh)/i.test(userPrompt);
-      const userWantsRemoveAllLogo = /remove.*(?:all\s+logos?|every\s+logo|all\s+branding|unbranded)/i.test(userPrompt);
+      const userWantsRemoveAllLogo = garmentOptInfo.removeLogo || /remove.*(?:all\s+logos?|every\s+logo|all\s+branding|unbranded)/i.test(userPrompt);
       const userWantsRemoveLogo = userWantsRemoveShivNaresh || userWantsRemoveAllLogo || /remove.*(?:logo|brand)/i.test(userPrompt);
 
       // Universal dynamic fidelity rules: Full-body vertical preservation, 3D realism, true fabric drape, and natural styling matching model
+      const hoodRuleBlock = garmentOptInfo.allowHood
+        ? `${garmentOptInfo.promptText ? garmentOptInfo.promptText + '. ' : ''}Render the hoodie cap/hood cleanly and naturally attached to the neckline with realistic fabric folds. `
+        : 'COLLAR & HOOD INTEGRITY (STRICT HOODLESS STAND-COLLAR DEFAULT): Derive collar, neckline, and hood styling strictly from the reference garment in Image 2. ' +
+          'If the reference garment in Image 2 is a track jacket, windcheater, zip jacket, jersey, or tracksuit with a stand collar or funnel neck (or if prompt specifies stand collar / zipped / hoodless), the garment MUST be rendered 100% HOODLESS. ' +
+          'Do NOT invent, attach, or drape any hood, cap, hoodie pouch, drawstrings, or bunched fabric behind the neck, ears, or across the upper back/shoulders. ' +
+          'The nape and back of neck must show only the neat, clean upright stand collar seam and natural skin/hairline. ' +
+          'Only render a hood if the reference garment in Image 2 is explicitly an attached pullover/zip hoodie with an attached hood. ';
+
       let dynamicFidelityRules =
         'FULL-BODY HEAD-TO-TOE PRESERVATION: Render the complete athlete model from top of head/hair down to sneakers without cropping the edges, shoes, or head. Keep the entire full-body vertical frame complete and centered. ' +
         'MODEL INTEGRITY: Strictly preserve the model in Image 1 intact — maintain their exact face, facial expression, skin tone, natural hair, athletic physique, posture, and shoes with 100% fidelity. ' +
-        'COLLAR & HOOD INTEGRITY (STRICT HOODLESS STAND-COLLAR DEFAULT): Derive collar, neckline, and hood styling strictly from the reference garment in Image 2. ' +
-        'If the reference garment in Image 2 is a track jacket, windcheater, zip jacket, jersey, or tracksuit with a stand collar or funnel neck (or if prompt specifies stand collar / zipped / hoodless), the garment MUST be rendered 100% HOODLESS. ' +
-        'Do NOT invent, attach, or drape any hood, cap, hoodie pouch, drawstrings, or bunched fabric behind the neck, ears, or across the upper back/shoulders. ' +
-        'The nape and back of neck must show only the neat, clean upright stand collar seam and natural skin/hairline. ' +
-        'Only render a hood if the reference garment in Image 2 is explicitly an attached pullover/zip hoodie with an attached hood. ' +
+        hoodRuleBlock +
+        (garmentOptInfo.promptText && !garmentOptInfo.allowHood ? `${garmentOptInfo.promptText}. ` : '') +
         'GARMENT ACCENTS & PATTERN FIDELITY: Faithfully replicate all garment patterns, bold accent lines, side panels, seam details, color gradients, and textures directly from the reference garment photos with 100% precision. ' +
         'Preserve the exact original garment color scheme, all accent stripes, shoulder patterns, and panel details with exact 1:1 reproduction, sharp and visible without solid-color flattening, color alteration, or inventing unuploaded colors. ' +
         'If the model in Image 1 is facing backwards (back view), synthesize the back view of the garment corresponding faithfully to the front garment design, color palette, and textures. ' +
@@ -6351,8 +6422,13 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
           'BRAND LOGO FIDELITY & NO DUPLICATION: Render only authentic single brand logos present on the garment reference photos (one on chest, one on thigh). Do NOT invent duplicate or repeated second logos. ';
       }
 
-      let universalNegative =
-        'no baseball cap, no beanie, no helmet, no visor (unless worn by the reference model in Image 1), no hood behind neck, no draped hood, no bunched fabric at nape, no hanging hoodie pouch, no cap behind neck, no deformed fingers, no missing fingers, no mutilated hands, no different face, no plastic skin, no cartoon, no text artefacts, no watermark';
+      let universalNegative = garmentOptInfo.allowHood
+        ? 'no baseball cap, no beanie, no helmet, no visor (unless worn by the reference model in Image 1), no deformed fingers, no missing fingers, no mutilated hands, no different face, no plastic skin, no cartoon, no text artefacts, no watermark'
+        : 'no baseball cap, no beanie, no helmet, no visor (unless worn by the reference model in Image 1), no hood behind neck, no draped hood, no bunched fabric at nape, no hanging hoodie pouch, no cap behind neck, no deformed fingers, no missing fingers, no mutilated hands, no different face, no plastic skin, no cartoon, no text artefacts, no watermark';
+
+      if (garmentOptInfo.negativeAdditions.length > 0) {
+        universalNegative += ', ' + garmentOptInfo.negativeAdditions.join(', ');
+      }
 
       if (userWantsRemoveShivNaresh && !userWantsRemoveAllLogo) {
         universalNegative += ', no shiv-naresh text, no manufacturer animal logo';
