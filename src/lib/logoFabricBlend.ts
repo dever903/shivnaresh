@@ -27,6 +27,7 @@ export interface BrandTextLayer {
   outlineWidth?: number; // 0..12
   letterSpacing?: number; // px relative to base font
   lineHeight?: number; // multiplier 0.9..2.0
+  stretchX?: number; // horizontal width multiplier 0.4..2.5 (default 1)
   x: number; // 0..100 % of image width
   y: number; // 0..100 % of image height
   widthPct: number; // normalized % of image width (4..90)
@@ -1043,6 +1044,7 @@ export function rasterizeBrandTextLayer(layer: BrandTextLayer): { canvas: HTMLCa
   const fontSpec = `${fontStyle}${weight} ${baseSize}px "${family}", sans-serif`;
   const letterSpacing = Number.isFinite(layer.letterSpacing) ? Number(layer.letterSpacing) : 2;
   const lineHeightMul = Math.max(0.9, Math.min(2.0, Number(layer.lineHeight) || 1.15));
+  const stretchX = Math.max(0.4, Math.min(2.5, Number(layer.stretchX) || 1));
   const outlineW = Math.max(0, Math.min(24, Number(layer.outlineWidth || 0) * 2));
   const align = layer.align || 'center';
 
@@ -1065,7 +1067,8 @@ export function rasterizeBrandTextLayer(layer: BrandTextLayer): { canvas: HTMLCa
   const lineH = baseSize * lineHeightMul;
   const padX = Math.ceil(outlineW + 28);
   const padY = Math.ceil(outlineW + 28);
-  const cw = Math.ceil(maxLineW + padX * 2);
+  const baseCw = Math.ceil(maxLineW + padX * 2);
+  const cw = Math.ceil(baseCw * stretchX);
   const ch = Math.ceil(lineH * lines.length + padY * 2);
 
   const canvas = document.createElement('canvas');
@@ -1074,6 +1077,8 @@ export function rasterizeBrandTextLayer(layer: BrandTextLayer): { canvas: HTMLCa
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
+  ctx.save();
+  ctx.scale(stretchX, 1);
   ctx.font = fontSpec;
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
@@ -1082,8 +1087,8 @@ export function rasterizeBrandTextLayer(layer: BrandTextLayer): { canvas: HTMLCa
   lines.forEach((line, idx) => {
     const lw = lineWidths[idx];
     let startX = padX;
-    if (align === 'center') startX = (cw - lw) / 2;
-    else if (align === 'right') startX = cw - padX - lw;
+    if (align === 'center') startX = (baseCw - lw) / 2;
+    else if (align === 'right') startX = baseCw - padX - lw;
     const y = padY + lineH * idx + lineH / 2;
 
     const drawChars = (isStroke: boolean) => {
@@ -1109,6 +1114,7 @@ export function rasterizeBrandTextLayer(layer: BrandTextLayer): { canvas: HTMLCa
     ctx.fillStyle = layer.color || '#ffffff';
     drawChars(false);
   });
+  ctx.restore();
 
   return { canvas, aspect: ch / cw };
 }

@@ -30,6 +30,7 @@ interface BrandComposerProps {
   printFinish: LogoPrintFinish;
   onPrintFinishChange: (finish: LogoPrintFinish) => void;
   activeImageUrl?: string | null;
+  onUseExtractedLogo?: (dataUrl: string, name: string) => void;
   isLight?: boolean;
 }
 
@@ -68,6 +69,7 @@ export function BrandComposer({
   printFinish,
   onPrintFinishChange,
   activeImageUrl,
+  onUseExtractedLogo,
   isLight = false,
 }: BrandComposerProps) {
   const [selectedId, setSelectedId] = useState<string>(layers[0]?.id || '');
@@ -164,6 +166,97 @@ export function BrandComposer({
     const next = layers.filter((l) => l.id !== id);
     onChange(next);
     if (selectedId === id) setSelectedId(next[0]?.id || '');
+  };
+
+  const handleExtractPrintPng = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const objUrl = URL.createObjectURL(file);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not load print image'));
+        el.src = objUrl;
+      });
+      const c = document.createElement('canvas');
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(1, img.naturalWidth, img.naturalHeight));
+      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      URL.revokeObjectURL(objUrl);
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const imgData = ctx.getImageData(0, 0, c.width, c.height);
+      const d = imgData.data;
+
+      // Median RGB of outer border pixels = garment background color
+      const rs: number[] = [];
+      const gs: number[] = [];
+      const bs: number[] = [];
+      const step = Math.max(1, Math.floor(Math.max(c.width, c.height) / 40));
+      for (let x = 0; x < c.width; x += step) {
+        for (const y of [0, c.height - 1]) {
+          const p = (y * c.width + x) * 4;
+          rs.push(d[p]); gs.push(d[p + 1]); bs.push(d[p + 2]);
+        }
+      }
+      for (let y = 0; y < c.height; y += step) {
+        for (const x of [0, c.width - 1]) {
+          const p = (y * c.width + x) * 4;
+          rs.push(d[p]); gs.push(d[p + 1]); bs.push(d[p + 2]);
+        }
+      }
+      rs.sort((a, b) => a - b); gs.sort((a, b) => a - b); bs.sort((a, b) => a - b);
+      const mid = Math.floor(rs.length / 2);
+      const bgR = rs[mid] ?? 0, bgG = gs[mid] ?? 0, bgB = bs[mid] ?? 0;
+
+      // Soft background removal + tight auto-crop to ink pixels
+      let minX = c.width, minY = c.height, maxX = 0, maxY = 0;
+      const lowT = 32, highT = 76;
+      for (let y = 0; y < c.height; y++) {
+        for (let x = 0; x < c.width; x++) {
+          const p = (y * c.width + x) * 4;
+          const dist = Math.hypot(d[p] - bgR, d[p + 1] - bgG, d[p + 2] - bgB);
+          if (dist <= lowT) {
+            d[p + 3] = 0;
+          } else {
+            if (dist < highT) {
+              d[p + 3] = Math.round(((dist - lowT) / (highT - lowT)) * d[p + 3]);
+            }
+            if (d[p + 3] > 20) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+
+      let outCanvas = c;
+      if (maxX > minX && maxY > minY) {
+        const pad = 6;
+        const cx = Math.max(0, minX - pad);
+        const cy = Math.max(0, minY - pad);
+        const cw = Math.min(c.width - cx, maxX - minX + 1 + pad * 2);
+        const ch = Math.min(c.height - cy, maxY - minY + 1 + pad * 2);
+        outCanvas = document.createElement('canvas');
+        outCanvas.width = cw;
+        outCanvas.height = ch;
+        outCanvas.getContext('2d')?.drawImage(c, cx, cy, cw, ch, 0, 0, cw, ch);
+      }
+
+      const dataUrl = outCanvas.toDataURL('image/png');
+      const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Extracted Print';
+      onUseExtractedLogo?.(dataUrl, cleanName);
+      flash('Print extracted as transparent PNG & loaded as Custom HD Logo!');
+    } catch (err: any) {
+      flash(err?.message || 'Failed to extract print PNG');
+    }
   };
 
   const handleUploadFont = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -339,6 +432,14 @@ export function BrandComposer({
           >
             Paste Format
           </button>
+          <label
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-2 py-1 text-[10px] font-semibold text-emerald-300 cursor-pointer"
+            title="Upload close-up of real cloth print → auto removes background → loads exact transparent PNG as HD Logo"
+          >
+            <Upload className="h-3 w-3" />
+            Extract Print PNG
+            <input type="file" accept="image/*" onChange={(e) => void handleExtractPrintPng(e)} className="hidden" />
+          </label>
           <button
             type="button"
             onClick={() => handleAddLayer()}
@@ -523,23 +624,23 @@ export function BrandComposer({
             </div>
           </div>
 
-          {/* Basic Position & Size (Image-Relative % — zero screen-size drift) */}
+          {/* Basic Position & Size (smooth continuous scroll to any exact number) */}
           <div className="grid grid-cols-2 gap-2 text-[10px]">
             <label className="space-y-0.5">
-              <span className="flex justify-between"><span>Size</span><span>{active.widthPct}%</span></span>
-              <input type="range" min={2} max={85} step={0.5} value={active.widthPct} onChange={(e) => updateActive({ widthPct: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              <span className="flex justify-between"><span>Size</span><span>{Number(active.widthPct).toFixed(1)}%</span></span>
+              <input type="range" min={1} max={90} step={0.1} value={active.widthPct} onChange={(e) => updateActive({ widthPct: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
             </label>
             <label className="space-y-0.5">
-              <span className="flex justify-between"><span>Rotate</span><span>{active.angle}°</span></span>
-              <input type="range" min={-180} max={180} step={1} value={active.angle} onChange={(e) => updateActive({ angle: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              <span className="flex justify-between"><span>Rotate</span><span>{Number(active.angle).toFixed(1)}°</span></span>
+              <input type="range" min={-180} max={180} step={0.1} value={active.angle} onChange={(e) => updateActive({ angle: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
             </label>
             <label className="space-y-0.5">
-              <span className="flex justify-between"><span>Left / Right (X)</span><span>{active.x}%</span></span>
-              <input type="range" min={5} max={95} step={0.5} value={active.x} onChange={(e) => updateActive({ x: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              <span className="flex justify-between"><span>Left / Right (X)</span><span>{Number(active.x).toFixed(1)}%</span></span>
+              <input type="range" min={0} max={100} step={0.1} value={active.x} onChange={(e) => updateActive({ x: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
             </label>
             <label className="space-y-0.5">
-              <span className="flex justify-between"><span>Up / Down (Y)</span><span>{active.y}%</span></span>
-              <input type="range" min={5} max={95} step={0.5} value={active.y} onChange={(e) => updateActive({ y: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              <span className="flex justify-between"><span>Up / Down (Y)</span><span>{Number(active.y).toFixed(1)}%</span></span>
+              <input type="range" min={0} max={100} step={0.1} value={active.y} onChange={(e) => updateActive({ y: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
             </label>
           </div>
 
@@ -548,34 +649,38 @@ export function BrandComposer({
             onClick={() => setShowAdvanced((v) => !v)}
             className="text-[10px] font-semibold opacity-75 hover:opacity-100 underline cursor-pointer"
           >
-            {showAdvanced ? 'Hide advanced controls' : 'More controls (outline, spacing, wrap, curve)'}
+            {showAdvanced ? 'Hide advanced controls' : 'More controls (stretch, spacing, outline, wrap, curve)'}
           </button>
 
           {showAdvanced && (
             <div className="grid grid-cols-2 gap-2 text-[10px] pt-1">
               <label className="space-y-0.5">
-                <span className="flex justify-between"><span>Outline Width</span><span>{active.outlineWidth || 0}</span></span>
-                <input type="range" min={0} max={10} step={0.5} value={active.outlineWidth || 0} onChange={(e) => updateActive({ outlineWidth: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+                <span className="flex justify-between"><span>Stretch X</span><span>{(active.stretchX || 1).toFixed(2)}×</span></span>
+                <input type="range" min={0.4} max={2.5} step={0.01} value={active.stretchX || 1} onChange={(e) => updateActive({ stretchX: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
               </label>
               <label className="space-y-0.5">
-                <span className="flex justify-between"><span>Letter Spacing</span><span>{active.letterSpacing ?? 2}</span></span>
-                <input type="range" min={-2} max={18} step={1} value={active.letterSpacing ?? 2} onChange={(e) => updateActive({ letterSpacing: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+                <span className="flex justify-between"><span>Letter Spacing</span><span>{Number(active.letterSpacing ?? 2).toFixed(1)}</span></span>
+                <input type="range" min={-10} max={120} step={0.5} value={active.letterSpacing ?? 2} onChange={(e) => updateActive({ letterSpacing: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              </label>
+              <label className="space-y-0.5">
+                <span className="flex justify-between"><span>Outline Width</span><span>{Number(active.outlineWidth || 0).toFixed(1)}</span></span>
+                <input type="range" min={0} max={12} step={0.1} value={active.outlineWidth || 0} onChange={(e) => updateActive({ outlineWidth: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
               </label>
               <label className="space-y-0.5">
                 <span className="flex justify-between"><span>Line Height</span><span>{(active.lineHeight || 1.15).toFixed(2)}</span></span>
-                <input type="range" min={0.9} max={1.9} step={0.05} value={active.lineHeight || 1.15} onChange={(e) => updateActive({ lineHeight: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+                <input type="range" min={0.8} max={2.0} step={0.01} value={active.lineHeight || 1.15} onChange={(e) => updateActive({ lineHeight: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
               </label>
               <label className="space-y-0.5">
-                <span className="flex justify-between"><span>Curve Arc</span><span>{active.bend || 0}</span></span>
-                <input type="range" min={-30} max={30} step={1} value={active.bend || 0} onChange={(e) => updateActive({ bend: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+                <span className="flex justify-between"><span>Curve Arc</span><span>{Number(active.bend || 0).toFixed(1)}</span></span>
+                <input type="range" min={-30} max={30} step={0.5} value={active.bend || 0} onChange={(e) => updateActive({ bend: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
               </label>
               <label className="space-y-0.5">
                 <span className="flex justify-between"><span>Wrap X</span><span>{((active.wrapX || 0) * 100).toFixed(0)}%</span></span>
-                <input type="range" min={-1} max={1} step={0.05} value={active.wrapX || 0} onChange={(e) => updateActive({ wrapX: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+                <input type="range" min={-1} max={1} step={0.01} value={active.wrapX || 0} onChange={(e) => updateActive({ wrapX: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
               </label>
               <label className="space-y-0.5">
                 <span className="flex justify-between"><span>Turn L/R</span><span>{((active.turn || 0) * 100).toFixed(0)}%</span></span>
-                <input type="range" min={-1} max={1} step={0.05} value={active.turn || 0} onChange={(e) => updateActive({ turn: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+                <input type="range" min={-1} max={1} step={0.01} value={active.turn || 0} onChange={(e) => updateActive({ turn: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
               </label>
               <div className="col-span-2 flex items-center justify-between gap-2 pt-1">
                 <div className="flex gap-1">

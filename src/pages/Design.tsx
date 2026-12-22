@@ -10157,6 +10157,7 @@ const [eraseSearchQuery, setEraseSearchQuery] = useState('');
 const [showAllMySetsInEraser, setShowAllMySetsInEraser] = useState(false);
 
 const handleLoadImageForEraser = (imageUrl: string) => {
+  setMode('removelogo');
   setResult(imageUrl);
   setCleanResultBackup(imageUrl);
   setRenderedImgAspect(null);
@@ -15163,6 +15164,19 @@ return (
                           setIsOptionBDirty(true);
                         }}
                         activeImageUrl={resolveImageUrl(cleanResultBackup || result) || null}
+                        onUseExtractedLogo={(dataUrl, name) => {
+                          setCustomLogoUrl(dataUrl);
+                          setCustomLogoName(name);
+                          try {
+                            localStorage.setItem('pixeljadu_custom_hd_logo', dataUrl);
+                            localStorage.setItem('pixeljadu_custom_hd_logo_name', name);
+                          } catch { }
+                          setChestLogoStyle('custom');
+                          setShowHdLogoOverlay(true);
+                          setActiveLogoTarget('chest');
+                          setActiveRenderOption('b');
+                          setIsOptionBDirty(true);
+                        }}
                         isLight={isLight}
                       />
 
@@ -17409,8 +17423,8 @@ return (
               </div>
             )}
 
-            {/* Batch Renders Strip (5-Pose, Multi-Model, or Multi-Swap) */}
-            {fivePoseItems.length > 0 && (
+            {/* Batch Renders Strip (5-Pose, Multi-Model, or Multi-Swap) — hidden inside Erase sub-tab */}
+            {fivePoseItems.length > 0 && mode !== 'removelogo' && !isEraseMode && (
               <div className={`border-b p-3 ${isLight ? 'border-gray-200 bg-gray-50' : 'border-white/10 bg-black/30'}`}>
                 <div className="flex items-center justify-between mb-2">
                   <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-900' : 'text-white/60'}`}>
@@ -17597,8 +17611,8 @@ return (
               </div>
             )}
 
-            {/* Before & After: Show Selected Model (Target Pose) directly above Generated Output */}
-            {(() => {
+            {/* Before & After: Show Selected Model (Target Pose) directly above Generated Output — hidden inside Erase sub-tab */}
+            {mode !== 'removelogo' && !isEraseMode && (() => {
               const activeSelectedModel =
                 fivePoseItems[selectedPoseIndex]?.model?.url ||
                 effectiveModels[selectedPoseIndex]?.url ||
