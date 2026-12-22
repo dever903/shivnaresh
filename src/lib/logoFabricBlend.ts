@@ -11,6 +11,37 @@ export interface LogoQuadPoint {
 
 export type LogoQuadCorners = [LogoQuadPoint, LogoQuadPoint, LogoQuadPoint, LogoQuadPoint];
 
+export type LogoPrintFinish = 'sublimation' | 'screenprint' | 'embroidery';
+
+export interface BrandTextLayer {
+  id: string;
+  name?: string;
+  text: string; // single or multi-line (\n)
+  fontFamily: string;
+  fontWeight?: number; // 400..900
+  italic?: boolean;
+  uppercase?: boolean;
+  align?: 'left' | 'center' | 'right';
+  color: string;
+  outlineColor?: string;
+  outlineWidth?: number; // 0..12
+  letterSpacing?: number; // px relative to base font
+  lineHeight?: number; // multiplier 0.9..2.0
+  x: number; // 0..100 % of image width
+  y: number; // 0..100 % of image height
+  widthPct: number; // normalized % of image width (4..90)
+  angle: number; // -180..180 deg
+  turn?: number; // -1..1
+  tilt?: number; // -1..1
+  wrapX?: number; // -1..1
+  wrapY?: number; // -1..1
+  bend?: number; // -30..30
+  printFinish?: LogoPrintFinish;
+  fabricBlend?: boolean;
+  autoSkinMask?: boolean;
+  enabled?: boolean;
+}
+
 export interface RenderLogoSlotParams {
   ctx: CanvasRenderingContext2D;
   logoImg: HTMLImageElement | HTMLCanvasElement;
@@ -34,6 +65,8 @@ export interface RenderLogoSlotParams {
   bend?: number; // -30..30
   fabricBlend?: boolean; // default true
   surfaceWarp?: boolean; // default true when fabricBlend is true
+  /** Real print finish shader: sublimation | screenprint | embroidery (default screenprint). */
+  printFinish?: LogoPrintFinish;
   autoSkinMask?: boolean; // default false
   cutStrokes?: LogoCutStroke[];
   canvasW: number;
@@ -238,17 +271,20 @@ export function computeSurfaceWarpAt(
   warpGain: number,
   maxDisp: number
 ): { dx: number; dy: number; crease: number } {
-  const s1 = 2;
-  const s2 = Math.max(3, Math.round(rCoarse * 0.5));
+  const s1 = Math.max(2, Math.round(rFine * 1.2));
+  const s2 = Math.max(4, Math.round(rCoarse * 0.45));
   const gx1 = sampleBoxMean(sat, w, h, x + s1, y, rFine) - sampleBoxMean(sat, w, h, x - s1, y, rFine);
   const gy1 = sampleBoxMean(sat, w, h, x, y + s1, rFine) - sampleBoxMean(sat, w, h, x, y - s1, rFine);
   const gx2 = sampleBoxMean(sat, w, h, x + s2, y, rCoarse) - sampleBoxMean(sat, w, h, x - s2, y, rCoarse);
   const gy2 = sampleBoxMean(sat, w, h, x, y + s2, rCoarse) - sampleBoxMean(sat, w, h, x, y - s2, rCoarse);
 
-  const gx = gx1 * 0.6 + gx2 * 0.4;
-  const gy = gy1 * 0.6 + gy2 * 0.4;
-  const dx = Math.max(-maxDisp, Math.min(maxDisp, gx * warpGain));
-  const dy = Math.max(-maxDisp, Math.min(maxDisp, gy * warpGain));
+  const gx = gx1 * 0.25 + gx2 * 0.75;
+  const gy = gy1 * 0.25 + gy2 * 0.75;
+  // Stripe-safe gate: suppress warp across sharp high-contrast seam/stripe/logo edges so letterforms stay crisp
+  const gradMag = Math.hypot(gx1, gy1);
+  const stripeAtten = gradMag > 0.12 ? Math.max(0.0, 1 - (gradMag - 0.12) * 5.5) : 1;
+  const dx = Math.max(-maxDisp, Math.min(maxDisp, gx * warpGain * stripeAtten));
+  const dy = Math.max(-maxDisp, Math.min(maxDisp, gy * warpGain * stripeAtten));
   const crease = sampleBoxMean(sat, w, h, x, y, rFine) - sampleBoxMean(sat, w, h, x, y, rCoarse);
   return { dx, dy, crease };
 }
@@ -286,6 +322,174 @@ export function estimateBorderFabricColor(data: Uint8ClampedArray, w: number, h:
   }
   if (count === 0) return [128, 128, 128];
   return [Math.round(rSum / count), Math.round(gSum / count), Math.round(bSum / count)];
+}
+
+/** Build soft mask (1 = garment/keep, 0 = studio backdrop/clip) when logo spills off a uniform studio background edge. */
+function buildGarmentClipMask(
+  ctx: CanvasRenderingContext2D,
+  gData: Uint8ClampedArray,
+  boxY: number,
+  boxW: number,
+  boxH: number,
+  canvasW: number,
+  canvasH: number
+): Float32Array | null {
+  // Sample outer left & right canvas margins SEPARATELY along the logo's Y band
+  const yStart = Math.max(0, boxY);
+  const yEnd = Math.min(canvasH - 1, boxY + boxH - 1);
+  const bandH = Math.max(1, yEnd - yStart + 1);
+  const yStep = Math.max(1, Math.floor(bandH / 24));
+
+  const sampleMargin = (sx: number): { r: number; g: number; b: number; mad: number; sat: number } | null => {
+    try {
+      const col = ctx.getImageData(sx, yStart, 1, bandH).data;
+      const pts: Array<[number, number, number]> = [];
+      for (let ry = 0; ry < col.length / 4; ry += yStep) {
+        const p = ry * 4;
+        if (col[p + 3] > 200) pts.push([col[p], col[p + 1], col[p + 2]]);
+      }
+      if (pts.length < 4) return null;
+      const rs = pts.map((s) => s[0]).sort((a, b) => a - b);
+      const gs = pts.map((s) => s[1]).sort((a, b) => a - b);
+      const bs = pts.map((s) => s[2]).sort((a, b) => a - b);
+      const mid = Math.floor(pts.length / 2);
+      const r = rs[mid];
+      const g = gs[mid];
+      const b = bs[mid];
+      let madSum = 0;
+      for (let i = 0; i < pts.length; i++) {
+        madSum += Math.hypot(pts[i][0] - r, pts[i][1] - g, pts[i][2] - b);
+      }
+      const mad = madSum / pts.length;
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      return { r, g, b, mad, sat };
+    } catch {
+      return null;
+    }
+  };
+
+  // Pick only genuinely uniform, low-chroma studio backdrop margins (never mix cloth + backdrop)
+  const left = sampleMargin(2);
+  const right = canvasW > 6 ? sampleMargin(canvasW - 3) : null;
+  const candidates = [left, right].filter(
+    (m): m is { r: number; g: number; b: number; mad: number; sat: number } =>
+      m !== null && m.mad <= 16 && m.sat <= 28
+  );
+  if (candidates.length === 0) return null;
+  // Choose the most uniform margin (lowest MAD)
+  candidates.sort((a, b) => a.mad - b.mad);
+  const bg = candidates[0];
+  const bgR = bg.r;
+  const bgG = bg.g;
+  const bgB = bg.b;
+  const bgRG = bgR - bgG;
+  const bgGB = bgG - bgB;
+
+  // Vignette-safe RGB + strict chroma distance so neutral grey studio gradients are clipped
+  // while colored garments (olive/green/blue/red/brown) are never touched
+  const rgbThresh = 60;
+  const chromaThresh = 10;
+  const stepThresh = 14;
+  const n = boxW * boxH;
+  const bgFlag = new Uint8Array(n); // 1 = connected studio background
+  const queue = new Int32Array(n);
+  let qHead = 0;
+  let qTail = 0;
+  let borderTotal = 0;
+  let borderBg = 0;
+
+  const isBg = (idx: number): boolean => {
+    const p = idx * 4;
+    const r = gData[p];
+    const g = gData[p + 1];
+    const b = gData[p + 2];
+    if (Math.hypot(r - bgR, g - bgG, b - bgB) > rgbThresh) return false;
+    return (
+      Math.abs((r - g) - bgRG) <= chromaThresh &&
+      Math.abs((g - b) - bgGB) <= chromaThresh
+    );
+  };
+
+  const canStep = (fromIdx: number, toIdx: number): boolean => {
+    if (!isBg(toIdx)) return false;
+    const p1 = fromIdx * 4;
+    const p2 = toIdx * 4;
+    return (
+      Math.hypot(gData[p1] - gData[p2], gData[p1 + 1] - gData[p2 + 1], gData[p1 + 2] - gData[p2 + 2]) <= stepThresh
+    );
+  };
+
+  const trySeed = (x: number, y: number) => {
+    borderTotal++;
+    const idx = y * boxW + x;
+    if (isBg(idx)) {
+      borderBg++;
+      if (!bgFlag[idx]) {
+        bgFlag[idx] = 1;
+        queue[qTail++] = idx;
+      }
+    }
+  };
+
+  for (let x = 0; x < boxW; x++) {
+    trySeed(x, 0);
+    if (boxH > 1) trySeed(x, boxH - 1);
+  }
+  for (let y = 1; y < boxH - 1; y++) {
+    trySeed(0, y);
+    if (boxW > 1) trySeed(boxW - 1, y);
+  }
+
+  // Skip if logo is fully inside garment (<2% bg edge) or fully over matching-color shirt (>95% bg edge)
+  const bgRatio = borderBg / Math.max(1, borderTotal);
+  if (bgRatio < 0.02 || bgRatio > 0.95) return null;
+
+  // 4-connected BFS flood fill from backdrop border pixels, stopping at sharp garment edge
+  while (qHead < qTail) {
+    const idx = queue[qHead++];
+    const x = idx % boxW;
+    const y = (idx - x) / boxW;
+    if (x > 0) {
+      const ni = idx - 1;
+      if (!bgFlag[ni] && canStep(idx, ni)) { bgFlag[ni] = 1; queue[qTail++] = ni; }
+    }
+    if (x < boxW - 1) {
+      const ni = idx + 1;
+      if (!bgFlag[ni] && canStep(idx, ni)) { bgFlag[ni] = 1; queue[qTail++] = ni; }
+    }
+    if (y > 0) {
+      const ni = idx - boxW;
+      if (!bgFlag[ni] && canStep(idx, ni)) { bgFlag[ni] = 1; queue[qTail++] = ni; }
+    }
+    if (y < boxH - 1) {
+      const ni = idx + boxW;
+      if (!bgFlag[ni] && canStep(idx, ni)) { bgFlag[ni] = 1; queue[qTail++] = ni; }
+    }
+  }
+
+  // Clean 1px edge trim so zero white halo/sliver leaks onto anti-aliased backdrop pixels
+  const mask = new Float32Array(n);
+  for (let y = 0; y < boxH; y++) {
+    for (let x = 0; x < boxW; x++) {
+      const idx = y * boxW + x;
+      if (bgFlag[idx]) {
+        mask[idx] = 0;
+        continue;
+      }
+      let bgNeighbors = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= boxH) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= boxW) continue;
+          if (bgFlag[ny * boxW + nx]) bgNeighbors++;
+        }
+      }
+      mask[idx] = bgNeighbors >= 3 ? 0 : bgNeighbors > 0 ? 0.25 : 1;
+    }
+  }
+  return mask;
 }
 
 /** Detect foreground skin/hand pixels while guarding against beige/tan garments */
@@ -363,6 +567,7 @@ export function renderRealisticLogoSlot({
   bend = 0,
   fabricBlend = true,
   surfaceWarp = fabricBlend,
+  printFinish = 'screenprint',
   autoSkinMask = false,
   cutStrokes = [],
   canvasW,
@@ -388,7 +593,7 @@ export function renderRealisticLogoSlot({
   const effW = logoW * absPersp;
   const effH = logoH * absTilt;
   const bendAmp = Math.abs(bend) * 0.012 * effH;
-  const pad = Math.ceil(bendAmp) + 8;
+  const pad = Math.ceil(bendAmp) + (fabricBlend ? 18 : 8);
 
   // Build destination quad in main-canvas pixel coords when using mesh warp
   let dstQuad: LogoQuadCorners | null = null;
@@ -605,6 +810,9 @@ export function renderRealisticLogoSlot({
   const fabricRgb = autoSkinMask ? estimateBorderFabricColor(gData, boxW, boxH) : ([128, 128, 128] as [number, number, number]);
 
   // Precompute garment luminance map (0..1) and mean luminance for fold warp & shading
+  const garmentClipMask = fabricBlend
+    ? buildGarmentClipMask(ctx, gData, boxY, boxW, boxH, canvasW, canvasH)
+    : null;
   const lum = new Float32Array(boxW * boxH);
   let lumSum = 0;
   for (let i = 0; i < boxW * boxH; i++) {
@@ -643,14 +851,20 @@ export function renderRealisticLogoSlot({
     }
   }
 
-  // 3. Single O(W*H) pass: homography + cylindrical wrap + 2-scale drape/crease warp + shading + grain
+  // 3. Single O(W*H) pass: homography + cylindrical wrap + 2-scale drape/crease warp + illumination-ratio shading + grain
   const useSurfaceWarp = fabricBlend && surfaceWarp;
-  const dispScale = fabricBlend ? Math.min(2.4, Math.max(0.8, logoW / 160)) : 0;
+  const refDim = Math.max(logoW, logoH);
+  const dispScale = fabricBlend ? Math.min(1.6, Math.max(0.6, refDim / 200)) : 0;
   const sat = useSurfaceWarp ? buildLuminanceIntegral(lum, boxW, boxH) : null;
-  const rFine = 2;
-  const rCoarse = Math.max(5, Math.min(12, Math.round(Math.min(boxW, boxH) * 0.08)));
-  const warpGain = dispScale * 18;
-  const maxDisp = Math.min(6, Math.max(4, dispScale * 2.5));
+  const rFine = Math.max(3, Math.min(5, Math.round(refDim * 0.02)));
+  const rCoarse = Math.max(12, Math.min(28, Math.round(Math.min(boxW, boxH) * 0.18)));
+  const warpGain = dispScale * 10;
+  const maxDisp = Math.min(3.5, Math.max(1.2, refDim * 0.012));
+  const useEmbroideryShadow = fabricBlend && printFinish === 'embroidery';
+  const embShOff = useEmbroideryShadow ? Math.max(1, Math.min(2, Math.round(refDim / 200))) : 0;
+  // Store warped alpha map when rendering embroidery so raised contact shadow follows turn/tilt/wrap/bend/cuts 1:1
+  const embAlphaBuf = useEmbroideryShadow ? new Float32Array(boxW * boxH) : null;
+  const fgRgbBuf = useEmbroideryShadow ? new Uint8ClampedArray(boxW * boxH * 3) : null;
 
   for (let y = 0; y < boxH; y++) {
     for (let x = 0; x < boxW; x++) {
@@ -679,6 +893,7 @@ export function renderRealisticLogoSlot({
         const [sr, sg, sb, rawA] = sampleBilinearRgba(srcData, srcW, srcH, uv.u * (srcW - 1), uv.v * (srcH - 1));
         alpha = (rawA / 255) * 0.96;
         if (activeStrokes.length > 0) alpha *= evalCutAlpha(x, y);
+        if (garmentClipMask) alpha *= garmentClipMask[idx];
         if (skinAlpha) alpha *= skinAlpha[idx];
         if (alpha <= 0.01) continue;
         lr = sr;
@@ -688,6 +903,7 @@ export function renderRealisticLogoSlot({
         if (sat) {
           const [sr, sg, sb, rawA] = sampleBilinearRgba(lData, boxW, boxH, x + dx, y + dy);
           alpha = (rawA / 255) * 0.96;
+          if (garmentClipMask) alpha *= garmentClipMask[idx];
           if (skinAlpha) alpha *= skinAlpha[idx];
           if (alpha <= 0.01) continue;
           lr = sr;
@@ -698,6 +914,7 @@ export function renderRealisticLogoSlot({
           const sy = Math.max(0, Math.min(boxH - 1, Math.round(y + dy)));
           const sIdx = (sy * boxW + sx) * 4;
           alpha = (lData[sIdx + 3] / 255) * 0.96;
+          if (garmentClipMask) alpha *= garmentClipMask[idx];
           if (skinAlpha) alpha *= skinAlpha[idx];
           if (alpha <= 0.01) continue;
           lr = lData[sIdx];
@@ -711,34 +928,249 @@ export function renderRealisticLogoSlot({
       const p = idx * 4;
       if (fabricBlend) {
         const localLum = lum[idx];
-        const delta = localLum - meanLum + crease * 0.35;
+        // Luminance-only illumination ratio: preserves exact brand hex hue while following deep fold shadows
+        const illumRatio = Math.max(0.35, Math.min(1.25, localLum / meanLum));
+        const softDelta = Math.max(-0.42, Math.min(0.28, (illumRatio - 1) + crease * 0.85));
         const logoLum = (0.2126 * lr + 0.7152 * lg + 0.0722 * lb) / 255;
-        if (logoLum < 0.25) {
-          // Dark/black logo: lift bright fabric folds subtly so creases stay visible
-          const lift = Math.max(0, delta) * 75;
-          const shade = delta < 0 ? 1 + delta * 0.35 : 1;
-          lr = clampByte(lr * shade + lift);
-          lg = clampByte(lg * shade + lift);
-          lb = clampByte(lb * shade + lift);
+
+        const strength =
+          printFinish === 'sublimation' ? 0.88 : printFinish === 'embroidery' ? 0.72 : 0.58;
+        const minShade =
+          printFinish === 'sublimation' ? 0.48 : printFinish === 'embroidery' ? 0.54 : 0.60;
+
+        if (logoLum < 0.18) {
+          // Rich black stays truly black — only subtle crease sheen on bright highlights
+          const highlightLift = Math.max(0, softDelta) * (printFinish === 'sublimation' ? 42 : 24);
+          lr = clampByte(lr + highlightLift);
+          lg = clampByte(lg + highlightLift);
+          lb = clampByte(lb + highlightLift);
         } else {
-          // Light/colored logo: multiply shadows gently on dark folds + subtle highlight lift
-          const shade = Math.max(0.62, Math.min(1.12, 1 + delta * 0.55));
+          // Pull pure digital white slightly toward ambient garment lighting so it stops glowing like a sticker
+          const whiteMatte = logoLum > 0.85 ? (printFinish === 'screenprint' ? 0.94 : 0.90) : 1.0;
+          const shade = Math.max(minShade, Math.min(1.08, (1 + softDelta * strength) * whiteMatte));
           lr = clampByte(lr * shade);
           lg = clampByte(lg * shade);
           lb = clampByte(lb * shade);
         }
-        // Subtle 7% garment grain/weave blend
-        lr = clampByte(lr * 0.93 + gData[p] * 0.07);
-        lg = clampByte(lg * 0.93 + gData[p + 1] * 0.07);
-        lb = clampByte(lb * 0.93 + gData[p + 2] * 0.07);
+
+        if (printFinish === 'embroidery') {
+          // Real diagonal satin-stitch ridges visible even on pure white (#FFFFFF) and pure black (#000000)
+          const ridge = Math.sin((x + y * 0.55) * 1.45);
+          const stitchDelta = logoLum > 0.5 ? ridge * 14 - 8 : ridge * 12 + 6;
+          lr = clampByte(lr + stitchDelta);
+          lg = clampByte(lg + stitchDelta);
+          lb = clampByte(lb + stitchDelta);
+        } else if (printFinish === 'sublimation') {
+          // Let delicate garment luminance weave show through dyed ink
+          const weave = (localLum - meanLum) * 34;
+          lr = clampByte(lr + weave);
+          lg = clampByte(lg + weave);
+          lb = clampByte(lb + weave);
+          alpha *= 0.90;
+        }
       }
 
-      const inv = 1 - alpha;
-      gData[p] = clampByte(lr * alpha + gData[p] * inv);
-      gData[p + 1] = clampByte(lg * alpha + gData[p + 1] * inv);
-      gData[p + 2] = clampByte(lb * alpha + gData[p + 2] * inv);
+      if (embAlphaBuf && fgRgbBuf) {
+        embAlphaBuf[idx] = alpha;
+        const c3 = idx * 3;
+        fgRgbBuf[c3] = lr;
+        fgRgbBuf[c3 + 1] = lg;
+        fgRgbBuf[c3 + 2] = lb;
+      } else {
+        const inv = 1 - alpha;
+        gData[p] = clampByte(lr * alpha + gData[p] * inv);
+        gData[p + 1] = clampByte(lg * alpha + gData[p + 1] * inv);
+        gData[p + 2] = clampByte(lb * alpha + gData[p + 2] * inv);
+      }
+    }
+  }
+
+  // Two-step embroidery composite: warp-accurate dark contact shadow -> raised micro-beveled stitched foreground
+  if (embAlphaBuf && fgRgbBuf) {
+    // 1. Cast subtle contact shadow shifted down-right onto garment (attenuated in deep folds)
+    for (let y = 0; y < boxH; y++) {
+      for (let x = 0; x < boxW; x++) {
+        const sx = x - embShOff;
+        const sy = y - embShOff;
+        if (sx < 0 || sy < 0) continue;
+        const sa = embAlphaBuf[sy * boxW + sx];
+        if (sa <= 0.02) continue;
+        const idx = y * boxW + x;
+        const shadowScale = 0.4 + 0.6 * Math.min(1, lum[idx] / meanLum);
+        const p = idx * 4;
+        const darken = 1 - sa * 0.22 * shadowScale;
+        gData[p] = clampByte(gData[p] * darken);
+        gData[p + 1] = clampByte(gData[p + 1] * darken);
+        gData[p + 2] = clampByte(gData[p + 2] * darken);
+      }
+    }
+    // 2. Blend stitched foreground with subtle light-aware top-left highlight & bottom-right edge bevel
+    for (let y = 0; y < boxH; y++) {
+      for (let x = 0; x < boxW; x++) {
+        const idx = y * boxW + x;
+        const a = embAlphaBuf[idx];
+        if (a <= 0.01) continue;
+        const tlA = x > 0 && y > 0 ? embAlphaBuf[(y - 1) * boxW + (x - 1)] : 0;
+        const brA = x < boxW - 1 && y < boxH - 1 ? embAlphaBuf[(y + 1) * boxW + (x + 1)] : 0;
+        const bevel = (brA - tlA) * 14 * Math.min(1.1, lum[idx] / meanLum);
+        const c3 = idx * 3;
+        const p = idx * 4;
+        const lr = clampByte(fgRgbBuf[c3] + bevel);
+        const lg = clampByte(fgRgbBuf[c3 + 1] + bevel);
+        const lb = clampByte(fgRgbBuf[c3 + 2] + bevel);
+        const inv = 1 - a;
+        gData[p] = clampByte(lr * a + gData[p] * inv);
+        gData[p + 1] = clampByte(lg * a + gData[p + 1] * inv);
+        gData[p + 2] = clampByte(lb * a + gData[p + 2] * inv);
+      }
     }
   }
 
   ctx.putImageData(garmentImgData, boxX, boxY);
+}
+
+/** Rasterize a single or multi-line BrandTextLayer to an offscreen crisp high-DPI canvas */
+export function rasterizeBrandTextLayer(layer: BrandTextLayer): { canvas: HTMLCanvasElement; aspect: number } | null {
+  const rawText = String(layer.text || '');
+  const text = layer.uppercase ? rawText.toUpperCase() : rawText;
+  const lines = text.split(/\r?\n/);
+  if (lines.every((l) => !l.trim())) return null;
+
+  const baseSize = 140;
+  const weight = Math.max(400, Math.min(900, Math.round(layer.fontWeight || 800)));
+  const fontStyle = layer.italic ? 'italic ' : '';
+  const family = (layer.fontFamily || 'Oswald, Impact, sans-serif').replace(/['"]/g, '');
+  const fontSpec = `${fontStyle}${weight} ${baseSize}px "${family}", sans-serif`;
+  const letterSpacing = Number.isFinite(layer.letterSpacing) ? Number(layer.letterSpacing) : 2;
+  const lineHeightMul = Math.max(0.9, Math.min(2.0, Number(layer.lineHeight) || 1.15));
+  const outlineW = Math.max(0, Math.min(24, Number(layer.outlineWidth || 0) * 2));
+  const align = layer.align || 'center';
+
+  const measureCanvas = document.createElement('canvas');
+  const mCtx = measureCanvas.getContext('2d');
+  if (!mCtx) return null;
+  mCtx.font = fontSpec;
+
+  const measureLine = (line: string): number => {
+    if (!letterSpacing) return mCtx.measureText(line).width;
+    let total = 0;
+    for (let i = 0; i < line.length; i++) {
+      total += mCtx.measureText(line[i]).width + (i < line.length - 1 ? letterSpacing : 0);
+    }
+    return total;
+  };
+
+  const lineWidths = lines.map((l) => measureLine(l));
+  const maxLineW = Math.max(40, ...lineWidths);
+  const lineH = baseSize * lineHeightMul;
+  const padX = Math.ceil(outlineW + 28);
+  const padY = Math.ceil(outlineW + 28);
+  const cw = Math.ceil(maxLineW + padX * 2);
+  const ch = Math.ceil(lineH * lines.length + padY * 2);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.font = fontSpec;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+
+  lines.forEach((line, idx) => {
+    const lw = lineWidths[idx];
+    let startX = padX;
+    if (align === 'center') startX = (cw - lw) / 2;
+    else if (align === 'right') startX = cw - padX - lw;
+    const y = padY + lineH * idx + lineH / 2;
+
+    const drawChars = (isStroke: boolean) => {
+      if (!letterSpacing) {
+        if (isStroke) ctx.strokeText(line, startX, y);
+        else ctx.fillText(line, startX, y);
+        return;
+      }
+      let cx = startX;
+      for (let i = 0; i < line.length; i++) {
+        const chStr = line[i];
+        if (isStroke) ctx.strokeText(chStr, cx, y);
+        else ctx.fillText(chStr, cx, y);
+        cx += ctx.measureText(chStr).width + letterSpacing;
+      }
+    };
+
+    if (outlineW > 0 && layer.outlineColor) {
+      ctx.strokeStyle = layer.outlineColor;
+      ctx.lineWidth = outlineW;
+      drawChars(true);
+    }
+    ctx.fillStyle = layer.color || '#ffffff';
+    drawChars(false);
+  });
+
+  return { canvas, aspect: ch / cw };
+}
+
+/** Render all enabled BrandTextLayers onto a target canvas using the exact same fabric physics engine */
+export async function renderBrandTextLayers({
+  ctx,
+  layers,
+  canvasW,
+  canvasH,
+  cutStrokes = [],
+}: {
+  ctx: CanvasRenderingContext2D;
+  layers: BrandTextLayer[];
+  canvasW: number;
+  canvasH: number;
+  cutStrokes?: LogoCutStroke[];
+}): Promise<void> {
+  const active = layers.filter((l) => l && l.enabled !== false && l.text && l.text.trim());
+  if (active.length === 0) return;
+
+  // Ensure Google/custom webfonts are loaded before rasterizing (prevents silent Arial fallback on export)
+  if (typeof document !== 'undefined' && document.fonts?.load) {
+    await Promise.allSettled(
+      active.map((l) =>
+        document.fonts.load(`${l.italic ? 'italic ' : ''}${l.fontWeight || 800} 64px "${l.fontFamily || 'Oswald'}"`)
+      )
+    );
+  }
+
+  for (const layer of active) {
+    const raster = rasterizeBrandTextLayer(layer);
+    if (!raster) continue;
+    const widthPct = Math.max(2, Math.min(92, Number(layer.widthPct) || 26));
+    const logoW = Math.round((canvasW * widthPct) / 100);
+    const logoH = Math.round(logoW * raster.aspect);
+    const centerX = (canvasW * Math.max(0, Math.min(100, Number(layer.x) || 50))) / 100;
+    const centerY = (canvasH * Math.max(0, Math.min(100, Number(layer.y) || 40))) / 100;
+    const angleRad = ((Number(layer.angle) || 0) * Math.PI) / 180;
+
+    renderRealisticLogoSlot({
+      ctx,
+      logoImg: raster.canvas,
+      centerX,
+      centerY,
+      logoW,
+      logoH,
+      angleRad,
+      persp: 1,
+      tiltY: 1,
+      turn: clampUnit(layer.turn ?? 0),
+      tilt: clampUnit(layer.tilt ?? 0),
+      wrapX: clampUnit(layer.wrapX ?? 0),
+      wrapY: clampUnit(layer.wrapY ?? 0),
+      bend: Number(layer.bend) || 0,
+      fabricBlend: layer.fabricBlend !== false,
+      surfaceWarp: layer.fabricBlend !== false,
+      printFinish: layer.printFinish || 'screenprint',
+      autoSkinMask: Boolean(layer.autoSkinMask),
+      cutStrokes,
+      canvasW,
+      canvasH,
+    });
+  }
 }

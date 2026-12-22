@@ -74,7 +74,8 @@ import {
   type User,
   type UserGeneration,
 } from '../lib/api';
-import { renderRealisticLogoSlot, type LogoCutStroke } from '../lib/logoFabricBlend';
+import { renderRealisticLogoSlot, renderBrandTextLayers, rasterizeBrandTextLayer, type BrandTextLayer, type LogoCutStroke, type LogoPrintFinish } from '../lib/logoFabricBlend';
+import { BrandComposer } from '../components/BrandComposer';
 const ColorSwapStudio = lazy(() => import('../components/ColorSwapStudio'));
 const DescriptionStudio = lazy(() => import('../components/DescriptionStudio'));
 
@@ -722,6 +723,25 @@ export function safeOpenMediaInNewTab(
     resolved = window.location.origin + (resolved.startsWith('/') ? resolved : '/' + resolved);
   }
 
+  // Allowlist safe media URL schemes and HTML-escape attributes before document.write
+  const escapeHtmlAttr = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  const isSafeMediaScheme =
+    /^https?:\/\//i.test(resolved) ||
+    /^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,/i.test(resolved) ||
+    /^blob:/i.test(resolved);
+  if (!isSafeMediaScheme) {
+    console.warn('[safeOpenMediaInNewTab] Blocked unsafe media URL scheme');
+    return;
+  }
+  const safeResolved = escapeHtmlAttr(resolved);
+  const safeTitle = escapeHtmlAttr(title);
+
   // If a synchronous window reference was pre-opened (or we can open one immediately),
   // write a self-contained responsive HTML viewer that displays the high-res render with download controls.
   // This bypasses Chrome / Safari / Edge top-frame navigation restrictions on data:/blob: URLs and prevents popup blocking.
@@ -735,7 +755,7 @@ export function safeOpenMediaInNewTab(
 <head>
   <meta charset="utf-8">
   <meta name="viewport"content="width=device-width, initial-scale=1">
-  <title>${title.replace(/</g, '&lt;')}</title>
+  <title>${safeTitle}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100%; height: 100%; background: #070709; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; user-select: none; }
@@ -755,7 +775,7 @@ export function safeOpenMediaInNewTab(
 <body>
   ${isVideo ? `
     <div id="viewport">
-      <video src="${resolved}"controls autoplay loop playsinline></video>
+      <video src="${safeResolved}"controls autoplay loop playsinline></video>
     </div>
   ` : `
     <div id="topBar">
@@ -765,10 +785,10 @@ export function safeOpenMediaInNewTab(
       <button class="btn"id="btnZoomIn"title="Zoom In (+)">+</button>
       <button class="btn"id="btnFit"title="Fit to Screen (0)">Fit</button>
       <button class="btn"id="btnActual"title="100% Actual Size">1:1</button>
-      <a class="btn"id="btnDownload"href="${resolved}"download="shivnaresh-master-view.png"style="background:#059669;border-color:#10b981;">Download</a>
+      <a class="btn"id="btnDownload"href="${safeResolved}"download="shivnaresh-master-view.png"style="background:#059669;border-color:#10b981;">Download</a>
     </div>
     <div id="viewport">
-      <img id="previewImg"src="${resolved}"alt="Preview"draggable="false" />
+      <img id="previewImg"src="${safeResolved}"alt="Preview"draggable="false" />
     </div>
     <div id="hints">Scroll mouse wheel to zoom &bull; Drag to pan &bull; Double click to zoom in</div>
     <script>
@@ -8751,7 +8771,16 @@ const [modelLightboxItem, setModelLightboxItem] = useState<{ url: string; name: 
 const [hdLogoWrapX, setHdLogoWrapX] = useState<number>(0);
 const [hdLogoWrapY, setHdLogoWrapY] = useState<number>(0);
 
-const [mode, setMode] = useState<ModeId>('tryon');
+const [mode, setMode] = useState<ModeId>(() => {
+  try {
+    const saved = localStorage.getItem('pixeljadu_studio_mode');
+    if (saved && MODES.some((m) => m.id === saved)) return saved as ModeId;
+  } catch { }
+  return 'tryon';
+});
+useEffect(() => {
+  try { localStorage.setItem('pixeljadu_studio_mode', mode); } catch { }
+}, [mode]);
 const [globalAllowedTabs, setGlobalAllowedTabs] = useState<string[] | null>(null);
 const [userNotifications, setUserNotifications] = useState<
   { id: string; type: string; title: string; message: string; photoshootsLeft?: number; videosLeft?: number; createdAt: string }[]
@@ -8818,6 +8847,80 @@ const [extraLogoColor, setExtraLogoColor] = useState<string>('');
 const [fabricBlendEnabled, setFabricBlendEnabled] = useState<boolean>(true);
 const [autoSkinMaskEnabled, setAutoSkinMaskEnabled] = useState<boolean>(false);
 const [surfaceWarpEnabled, setSurfaceWarpEnabled] = useState<boolean>(true);
+const [hdLogoPrintFinish, setHdLogoPrintFinish] = useState<LogoPrintFinish>('screenprint');
+const [brandTextLayers, setBrandTextLayers] = useState<BrandTextLayer[]>([]);
+const [draggingTextId, setDraggingTextId] = useState<string | null>(null);
+
+// Cache rasterized text bitmaps by visual-style signature ONLY (never re-rasterizes during drag/move/rotate!)
+const textRasterCacheRef = useRef<Record<string, { sig: string; dataUrl: string; aspect: number }>>({});
+const textLayerPreviews = useMemo(() => {
+  const out: Record<string, { dataUrl: string; aspect: number }> = {};
+  const cache = textRasterCacheRef.current;
+  for (const layer of brandTextLayers) {
+    if (!layer || layer.enabled === false || !layer.text.trim()) continue;
+    const sig = JSON.stringify([
+      layer.text,
+      layer.fontFamily,
+      layer.fontWeight,
+      layer.italic,
+      layer.uppercase,
+      layer.align,
+      layer.color,
+      layer.outlineColor,
+      layer.outlineWidth,
+      layer.letterSpacing,
+      layer.lineHeight,
+    ]);
+    const hit = cache[layer.id];
+    if (hit && hit.sig === sig) {
+      out[layer.id] = { dataUrl: hit.dataUrl, aspect: hit.aspect };
+      continue;
+    }
+    const raster = rasterizeBrandTextLayer(layer);
+    if (!raster) continue;
+    try {
+      const dataUrl = raster.canvas.toDataURL('image/png');
+      cache[layer.id] = { sig, dataUrl, aspect: raster.aspect };
+      out[layer.id] = { dataUrl, aspect: raster.aspect };
+    } catch { }
+  }
+  return out;
+}, [brandTextLayers]);
+
+const handleStartDragText = (e: React.PointerEvent<HTMLDivElement>, layerId: string) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const rect = getImageElementRect();
+  if (!rect || rect.width < 10 || rect.height < 10) return;
+  const layer = brandTextLayers.find((l) => l.id === layerId);
+  if (!layer) return;
+  const el = e.currentTarget;
+  try { el.setPointerCapture(e.pointerId); } catch { }
+  const startX = e.clientX;
+  const startY = e.clientY;
+  const origX = layer.x;
+  const origY = layer.y;
+  setDraggingTextId(layerId);
+
+  const onMove = (ev: PointerEvent) => {
+    const dxPct = ((ev.clientX - startX) / rect.width) * 100;
+    const dyPct = ((ev.clientY - startY) / rect.height) * 100;
+    const nx = Math.round(Math.max(2, Math.min(98, origX + dxPct)) * 10) / 10;
+    const ny = Math.round(Math.max(2, Math.min(98, origY + dyPct)) * 10) / 10;
+    setBrandTextLayers((prev) => prev.map((l) => (l.id === layerId ? { ...l, x: nx, y: ny } : l)));
+    setIsOptionBDirty(true);
+  };
+  const onUp = () => {
+    setDraggingTextId(null);
+    try { el.releasePointerCapture(e.pointerId); } catch { }
+    el.removeEventListener('pointermove', onMove);
+    el.removeEventListener('pointerup', onUp);
+    el.removeEventListener('pointercancel', onUp);
+  };
+  el.addEventListener('pointermove', onMove);
+  el.addEventListener('pointerup', onUp);
+  el.addEventListener('pointercancel', onUp);
+};
 const [hdLogoBend, setHdLogoBend] = useState<number>(0);
 const [isLogoCutMode, setIsLogoCutMode] = useState<boolean>(false);
 const [logoCutBrushSize, setLogoCutBrushSize] = useState<number>(1.8);
@@ -9037,7 +9140,7 @@ const [hdLogoAngle, setHdLogoAngle] = useState<number>(() => {
   } catch { }
   return -2;
 });
-const [hdLogoCurvature, setHdLogoCurvature] = useState<number>(14);
+const [hdLogoCurvature, setHdLogoCurvature] = useState<number>(0);
 const [hdLogoCurveDirection, setHdLogoCurveDirection] = useState<'standard' | 'left' | 'right'>('standard');
 const [hdLogoPerspective, setHdLogoPerspective] = useState<number>(0);
 const [hdLogoTiltY, setHdLogoTiltY] = useState<number>(0);
@@ -9075,6 +9178,10 @@ type LogoAnglePreset = {
   back: LogoSlotSnapshot;
   extra: LogoSlotSnapshot;
   hdLogoBend: number;
+  hdLogoWrapX?: number;
+  hdLogoWrapY?: number;
+  hdLogoCurvature?: number;
+  hdLogoPrintFinish?: LogoPrintFinish;
   fabricBlendEnabled: boolean;
   autoSkinMaskEnabled: boolean;
   surfaceWarpEnabled: boolean;
@@ -9198,7 +9305,15 @@ const [logoAnglePresets, setLogoAnglePresets] = useState<LogoAnglePreset[]>(() =
     return DEFAULT_LOGO_ANGLE_PRESETS;
   }
 });
-const [activeAnglePresetId, setActiveAnglePresetId] = useState<string>('');
+const [activeAnglePresetId, setActiveAnglePresetId] = useState<string>(() => {
+  try { return localStorage.getItem('shivnaresh_active_angle_preset_id') || ''; } catch { return ''; }
+});
+useEffect(() => {
+  try {
+    if (activeAnglePresetId) localStorage.setItem('shivnaresh_active_angle_preset_id', activeAnglePresetId);
+    else localStorage.removeItem('shivnaresh_active_angle_preset_id');
+  } catch { }
+}, [activeAnglePresetId]);
 const [isSavingCustomAngle, setIsSavingCustomAngle] = useState(false);
 const [customAngleName, setCustomAngleName] = useState('');
 const [savedAngleFlashId, setSavedAngleFlashId] = useState('');
@@ -9264,6 +9379,10 @@ const captureCurrentLogoSnapshot = () => ({
     on: showExtraLogo,
   },
   hdLogoBend,
+  hdLogoWrapX,
+  hdLogoWrapY,
+  hdLogoCurvature,
+  hdLogoPrintFinish,
   fabricBlendEnabled,
   autoSkinMaskEnabled,
   surfaceWarpEnabled,
@@ -9320,12 +9439,19 @@ const applyLogoAnglePreset = (preset: LogoAnglePreset) => {
   if (typeof preset.extra.on === 'boolean') setShowExtraLogo(preset.extra.on);
 
   setHdLogoBend(clampFinite(preset.hdLogoBend, -30, 30, 0));
+  if (typeof preset.hdLogoWrapX === 'number') setHdLogoWrapX(clampFinite(preset.hdLogoWrapX, -1, 1, 0));
+  if (typeof preset.hdLogoWrapY === 'number') setHdLogoWrapY(clampFinite(preset.hdLogoWrapY, -1, 1, 0));
+  if (typeof preset.hdLogoCurvature === 'number') setHdLogoCurvature(clampFinite(preset.hdLogoCurvature, -30, 30, 0));
+  if (preset.hdLogoPrintFinish === 'sublimation' || preset.hdLogoPrintFinish === 'screenprint' || preset.hdLogoPrintFinish === 'embroidery') {
+    setHdLogoPrintFinish(preset.hdLogoPrintFinish);
+  }
   setFabricBlendEnabled(Boolean(preset.fabricBlendEnabled));
   setAutoSkinMaskEnabled(Boolean(preset.autoSkinMaskEnabled));
   setSurfaceWarpEnabled(Boolean(preset.surfaceWarpEnabled));
   if (preset.hdLogoColor) setHdLogoColor(normalizeHexColor(preset.hdLogoColor) || '#ffffff');
 
   setActiveAnglePresetId(preset.id);
+  setActiveRenderOption('b');
   setIsOptionBDirty(true);
 };
 
@@ -9343,6 +9469,11 @@ const saveLogoAnglePreset = (targetId: string, newCustomName?: string) => {
     next = [...logoAnglePresets, { id: savedId, name: cleanName, builtIn: false, ...snap }];
   }
   persistLogoAnglePresets(next);
+  // Mirror angle preset to MongoDB so presets never disappear across browsers/devices
+  const savedPresetObj = next.find((p) => p.id === savedId);
+  if (savedPresetObj) {
+    void api.saveBrandPreset({ id: savedId, kind: 'angle', name: savedPresetObj.name, payload: savedPresetObj as unknown as Record<string, unknown> }).catch(() => { });
+  }
   setActiveAnglePresetId(savedId);
   setIsSavingCustomAngle(false);
   setCustomAngleName('');
@@ -9353,7 +9484,25 @@ const saveLogoAnglePreset = (targetId: string, newCustomName?: string) => {
 const deleteCustomAnglePreset = (id: string) => {
   const next = logoAnglePresets.filter((p) => p.id !== id || p.builtIn);
   persistLogoAnglePresets(next);
+  void api.deleteBrandPreset(id).catch(() => { });
   if (activeAnglePresetId === id) setActiveAnglePresetId('');
+};
+
+const resetLogoAnglePreset = (id: string) => {
+  const def = DEFAULT_LOGO_ANGLE_PRESETS.find((d) => d.id === id);
+  if (!def) return;
+  const next = logoAnglePresets.map((p) => (p.id === id ? def : p));
+  persistLogoAnglePresets(next);
+  if (activeAnglePresetId === id) applyLogoAnglePreset(def);
+};
+
+const resetAllLogoAnglePresets = () => {
+  const customIds = logoAnglePresets.filter((p) => !p.builtIn).map((p) => p.id);
+  customIds.forEach((cid) => { void api.deleteBrandPreset(cid).catch(() => { }); });
+  persistLogoAnglePresets(DEFAULT_LOGO_ANGLE_PRESETS);
+  setActiveAnglePresetId('');
+  setIsSavingCustomAngle(false);
+  setCustomAngleName('');
 };
 
 const autoSaveTriggerRef = useRef<((img?: string, label?: string) => void) | null>(null);
@@ -9641,13 +9790,14 @@ const isAnyLogoActive = showHdLogoOverlay || showPantLogo || showBackLogo || sho
 
 const applyPoseContour = (preset: 'front' | 'angled-left' | 'angled-right') => {
   setIsOptionBDirty(true);
+  // Keep wordmark curvature strictly flat (0) on pose shifts so left/right/up/down never bends the logo
+  setHdLogoCurvature(0);
+  setHdLogoCurveDirection('standard');
   if (preset === 'front') {
-    setHdLogoAngle(-2);
+    setHdLogoAngle(0);
     setHdLogoPerspective(0);
     setHdLogoTiltY(0);
-    setHdLogoCurvature(12);
-    setHdLogoCurveDirection('standard');
-    setPantLogoAngle(-1);
+    setPantLogoAngle(0);
     setPantLogoPerspective(0);
     setPantLogoTiltY(0);
     setBackLogoPerspective(0);
@@ -9655,23 +9805,19 @@ const applyPoseContour = (preset: 'front' | 'angled-left' | 'angled-right') => {
     setExtraLogoPerspective(0);
     setExtraLogoTiltY(0);
   } else if (preset === 'angled-left') {
-    setHdLogoAngle(-7);
-    setHdLogoPerspective(-0.22);
-    setHdLogoCurvature(18);
-    setHdLogoCurveDirection('left');
-    setPantLogoAngle(-3);
-    setPantLogoPerspective(-0.18);
-    setBackLogoPerspective(-0.16);
-    setExtraLogoPerspective(-0.22);
+    setHdLogoAngle(-4);
+    setHdLogoPerspective(-0.18);
+    setPantLogoAngle(-2);
+    setPantLogoPerspective(-0.15);
+    setBackLogoPerspective(-0.14);
+    setExtraLogoPerspective(-0.18);
   } else if (preset === 'angled-right') {
-    setHdLogoAngle(5.5);
-    setHdLogoPerspective(0.22);
-    setHdLogoCurvature(18);
-    setHdLogoCurveDirection('right');
-    setPantLogoAngle(2.5);
-    setPantLogoPerspective(0.18);
-    setBackLogoPerspective(0.16);
-    setExtraLogoPerspective(0.22);
+    setHdLogoAngle(4);
+    setHdLogoPerspective(0.18);
+    setPantLogoAngle(2);
+    setPantLogoPerspective(0.15);
+    setBackLogoPerspective(0.14);
+    setExtraLogoPerspective(0.18);
   }
 };
 
@@ -9823,8 +9969,9 @@ const redrawRubCanvas = (strokes: RubStroke[], activeRadius = brushRadius) => {
   if (!canvas) return;
   const curRect = getImageElementRect();
   if (curRect && curRect.width > 0 && curRect.height > 0) {
-    const targetW = Math.round(curRect.width);
-    const targetH = Math.round(curRect.height);
+    const activeZoom = isEraseMode && eraseCanvasZoom > 1.0 ? eraseCanvasZoom : 1;
+    const targetW = Math.round(curRect.width / activeZoom);
+    const targetH = Math.round(curRect.height / activeZoom);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -9843,19 +9990,19 @@ const redrawRubCanvas = (strokes: RubStroke[], activeRadius = brushRadius) => {
 
   for (const s of strokes) {
     if (s.length === 0) continue;
+    const p0x = (s[0].x / 100) * canvas.width;
+    const p0y = (s[0].y / 100) * canvas.height;
     ctx.beginPath();
-    for (let i = 0; i < s.length; i++) {
-      const px = (s[i].x / 100) * canvas.width;
-      const py = (s[i].y / 100) * canvas.height;
-      if (i === 0) {
-        ctx.moveTo(px, py);
-        ctx.arc(px, py, activeRadius, 0, Math.PI * 2);
-        ctx.moveTo(px, py);
-      } else {
-        ctx.lineTo(px, py);
+    ctx.arc(p0x, p0y, activeRadius, 0, Math.PI * 2);
+    ctx.fill();
+    if (s.length > 1) {
+      ctx.beginPath();
+      ctx.moveTo(p0x, p0y);
+      for (let i = 1; i < s.length; i++) {
+        ctx.lineTo((s[i].x / 100) * canvas.width, (s[i].y / 100) * canvas.height);
       }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
 };
 
@@ -9952,10 +10099,11 @@ const handleStartEraseSelect = (e: React.MouseEvent | React.TouchEvent) => {
   }
 
   // Brush (Rubbing) Mode
+  const activeZoom = eraseCanvasZoom > 1.0 ? eraseCanvasZoom : 1;
   const newStroke: RubPoint[] = [{ x: startX, y: startY }];
   currentStrokeRef.current = newStroke;
   setIsRubbing(true);
-  setCursorPos({ x: startClientX - rect.left, y: startClientY - rect.top });
+  setCursorPos({ x: (startClientX - rect.left) / activeZoom, y: (startClientY - rect.top) / activeZoom });
   redrawRubCanvas([...rubStrokesRef.current, newStroke], brushRadius);
 
   const handleMove = (moveEvt: MouseEvent | TouchEvent) => {
@@ -9968,7 +10116,7 @@ const handleStartEraseSelect = (e: React.MouseEvent | React.TouchEvent) => {
     const currY = Math.max(0, Math.min(100, ((clientY - curRect.top) / curRect.height) * 100));
 
     newStroke.push({ x: currX, y: currY });
-    setCursorPos({ x: clientX - curRect.left, y: clientY - curRect.top });
+    setCursorPos({ x: (clientX - curRect.left) / activeZoom, y: (clientY - curRect.top) / activeZoom });
     redrawRubCanvas([...rubStrokesRef.current, newStroke], brushRadius);
   };
 
@@ -9979,10 +10127,12 @@ const handleStartEraseSelect = (e: React.MouseEvent | React.TouchEvent) => {
       rubStrokesRef.current = next;
       setRubStrokes(next);
       const curRect = getImageElementRect();
-      const bbox = computeRubBoundingBox(next, brushRadius, curRect?.width || 380, curRect?.height || 500);
+      const unzoomedW = curRect ? curRect.width / activeZoom : 380;
+      const unzoomedH = curRect ? curRect.height / activeZoom : 500;
+      const bbox = computeRubBoundingBox(next, brushRadius, unzoomedW, unzoomedH);
       setEraseBox(bbox);
       if (bbox) {
-        const autoScale = Math.max(14, Math.min(80, Math.round(((curRect?.width || 380) * bbox.width) / 100)));
+        const autoScale = Math.max(14, Math.min(80, Math.round((unzoomedW * bbox.width) / 100)));
         const centerX = Math.round((bbox.x + bbox.width / 2) * 10) / 10;
         const centerY = Math.round((bbox.y + bbox.height / 2) * 10) / 10;
         const target = centerY > 50 ? 'pant' : 'chest';
@@ -10376,6 +10526,74 @@ const [tab, setTab] = useState<'library' | 'uploads' | 'sets'>('library');
 const [job, setJob] = useState<Job | null>(null);
 const [resultsByMode, setResultsByMode] = useState<Record<string, string | null>>({});
 const result = resultsByMode[mode] ?? null;
+/* Per-model locked logo anchor memory (loaded once from MongoDB — 0 polling, 0% idle CPU) */
+const [modelAnchors, setModelAnchors] = useState<Record<string, LogoAnglePreset>>({});
+const [modelAnchorFlash, setModelAnchorFlash] = useState('');
+const lastAutoAppliedAnchorRef = useRef('');
+
+const getModelAnchorKey = (m: Pick): string => {
+  if (!m) return '';
+  const raw = (m.name || '').trim() || (m.url || '').split('?')[0].split('/').pop() || '';
+  return raw.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64);
+};
+const activeModelAnchorKey = getModelAnchorKey(model);
+const hasSavedModelAnchor = Boolean(activeModelAnchorKey && modelAnchors[activeModelAnchorKey]);
+
+useEffect(() => {
+  let cancelled = false;
+  api
+    .getBrandPresets('angle')
+    .then((res) => {
+      if (cancelled || !Array.isArray(res?.items)) return;
+      const anchors: Record<string, LogoAnglePreset> = {};
+      for (const it of res.items) {
+        if (it.id.startsWith('model_anchor_') && it.payload && typeof it.payload === 'object') {
+          const key = it.id.slice('model_anchor_'.length);
+          anchors[key] = { ...(it.payload as unknown as LogoAnglePreset), id: it.id, name: it.name };
+        }
+      }
+      setModelAnchors(anchors);
+    })
+    .catch(() => { });
+  return () => {
+    cancelled = true;
+  };
+}, []);
+
+// Auto-apply saved model anchor ONCE when model or edited image changes (never fights manual drags)
+useEffect(() => {
+  if (!activeModelAnchorKey) return;
+  const savedAnchor = modelAnchors[activeModelAnchorKey];
+  if (!savedAnchor) return;
+  const applySig = `${activeModelAnchorKey}::${cleanResultBackup || result || ''}`;
+  if (lastAutoAppliedAnchorRef.current === applySig) return;
+  lastAutoAppliedAnchorRef.current = applySig;
+  applyLogoAnglePreset(savedAnchor);
+}, [activeModelAnchorKey, modelAnchors, cleanResultBackup, result]);
+
+const saveAnchorForActiveModel = () => {
+  if (!activeModelAnchorKey || !model) return;
+  const presetId = `model_anchor_${activeModelAnchorKey}`;
+  const snap = captureCurrentLogoSnapshot();
+  const record: LogoAnglePreset = {
+    id: presetId,
+    name: `Model: ${(model.name || activeModelAnchorKey).slice(0, 50)}`,
+    builtIn: false,
+    ...snap,
+  };
+  setModelAnchors((prev) => ({ ...prev, [activeModelAnchorKey]: record }));
+  lastAutoAppliedAnchorRef.current = `${activeModelAnchorKey}::${cleanResultBackup || result || ''}`;
+  setModelAnchorFlash(activeModelAnchorKey);
+  setTimeout(() => setModelAnchorFlash((cur) => (cur === activeModelAnchorKey ? '' : cur)), 1800);
+  void api
+    .saveBrandPreset({
+      id: presetId,
+      kind: 'angle',
+      name: record.name,
+      payload: record as unknown as Record<string, unknown>,
+    })
+    .catch(() => { });
+};
 const setResult = (next: string | null | ((prev: string | null) => string | null)) => {
   setResultsByMode((prev) => {
     const cur = prev[mode] ?? null;
@@ -10924,7 +11142,14 @@ useEffect(() => {
       if (s) {
         setSettings(s);
         setPrompt((prev) => prev || s.defaultPrompt || '');
-        if (s.defaultMode) setMode(s.defaultMode as ModeId);
+        if (s.defaultMode) {
+          let hasSavedMode = false;
+          try {
+            const saved = localStorage.getItem('pixeljadu_studio_mode');
+            hasSavedMode = Boolean(saved && MODES.some((m) => m.id === saved));
+          } catch { }
+          if (!hasSavedMode) setMode(s.defaultMode as ModeId);
+        }
         if (s.defaultModel && m?.categories) {
           const found = m.categories.flatMap((c) => c.items).find((i) => i.id === s.defaultModel);
           if (found) setModel({ url: found.url, name: found.name });
@@ -11529,9 +11754,8 @@ async function stampHdLogoOntoImage(
     ctx.drawImage(baseImg, 0, 0, canvas.width, canvas.height);
   }
 
-  const dispRect = getImageElementRect();
-  const imgElem = document.getElementById('rendered-main-img') as HTMLImageElement | null;
-  const dispW = Math.max(260, dispRect?.width || imgElem?.clientWidth || 380);
+  // Normalized reference width so logo size is 100% IDENTICAL across laptop, desktop, mobile, and modal exports
+  const dispW = 480;
 
   const buildLogoImg = async (style: LogoStyle, colorStr: string, customLogoUrl?: string | null, textColorStr?: string) => {
     const logoImg = new Image();
@@ -11726,6 +11950,7 @@ async function stampHdLogoOntoImage(
       fabricBlend: fabricBlendEnabled,
       autoSkinMask: autoSkinMaskEnabled,
       surfaceWarp: surfaceWarpEnabled,
+      printFinish: hdLogoPrintFinish,
       cutStrokes: logoCutStrokes,
       canvasW: canvas.width,
       canvasH: canvas.height,
@@ -11767,6 +11992,21 @@ async function stampHdLogoOntoImage(
   }
 
   cleanups.forEach((c) => c());
+
+  // 5. Render dynamic single/multi-line Brand Text Layers through the exact same fabric physics engine
+  if (brandTextLayers.length > 0) {
+    try {
+      await renderBrandTextLayers({
+        ctx,
+        layers: brandTextLayers,
+        canvasW: canvas.width,
+        canvasH: canvas.height,
+        cutStrokes: logoCutStrokes,
+      });
+    } catch (textErr) {
+      console.warn('[stampHdLogoOntoImage] Brand text render warning:', textErr);
+    }
+  }
 
   try {
     try {
@@ -11866,7 +12106,8 @@ async function inpaintEraseArea(
   const w = canvas.width;
   const h = canvas.height;
   const dispRect = getImageElementRect();
-  const dispW = (dispRect && dispRect.width > 20) ? dispRect.width : 380;
+  const activeZoom = isEraseMode && eraseCanvasZoom > 1.0 ? eraseCanvasZoom : 1;
+  const dispW = (dispRect && dispRect.width > 20) ? dispRect.width / activeZoom : 380;
   let detectedSpec: { x: number; y: number; scale: number } | undefined;
 
   // Process each target erase box on the canvas
@@ -12012,19 +12253,19 @@ async function inpaintEraseArea(
 
           for (const strk of strokes) {
             if (strk.length === 0) continue;
+            const c0x = (strk[0].x / 100) * w - bx;
+            const c0y = (strk[0].y / 100) * h - by;
             sctx.beginPath();
-            for (let i = 0; i < strk.length; i++) {
-              const cx = (strk[i].x / 100) * w - bx;
-              const cy = (strk[i].y / 100) * h - by;
-              if (i === 0) {
-                sctx.moveTo(cx, cy);
-                sctx.arc(cx, cy, canvasRadius, 0, Math.PI * 2);
-                sctx.moveTo(cx, cy);
-              } else {
-                sctx.lineTo(cx, cy);
+            sctx.arc(c0x, c0y, canvasRadius, 0, Math.PI * 2);
+            sctx.fill();
+            if (strk.length > 1) {
+              sctx.beginPath();
+              sctx.moveTo(c0x, c0y);
+              for (let i = 1; i < strk.length; i++) {
+                sctx.lineTo((strk[i].x / 100) * w - bx, (strk[i].y / 100) * h - by);
               }
+              sctx.stroke();
             }
-            sctx.stroke();
           }
           const sdata = sctx.getImageData(0, 0, bw, bh).data;
           for (let i = 0; i < bw * bh; i++) {
@@ -12331,13 +12572,16 @@ async function inpaintEraseArea(
 
 const handleExecuteErase = async (snapVector = false, isSeamRepair = false) => {
   const curRect = getImageElementRect();
+  const activeZoom = isEraseMode && eraseCanvasZoom > 1.0 ? eraseCanvasZoom : 1;
+  const unzoomedW = curRect ? curRect.width / activeZoom : 380;
+  const unzoomedH = curRect ? curRect.height / activeZoom : 500;
   const boxesToUse: EraseBoxItem[] =
     eraseTool === 'area'
       ? (eraseBoxes.length > 0 ? eraseBoxes : (eraseBox ? [{ id: 'single', ...eraseBox }] : []))
       : (eraseBox
         ? [{ id: 'single', ...eraseBox }]
-        : (computeRubBoundingBox(rubStrokes, brushRadius, curRect?.width || 380, curRect?.height || 500)
-          ? [{ id: 'rub', ...computeRubBoundingBox(rubStrokes, brushRadius, curRect?.width || 380, curRect?.height || 500)! }]
+        : (computeRubBoundingBox(rubStrokes, brushRadius, unzoomedW, unzoomedH)
+          ? [{ id: 'rub', ...computeRubBoundingBox(rubStrokes, brushRadius, unzoomedW, unzoomedH)! }]
           : []));
 
   if ((boxesToUse.length === 0 && rubStrokes.length === 0) || !result) return;
@@ -12365,7 +12609,7 @@ const handleExecuteErase = async (snapVector = false, isSeamRepair = false) => {
     );
 
     const dispRect = getImageElementRect();
-    const dispW = (dispRect && dispRect.width > 20) ? dispRect.width : 380;
+    const dispW = (dispRect && dispRect.width > 20) ? dispRect.width / activeZoom : 380;
     const primaryBox = boxesToUse[boxesToUse.length - 1];
     const autoScale = detected?.scale || (primaryBox ? Math.max(14, Math.min(80, Math.round((dispW * primaryBox.width) / 100))) : 24);
     const centerX = detected?.x ?? (primaryBox ? Math.round((primaryBox.x + primaryBox.width / 2) * 10) / 10 : 50);
@@ -14906,6 +15150,22 @@ return (
                         </div>
                       </div>
 
+                      {/* Shared Fabric Finish & Dynamic Multi-Line Text Composer */}
+                      <BrandComposer
+                        layers={brandTextLayers}
+                        onChange={(next) => {
+                          setBrandTextLayers(next);
+                          setIsOptionBDirty(true);
+                        }}
+                        printFinish={hdLogoPrintFinish}
+                        onPrintFinishChange={(finish) => {
+                          setHdLogoPrintFinish(finish);
+                          setIsOptionBDirty(true);
+                        }}
+                        activeImageUrl={resolveImageUrl(cleanResultBackup || result) || null}
+                        isLight={isLight}
+                      />
+
                       {/* Angle Memory (honors featureControls) */}
                       {((user as any)?.featureControls?.features?.angleMemory ?? settings?.featureControls?.features?.angleMemory) !== false && (
                         <div className={`p-2 rounded-xl border space-y-1.5 ${isLight ? 'border-gray-200 bg-white' : 'border-white/10 bg-black/30'}`}>
@@ -14913,7 +15173,29 @@ return (
                             <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
                               Angle Memory (All 4 Slots)
                             </span>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {activeModelAnchorKey && (
+                                <button
+                                  type="button"
+                                  onClick={saveAnchorForActiveModel}
+                                  title="Lock current logo position, size, angle & wrap for this model (auto-applies next time)"
+                                  className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
+                                    modelAnchorFlash === activeModelAnchorKey
+                                      ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400'
+                                      : hasSavedModelAnchor
+                                        ? 'border-[#C9A468] bg-[#C9A468]/20 text-[#f5f0e7]'
+                                        : isLight
+                                          ? 'border-gray-300 bg-white text-gray-800 hover:bg-gray-100'
+                                          : 'border-white/20 bg-white/5 text-white/85 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {modelAnchorFlash === activeModelAnchorKey
+                                    ? 'Model Locked'
+                                    : hasSavedModelAnchor
+                                      ? 'Update Model'
+                                      : 'Lock for Model'}
+                                </button>
+                              )}
                               {activeAnglePresetId && (
                                 <button
                                   type="button"
@@ -14942,6 +15224,18 @@ return (
                               >
                                 {isSavingCustomAngle ? 'Close' : '+ Custom'}
                               </button>
+                              <button
+                                type="button"
+                                onClick={resetAllLogoAnglePresets}
+                                title="Reset all Angle Memory presets to defaults and remove custom presets"
+                                className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold transition cursor-pointer ${
+                                  isLight
+                                    ? 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100'
+                                    : 'border-red-500/30 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+                                }`}
+                              >
+                                Reset All
+                              </button>
                             </div>
                           </div>
 
@@ -14966,19 +15260,19 @@ return (
                                   >
                                     {preset.name}
                                   </button>
-                                  {!preset.builtIn && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        deleteCustomAnglePreset(preset.id);
-                                      }}
-                                      className="pr-1.5 pl-0.5 py-1 text-[10px] opacity-55 hover:opacity-100 hover:text-red-400 cursor-pointer"
-                                      aria-label={`Delete ${preset.name}`}
-                                    >
-                                      <X className="h-3 w-3" />
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (preset.builtIn) resetLogoAnglePreset(preset.id);
+                                      else deleteCustomAnglePreset(preset.id);
+                                    }}
+                                    title={preset.builtIn ? `Reset ${preset.name} to default` : `Delete ${preset.name}`}
+                                    className="pr-1.5 pl-0.5 py-1 text-[10px] opacity-55 hover:opacity-100 hover:text-red-400 cursor-pointer"
+                                    aria-label={preset.builtIn ? `Reset ${preset.name}` : `Delete ${preset.name}`}
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
                                 </div>
                               );
                             })}
@@ -17350,8 +17644,9 @@ return (
                   onMouseMove={(e) => {
                     const rect = getImageElementRect();
                     if (!rect) return;
+                    const activeZoom = isEraseMode && eraseCanvasZoom > 1.0 ? eraseCanvasZoom : 1;
                     if (isEraseMode) {
-                      setCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                      setCursorPos({ x: (e.clientX - rect.left) / activeZoom, y: (e.clientY - rect.top) / activeZoom });
                     } else if (isLogoCutMode && activeRenderOption === 'b') {
                       setLogoCutCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top });
                     }
@@ -17370,7 +17665,7 @@ return (
                       }
                       : {}),
                   }}
-                  className={`relative max-h-full max-w-full flex items-center justify-center select-none ${isEraseMode ? (eraseTool === 'brush' ? 'cursor-none' : 'cursor-crosshair') : isLogoCutMode && activeRenderOption === 'b' ? 'cursor-crosshair' : ''
+                  className={`relative shrink-0 max-h-full max-w-full flex items-center justify-center select-none ${isEraseMode ? (eraseTool === 'brush' ? 'cursor-none' : 'cursor-crosshair') : isLogoCutMode && activeRenderOption === 'b' ? 'cursor-crosshair' : ''
                     }`}
                 >
                   <img
@@ -17385,6 +17680,40 @@ return (
                     }}
                     className="w-full h-full object-contain block select-none pointer-events-none"
                   />
+
+                  {/* Live Draggable Brand Text Layer Preview (exact raster bitmap at widthPct% — 1:1 with New Tab export!) */}
+                  {activeRenderOption === 'b' &&
+                    !isEraseMode &&
+                    brandTextLayers
+                      .filter((l) => l && l.enabled !== false && l.text.trim() && textLayerPreviews[l.id])
+                      .map((layer) => {
+                        const prev = textLayerPreviews[layer.id];
+                        return (
+                          <div
+                            key={layer.id}
+                            onPointerDown={(e) => handleStartDragText(e, layer.id)}
+                            className={`group absolute select-none touch-none ${draggingTextId === layer.id ? 'cursor-grabbing ring-2 ring-[#2563EB]' : 'cursor-grab hover:ring-1 hover:ring-white/70'}`}
+                            style={{
+                              left: `${layer.x}%`,
+                              top: `${layer.y}%`,
+                              width: `${Math.max(2, Math.min(92, layer.widthPct || 26))}%`,
+                              zIndex: draggingTextId === layer.id ? 40 : 32,
+                              transform: `translate(-50%, -50%) rotate(${layer.angle || 0}deg) scaleX(${Math.max(0.3, Math.cos((layer.turn || 0) * 1.1))}) scaleY(${Math.max(0.3, Math.cos((layer.tilt || 0) * 1.1))})`,
+                            }}
+                            title="Drag to move text anywhere on garment"
+                          >
+                            <img
+                              src={prev.dataUrl}
+                              alt={layer.text}
+                              draggable={false}
+                              className="w-full h-auto block pointer-events-none select-none"
+                            />
+                            <div className="absolute -top-5 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 bg-[#2563EB] text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow">
+                              Text · {Math.round(layer.widthPct || 26)}%
+                            </div>
+                          </div>
+                        );
+                      })}
 
                   {/* Realtime Rubbing Overlay Canvas (in Brush mode) */}
                   {isEraseMode && eraseTool === 'brush' && (
@@ -17513,15 +17842,15 @@ return (
                         left: `${hdLogoX}%`,
                         top: `${hdLogoY}%`,
                         transform: formatLogoPreviewTransform(hdLogoAngle, hdLogoPerspective, hdLogoTiltY),
-                        width: `${Math.max(6, hdLogoScale)}px`,
+                        width: `${(Math.max(6, hdLogoScale) / 480) * 100}%`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'chest' ? 'grabbing' : 'grab',
                         touchAction: 'none',
                         zIndex: activeLogoTarget === 'chest' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-shadow select-none ${activeLogoTarget === 'chest'
+                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && activeLogoTarget === 'chest'
                           ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
-                          : 'hover:ring-1 hover:ring-white/70'
+                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/70'
                         }`}
                       title="Click and drag to position Chest Logo"
                     >
@@ -17533,9 +17862,11 @@ return (
                         curvatureDepth={hdLogoCurvature}
                         curveDirection={hdLogoCurveDirection}
                       />
-                      <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'chest' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
-                        Chest · {chestLogoStyle}
-                      </div>
+                      {!isLogoCutMode && (
+                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'chest' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                          Chest · {chestLogoStyle}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -17548,15 +17879,15 @@ return (
                         left: `${pantLogoX}%`,
                         top: `${pantLogoY}%`,
                         transform: formatLogoPreviewTransform(pantLogoAngle, pantLogoPerspective, pantLogoTiltY),
-                        width: `${Math.max(6, pantLogoScale)}px`,
+                        width: `${(Math.max(6, pantLogoScale) / 480) * 100}%`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'pant' ? 'grabbing' : 'grab',
                         touchAction: 'none',
                         zIndex: activeLogoTarget === 'pant' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-shadow select-none ${activeLogoTarget === 'pant'
+                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && activeLogoTarget === 'pant'
                           ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
-                          : 'hover:ring-1 hover:ring-white/70'
+                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/70'
                         }`}
                       title="Click and drag to position Lower / Pant Logo"
                     >
@@ -17568,9 +17899,11 @@ return (
                         curvatureDepth={10}
                         curveDirection="standard"
                       />
-                      <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'pant' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
-                        Lower · {pantLogoStyle}
-                      </div>
+                      {!isLogoCutMode && (
+                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'pant' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                          Lower · {pantLogoStyle}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -17583,15 +17916,15 @@ return (
                         left: `${backLogoX}%`,
                         top: `${backLogoY}%`,
                         transform: formatLogoPreviewTransform(backLogoAngle, backLogoPerspective, backLogoTiltY),
-                        width: `${Math.max(6, backLogoScale)}px`,
+                        width: `${(Math.max(6, backLogoScale) / 480) * 100}%`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'back' ? 'grabbing' : 'grab',
                         touchAction: 'none',
                         zIndex: activeLogoTarget === 'back' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-shadow select-none ${activeLogoTarget === 'back'
+                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && activeLogoTarget === 'back'
                           ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
-                          : 'hover:ring-1 hover:ring-white/70'
+                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/70'
                         }`}
                       title="Click and drag to position Back Logo"
                     >
@@ -17603,9 +17936,11 @@ return (
                         curvatureDepth={12}
                         curveDirection="standard"
                       />
-                      <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'back' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
-                        Back · {backLogoStyle}
-                      </div>
+                      {!isLogoCutMode && (
+                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'back' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                          Back · {backLogoStyle}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -17618,15 +17953,15 @@ return (
                         left: `${extraLogoX}%`,
                         top: `${extraLogoY}%`,
                         transform: formatLogoPreviewTransform(extraLogoAngle, extraLogoPerspective, extraLogoTiltY),
-                        width: `${Math.max(6, extraLogoScale)}px`,
+                        width: `${(Math.max(6, extraLogoScale) / 480) * 100}%`,
                         opacity: 0.96,
                         cursor: draggingLogo === 'extra' ? 'grabbing' : 'grab',
                         touchAction: 'none',
                         zIndex: activeLogoTarget === 'extra' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-shadow select-none ${activeLogoTarget === 'extra'
+                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && activeLogoTarget === 'extra'
                           ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
-                          : 'hover:ring-1 hover:ring-white/70'
+                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/70'
                         }`}
                       title="Click and drag to position Extra Logo"
                     >
@@ -17638,9 +17973,11 @@ return (
                         curvatureDepth={8}
                         curveDirection="standard"
                       />
-                      <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'extra' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
-                        Extra · {extraLogoStyle}
-                      </div>
+                      {!isLogoCutMode && (
+                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'extra' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                          Extra · {extraLogoStyle}
+                        </div>
+                      )}
                     </div>
                   )}
                   </div>

@@ -405,7 +405,21 @@ export default function ColorSwapStudio({
   setError,
 }: ColorSwapStudioProps) {
   // Default straight to Canva Paint & Clone Studio (Color Swap & Palette tabs removed)
-  const [subTab, setSubTab] = useState<'swap' | 'paint' | 'palette'>('paint');
+  const [subTab, setSubTab] = useState<'swap' | 'paint' | 'palette' | 'text'>('paint');
+  const [detectingText, setDetectingText] = useState(false);
+  const [detectedTextData, setDetectedTextData] = useState<{
+    text: string;
+    colorHex: string;
+    outlineColor: string;
+    outlineWidth: number;
+    uppercase: boolean;
+    bold: boolean;
+    italic: boolean;
+    letterSpacing: number;
+    suggestedFonts: string[];
+    styleTags: string[];
+  } | null>(null);
+  const [selectedDetectedFont, setSelectedDetectedFont] = useState('Oswald');
 
   // Source selection filter
   const [filterFolder, setFilterFolder] = useState<'all' | 'ready' | 'edited' | 'generated' | 'uploads'>('all');
@@ -1865,13 +1879,32 @@ export default function ColorSwapStudio({
               setSubTab('paint');
               if (activeImage) handleOpenInPaintStudio(resolveImageUrl(activeImage.url), activeImage.title);
             }}
-            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${isLight
-              ? 'border-[#C9A468] bg-[#1E3028] text-[#f5f0e7] font-bold shadow-sm'
-              : 'border-[#2563EB] bg-[#2563EB] text-white font-bold shadow-md'
+            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${subTab === 'paint'
+              ? isLight
+                ? 'border-[#C9A468] bg-[#1E3028] text-[#f5f0e7] font-bold shadow-sm'
+                : 'border-[#2563EB] bg-[#2563EB] text-white font-bold shadow-md'
+              : isLight
+                ? 'border-transparent text-[#f5f0e7]/80 hover:bg-[#1E3028]/60'
+                : 'border-transparent text-zinc-300 hover:bg-zinc-800'
               }`}
           >
             <Paintbrush className="w-3.5 h-3.5" />
             <span>Canva Paint &amp; Clone Studio</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('text')}
+            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${subTab === 'text'
+              ? isLight
+                ? 'border-[#C9A468] bg-[#1E3028] text-[#f5f0e7] font-bold shadow-sm'
+                : 'border-[#2563EB] bg-[#2563EB] text-white font-bold shadow-md'
+              : isLight
+                ? 'border-transparent text-[#f5f0e7]/80 hover:bg-[#1E3028]/60'
+                : 'border-transparent text-zinc-300 hover:bg-zinc-800'
+              }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Auto Text &amp; Font</span>
           </button>
         </div>
       </div>
@@ -2764,6 +2797,164 @@ export default function ColorSwapStudio({
                 }}
                 isLight={isLight}
               />
+            </div>
+          ) : subTab === 'text' ? (
+            <div className={`rounded-2xl border p-5 space-y-4 ${isLight ? 'border-gray-200 bg-white shadow-sm text-gray-900' : 'border-zinc-800 bg-[#0e0e12] text-zinc-100'}`}>
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h3 className="text-sm font-bold flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-[#C9A468]" />
+                    Auto Text &amp; Font Detector
+                  </h3>
+                  <p className={`text-xs mt-0.5 ${isLight ? 'text-gray-600' : 'text-zinc-400'}`}>
+                    Left side se garment image select karein → detect text, font &amp; style → copy/paste exact format into Studio Brand Composer.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={detectingText || !activeImage}
+                  onClick={async () => {
+                    if (!activeImage) { showToast('Pehle left side se image select karein.'); return; }
+                    setDetectingText(true);
+                    try {
+                      const imgUrl = resolveImageUrl(activeImage.url);
+                      const res = await api.detectTextAndFont(imgUrl);
+                      const fonts = Array.isArray(res.suggestedFonts) && res.suggestedFonts.length > 0 ? res.suggestedFonts : ['Oswald'];
+                      setDetectedTextData({
+                        text: String(res.text || ''),
+                        colorHex: String(res.colorHex || '#FFFFFF'),
+                        outlineColor: String(res.outlineColor || ''),
+                        outlineWidth: Number(res.outlineWidth) || 0,
+                        uppercase: res.uppercase !== false,
+                        bold: res.bold !== false,
+                        italic: Boolean(res.italic),
+                        letterSpacing: Number.isFinite(res.letterSpacing) ? Number(res.letterSpacing) : 2,
+                        suggestedFonts: fonts,
+                        styleTags: Array.isArray(res.styleTags) ? res.styleTags : [],
+                      });
+                      setSelectedDetectedFont(fonts[0]);
+                      showToast(res.text ? `Detected: "${res.text}"` : 'Koi printed text nahi mila.');
+                    } catch (err: any) {
+                      showToast(err?.message || 'Text detection failed.');
+                    } finally {
+                      setDetectingText(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {detectingText ? 'Detecting…' : 'Detect Text & Font'}
+                </button>
+              </div>
+
+              {activeImage && (
+                <div className="flex items-center gap-3 p-2.5 rounded-xl border border-white/10 bg-black/20">
+                  <img
+                    src={resolveImageUrl(activeImage.url)}
+                    alt={activeImage.title}
+                    className="w-16 h-20 object-cover rounded-lg border border-white/10 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">{activeImage.title}</div>
+                    <div className="text-[11px] opacity-60">Active garment ready for font detection</div>
+                  </div>
+                </div>
+              )}
+
+              {detectedTextData && (
+                <div className="space-y-3 pt-2 border-t border-white/10">
+                  <div>
+                    <label className="text-[11px] font-semibold opacity-75 block mb-1">Detected Text (editable)</label>
+                    <textarea
+                      rows={3}
+                      value={detectedTextData.text}
+                      onChange={(e) => setDetectedTextData({ ...detectedTextData, text: e.target.value })}
+                      className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${isLight ? 'border-gray-300 bg-white text-gray-900' : 'border-zinc-700 bg-black/40 text-white'}`}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 items-center">
+                    <span className="text-[11px] opacity-70 mr-1">Suggested Fonts:</span>
+                    {detectedTextData.suggestedFonts.map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setSelectedDetectedFont(f)}
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+                          selectedDetectedFont === f
+                            ? 'border-[#C9A468] bg-[#C9A468] text-[#1A1408]'
+                            : isLight
+                              ? 'border-gray-300 bg-gray-50 text-gray-800'
+                              : 'border-white/15 bg-white/5 text-white/85'
+                        }`}
+                      >
+                        {f}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="p-2 rounded-lg border border-white/10 bg-black/20">
+                      <span className="opacity-60 block text-[10px]">Color</span>
+                      <span className="inline-flex items-center gap-1.5 font-mono font-bold">
+                        <span className="w-3 h-3 rounded border border-white/30" style={{ background: detectedTextData.colorHex }} />
+                        {detectedTextData.colorHex}
+                      </span>
+                    </div>
+                    <div className="p-2 rounded-lg border border-white/10 bg-black/20">
+                      <span className="opacity-60 block text-[10px]">Weight / Style</span>
+                      <span className="font-semibold">
+                        {detectedTextData.bold ? 'Bold' : 'Regular'}{detectedTextData.italic ? ' · Italic' : ''}
+                      </span>
+                    </div>
+                    <div className="p-2 rounded-lg border border-white/10 bg-black/20">
+                      <span className="opacity-60 block text-[10px]">Case</span>
+                      <span className="font-semibold">{detectedTextData.uppercase ? 'UPPERCASE' : 'Normal'}</span>
+                    </div>
+                    <div className="p-2 rounded-lg border border-white/10 bg-black/20">
+                      <span className="opacity-60 block text-[10px]">Spacing</span>
+                      <span className="font-mono font-semibold">{detectedTextData.letterSpacing}px</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(detectedTextData.text);
+                        showToast('Text copied to clipboard!');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-white/20 bg-white/10 hover:bg-white/15 text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Text
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fmt = {
+                          text: detectedTextData.text,
+                          fontFamily: selectedDetectedFont || detectedTextData.suggestedFonts[0] || 'Oswald',
+                          fontWeight: detectedTextData.bold ? 800 : 500,
+                          italic: detectedTextData.italic,
+                          uppercase: detectedTextData.uppercase,
+                          color: detectedTextData.colorHex || '#FFFFFF',
+                          outlineColor: detectedTextData.outlineColor || '#000000',
+                          outlineWidth: detectedTextData.outlineWidth || 0,
+                          letterSpacing: detectedTextData.letterSpacing ?? 2,
+                        };
+                        try { localStorage.setItem('pixeljadu_copied_text_format', JSON.stringify(fmt)); } catch { }
+                        void navigator.clipboard?.writeText(detectedTextData.text);
+                        showToast('Text + exact font format copied! Brand Composer me "Paste Format" dabayein.');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Copy Text + Exact Format
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             /* ----------------------------------------------------------------

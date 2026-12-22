@@ -857,12 +857,12 @@ export const api = {
       : null;
     const payload = uploaded?.url
       ? {
-          url: uploaded.url,
-          ...(uploaded.thumbUrl ? { thumbUrl: uploaded.thumbUrl } : {}),
-          kind,
-          name,
-          ...(opts?.skipTempRecord ? { skipTempRecord: true } : {}),
-        }
+        url: uploaded.url,
+        ...(uploaded.thumbUrl ? { thumbUrl: uploaded.thumbUrl } : {}),
+        kind,
+        name,
+        ...(opts?.skipTempRecord ? { skipTempRecord: true } : {}),
+      }
       : { dataUrl, kind, name, ...(opts?.skipTempRecord ? { skipTempRecord: true } : {}), ...(opts?.sync ? { sync: true } : {}) };
     return request<{
       url: string;
@@ -879,7 +879,7 @@ export const api = {
     } catch (err: unknown) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 429)) {
         // Concurrency lock or rate limit conflict: automatically clear lingering lock and retry with forceUnlock
-        await api.unlockUser().catch(() => {});
+        await api.unlockUser().catch(() => { });
         await new Promise((r) => setTimeout(r, 600));
         return await request<{ id: string; mode: string; credits?: number; creditsUsed?: number }>(
           '/api/generate',
@@ -909,6 +909,31 @@ export const api = {
     request<{ token: string; items: ShareLinkItem[]; createdAt: number }>(`/api/share-links/${encodeURIComponent(token)}`, { cache: 'default' }, 2),
   deleteShareLink: (token: string) =>
     deleteRequest<{ ok: boolean }>(`/api/share-links/${encodeURIComponent(token)}`),
+  getBrandPresets: (kind?: 'text' | 'angle' | 'logo') =>
+    request<{ ok: boolean; items: { id: string; kind: 'text' | 'angle' | 'logo'; name: string; payload: Record<string, unknown>; shared?: boolean; updatedAt?: number }[] }>(
+      `/api/brand-presets${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`
+    ),
+  saveBrandPreset: (body: { id?: string; kind: 'text' | 'angle' | 'logo'; name: string; payload: Record<string, unknown>; shared?: boolean }) =>
+    request<{ ok: boolean; item: { id: string; kind: 'text' | 'angle' | 'logo'; name: string; payload: Record<string, unknown>; shared?: boolean; updatedAt?: number } }>(
+      '/api/brand-presets',
+      json(body)
+    ),
+  deleteBrandPreset: (id: string) =>
+    deleteRequest<{ ok: boolean; deleted: string }>(`/api/brand-presets/${encodeURIComponent(id)}`),
+  detectTextAndFont: (image: string) =>
+    request<{
+      ok: boolean;
+      text: string;
+      colorHex: string;
+      outlineColor: string;
+      outlineWidth: number;
+      uppercase: boolean;
+      bold: boolean;
+      italic: boolean;
+      letterSpacing: number;
+      styleTags: string[];
+      suggestedFonts: string[];
+    }>('/api/detect-text-font', json({ image })),
   collections: () => request<{ items: Collection[] }>('/api/collections'),
   createCollection: (name: string) => request<Collection>('/api/collections', json({ name })),
   addToCollection: (id: string, url: string, label = '') =>
@@ -1703,7 +1728,7 @@ export async function scaleToEcommerceCatalog(
             break;
           }
         }
-      } catch {}
+      } catch { }
     }
     if (!loadedBlob) {
       throw new Error('Could not fetch valid image data for catalog scaling');
@@ -1894,7 +1919,7 @@ export async function downloadDirectFile(
                     return;
                   }
                 }
-              } catch {}
+              } catch { }
             }
           }
         }

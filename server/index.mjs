@@ -1995,6 +1995,27 @@ app.use('/api/upi-gateway', upiGateway.router);
 app.use('/api/v1', upiGateway.router);
 
 /* ------------------------------------------------------------- image proxy & catalog direct download */
+const isBlockedSsrfHost = (hostname) => {
+  const host = String(hostname || '').toLowerCase();
+  return (
+    !host ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host.includes('::ffff:') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('169.254.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^\d+$/.test(host) ||
+    /^0x[0-9a-f]+$/i.test(host) ||
+    host.endsWith('.internal') ||
+    host.endsWith('.local')
+  );
+};
+
 app.get('/api/proxy-image', async (req, res) => {
   const imageUrl = req.query.url;
   if (!imageUrl || typeof imageUrl !== 'string') {
@@ -2028,22 +2049,7 @@ app.get('/api/proxy-image', async (req, res) => {
       return res.status(400).json({ error: 'Invalid URL protocol' });
     }
 
-    const host = parsed.hostname.toLowerCase();
-    const isBlockedHost =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '0.0.0.0' ||
-      host === '::1' ||
-      host === '[::1]' ||
-      host.includes('::ffff:') ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('169.254.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      /^\d+$/.test(host) ||
-      /^0x[0-9a-f]+$/i.test(host) ||
-      host.endsWith('.internal') ||
-      host.endsWith('.local');
+    const isBlockedHost = isBlockedSsrfHost(parsed.hostname);
     if (isBlockedHost) {
       return res.status(403).json({ error: 'Private network addresses are forbidden' });
     }
@@ -4834,6 +4840,214 @@ app.delete('/api/share-links/:token', auth.requireUser, async (req, res) => {
     res.json({ ok: true, deleted: token });
   } catch (err) {
     res.status(500).json({ error: 'share_delete_failed', message: err.message });
+  }
+});
+
+/* ------------------------------------------- Brand Presets (Text + Logo Angle Memory) & Font Detection */
+const CURATED_BRAND_FONTS = [
+  'Oswald',
+  'Bebas Neue',
+  'Anton',
+  'Barlow Condensed',
+  'Teko',
+  'Russo One',
+  'Rajdhani',
+  'Montserrat',
+  'Black Ops One',
+  'Playfair Display',
+  'Pacifico',
+  'Inter',
+];
+
+app.get('/api/brand-presets', auth.requireUser, async (req, res) => {
+  try {
+    const db = await getMongoDb();
+    if (!db) return res.status(503).json({ error: 'db_unavailable', message: 'Database unavailable.' });
+    const kind = typeof req.query?.kind === 'string' ? req.query.kind.trim() : '';
+    const ownerEmail = String(req.user.email || '').toLowerCase().trim();
+    const ownerId = String(req.user._id || req.user.id || '').trim();
+    const clauses = [{ shared: true }];
+    if (ownerId) clauses.push({ ownerId });
+    if (ownerEmail) clauses.push({ ownerEmail });
+    const filter = {
+      $or: clauses,
+      ...(kind && ['text', 'angle', 'logo'].includes(kind) ? { kind } : {}),
+    };
+    const items = await db
+      .collection('brand_presets')
+      .find(filter, { projection: { _id: 0 } })
+      .sort({ updatedAt: -1 })
+      .limit(200)
+      .toArray();
+    res.json({ ok: true, items });
+  } catch (err) {
+    console.error('[brand-presets] fetch failed:', err?.message);
+    res.status(500).json({ error: 'brand_presets_fetch_failed', message: 'Failed to load presets.' });
+  }
+});
+
+app.post('/api/brand-presets', auth.requireUser, async (req, res) => {
+  try {
+    const { id, kind, name, payload, shared = false } = req.body || {};
+    if (!['text', 'angle', 'logo'].includes(kind)) {
+      return res.status(400).json({ error: 'invalid_kind', message: 'kind must be text, angle, or logo.' });
+    }
+    const cleanName = String(name || '').trim().slice(0, 80);
+    if (!cleanName) {
+      return res.status(400).json({ error: 'name_required', message: 'Preset name is required.' });
+    }
+    if (!payload || typeof payload !== 'object') {
+      return res.status(400).json({ error: 'invalid_payload', message: 'Preset payload object is required.' });
+    }
+    if (JSON.stringify(payload).length > 32768) {
+      return res.status(413).json({ error: 'payload_too_large', message: 'Preset payload exceeds 32 KB limit.' });
+    }
+    const db = await getMongoDb();
+    if (!db) return res.status(503).json({ error: 'db_unavailable', message: 'Database unavailable.' });
+    const ownerId = String(req.user._id || req.user.id || '').trim();
+    const ownerEmail = String(req.user.email || '').toLowerCase().trim();
+    const presetId = typeof id === 'string' && id.trim() ? id.trim().slice(0, 80) : `${kind}_${crypto.randomBytes(6).toString('hex')}`;
+    const now = Date.now();
+    const doc = {
+      id: presetId,
+      kind,
+      name: cleanName,
+      payload,
+      shared: Boolean(shared && (req.user.isAdmin || req.user.role === 'admin')),
+      ownerId,
+      ownerEmail,
+      updatedAt: now,
+    };
+    await db.collection('brand_presets').updateOne(
+      { id: presetId, ownerId },
+      { $set: doc, $setOnInsert: { createdAt: now } },
+      { upsert: true }
+    );
+    res.json({ ok: true, item: doc });
+  } catch (err) {
+    console.error('[brand-presets] save failed:', err?.message);
+    res.status(500).json({ error: 'brand_preset_save_failed', message: 'Failed to save preset.' });
+  }
+});
+
+app.delete('/api/brand-presets/:id', auth.requireUser, async (req, res) => {
+  try {
+    const presetId = String(req.params.id || '').trim();
+    if (!presetId) return res.status(400).json({ error: 'invalid_id' });
+    const db = await getMongoDb();
+    if (!db) return res.status(503).json({ error: 'db_unavailable', message: 'Database unavailable.' });
+    const ownerId = String(req.user._id || req.user.id || '').trim();
+    const isAdminUser = Boolean(req.user.isAdmin || req.user.role === 'admin');
+    const del = await db.collection('brand_presets').deleteOne(isAdminUser ? { id: presetId } : { id: presetId, ownerId });
+    if (!del.deletedCount) return res.status(404).json({ error: 'not_found' });
+    res.json({ ok: true, deleted: presetId });
+  } catch (err) {
+    console.error('[brand-presets] delete failed:', err?.message);
+    res.status(500).json({ error: 'brand_preset_delete_failed', message: 'Failed to delete preset.' });
+  }
+});
+
+app.post('/api/detect-text-font', auth.requireUser, async (req, res) => {
+  try {
+    const { image } = req.body || {};
+    if (!image || typeof image !== 'string') {
+      return res.status(400).json({ error: 'image_required', message: 'Garment image URL or data URL is required.' });
+    }
+    const state = await readState();
+    const apiKey = String(state.googleApiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+    if (!apiKey) {
+      return res.status(503).json({ error: 'gemini_not_configured', message: 'Gemini API key is not configured in Admin settings.' });
+    }
+    let dataUrl = image.trim();
+    if (/^https?:\/\//i.test(dataUrl)) {
+      let parsedImgUrl;
+      try {
+        parsedImgUrl = new URL(dataUrl);
+      } catch {
+        return res.status(400).json({ error: 'invalid_url', message: 'Invalid image URL.' });
+      }
+      if (!['http:', 'https:'].includes(parsedImgUrl.protocol) || isBlockedSsrfHost(parsedImgUrl.hostname)) {
+        return res.status(403).json({ error: 'forbidden_url', message: 'URL host is not allowed.' });
+      }
+      const imgRes = await fetch(parsedImgUrl.toString(), { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+      if (imgRes.status >= 300 && imgRes.status < 400) {
+        return res.status(400).json({ error: 'redirect_blocked', message: 'Image redirects are not allowed.' });
+      }
+      if (!imgRes.ok) return res.status(400).json({ error: 'image_fetch_failed', message: 'Could not read garment image.' });
+      const mime = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!/^image\/(png|jpe?g|webp|gif)$/i.test(mime)) {
+        return res.status(400).json({ error: 'invalid_content_type', message: 'URL did not return a supported image.' });
+      }
+      const contentLen = Number(imgRes.headers.get('content-length') || 0);
+      if (contentLen > 8 * 1024 * 1024) {
+        return res.status(413).json({ error: 'image_too_large', message: 'Image exceeds 8 MB limit.' });
+      }
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      if (buf.length > 8 * 1024 * 1024) {
+        return res.status(413).json({ error: 'image_too_large', message: 'Image exceeds 8 MB limit.' });
+      }
+      dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+    }
+    const match = /^data:(image\/[a-z0-9+.-]+);base64,(.+)$/i.exec(dataUrl);
+    if (!match) {
+      return res.status(400).json({ error: 'invalid_image', message: 'Invalid image format.' });
+    }
+    const prompt = `Analyze any printed/embroidered text visible on this sportswear garment.
+Respond ONLY with strict valid JSON (no markdown):
+{
+  "text": "exact visible text with \\n for multiple lines, or empty string if none",
+  "colorHex": "#FFFFFF",
+  "outlineColor": "",
+  "outlineWidth": 0,
+  "uppercase": true,
+  "bold": true,
+  "italic": false,
+  "letterSpacing": 2,
+  "styleTags": ["condensed", "athletic"],
+  "suggestedFonts": ["top 3 closest fonts from: ${CURATED_BRAND_FONTS.join(', ')}"]
+}`;
+    const payload = {
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: match[1], data: match[2].replace(/\s+/g, '') } },
+          ],
+        },
+      ],
+      generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+    };
+    const { ok, status, data } = await callGeminiModel('gemini-2.5-flash', apiKey, payload, AbortSignal.timeout(20000));
+    if (!ok) {
+      const msg = data?.error?.message || `Font detection failed (HTTP ${status})`;
+      return res.status(status === 429 ? 429 : 502).json({ error: 'detect_failed', message: msg });
+    }
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    let parsed = {};
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      parsed = {};
+    }
+    const suggested = Array.isArray(parsed.suggestedFonts)
+      ? parsed.suggestedFonts.filter((f) => CURATED_BRAND_FONTS.includes(f)).slice(0, 3)
+      : [];
+    res.json({
+      ok: true,
+      text: String(parsed.text || ''),
+      colorHex: /^#[0-9a-f]{6}$/i.test(String(parsed.colorHex || '')) ? String(parsed.colorHex) : '#FFFFFF',
+      outlineColor: /^#[0-9a-f]{6}$/i.test(String(parsed.outlineColor || '')) ? String(parsed.outlineColor) : '',
+      outlineWidth: Math.max(0, Math.min(10, Number(parsed.outlineWidth) || 0)),
+      uppercase: parsed.uppercase !== false,
+      bold: parsed.bold !== false,
+      italic: Boolean(parsed.italic),
+      letterSpacing: Math.max(-2, Math.min(16, Number(parsed.letterSpacing) || 2)),
+      styleTags: Array.isArray(parsed.styleTags) ? parsed.styleTags.slice(0, 6).map(String) : [],
+      suggestedFonts: suggested.length > 0 ? suggested : ['Oswald', 'Bebas Neue', 'Montserrat'],
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'detect_text_font_failed', message: err.message });
   }
 });
 
