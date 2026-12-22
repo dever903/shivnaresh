@@ -667,7 +667,7 @@ export function renderRealisticLogoSlot({
   if (invH) {
     const rawW = (logoImg as HTMLImageElement).naturalWidth || logoImg.width || Math.round(logoW) || 360;
     const rawH = (logoImg as HTMLImageElement).naturalHeight || logoImg.height || Math.round(logoH) || 210;
-    const sScale = Math.min(1, 1024 / Math.max(1, rawW, rawH));
+    const sScale = Math.min(1, 2048 / Math.max(1, rawW, rawH));
     srcW = Math.max(1, Math.round(rawW * sScale));
     srcH = Math.max(1, Math.round(rawH * sScale));
     const srcCanvas = document.createElement('canvas');
@@ -1037,7 +1037,7 @@ export function rasterizeBrandTextLayer(layer: BrandTextLayer): { canvas: HTMLCa
   const lines = text.split(/\r?\n/);
   if (lines.every((l) => !l.trim())) return null;
 
-  const baseSize = 140;
+  const baseSize = 220;
   const weight = Math.max(400, Math.min(900, Math.round(layer.fontWeight || 800)));
   const fontStyle = layer.italic ? 'italic ' : '';
   const family = (layer.fontFamily || 'Oswald, Impact, sans-serif').replace(/['"]/g, '');

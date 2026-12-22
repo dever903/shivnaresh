@@ -574,10 +574,7 @@ export function resolveImageUrl(url: string | null | undefined): string {
  * Otherwise snaps Cloudinary URLs to ONE shared fixed variant (`f_webp,q_auto:good,w_480,c_limit`)
  * so every grid reuses a single cached thumbnail. Full-res downloads/studio always use `resolveImageUrl`.
  */
-export function getThumbnailUrl(url: string | null | undefined, _width = 480, thumbUrl?: string | null): string {
-  if (thumbUrl && thumbUrl.trim()) {
-    return resolveImageUrl(thumbUrl);
-  }
+export function getThumbnailUrl(url: string | null | undefined, _width = 900, _thumbUrl?: string | null): string {
   const resolved = resolveImageUrl(url);
   if (!resolved || !resolved.includes('res.cloudinary.com') || !resolved.includes('/image/upload/')) {
     return resolved;
@@ -585,7 +582,8 @@ export function getThumbnailUrl(url: string | null | undefined, _width = 480, th
   if (/\/image\/upload\/[^/]*(w_|f_auto|f_webp|q_auto|c_)/.test(resolved)) {
     return resolved;
   }
-  return resolved.replace('/image/upload/', '/image/upload/f_webp,q_auto:good,w_480,c_limit/');
+  // Sharp HD grid preview (900px q_auto:best) — fixes soft thumbnails on all existing images too
+  return resolved.replace('/image/upload/', '/image/upload/f_webp,q_auto:best,w_900,c_limit/');
 }
 
 let renderFallbackUntil = 0;
@@ -855,7 +853,7 @@ export async function uploadDirectToCloudinaryWithThumb(
         : fileOrDataUrl;
     const [sig, thumbBlob] = await Promise.all([
       getCachedCloudinarySignature(folder),
-      createWebpThumbnail(mainPayload, 480, 0.8),
+      createWebpThumbnail(mainPayload, 720, 0.9),
     ]);
 
     if (!sig) return null;
@@ -1505,8 +1503,8 @@ export async function compressImageForUpload(
   file: File,
   options?: { maxDim?: number; quality?: number }
 ): Promise<CompressedImageResult> {
-  const maxDim = options?.maxDim ?? 1400;
-  const quality = options?.quality ?? 0.84;
+  const maxDim = options?.maxDim ?? 2400;
+  const quality = options?.quality ?? 0.95;
 
   if (!file.type.startsWith('image/')) {
     const dataUrl = await fileToDataUrl(file);
@@ -1529,8 +1527,8 @@ export async function compressImageForUpload(
       return { dataUrl, name: file.name, mimeType: file.type, size: file.size };
     }
 
-    // Skip re-encoding if already small and within dimension limits
-    if (w <= maxDim && h <= maxDim && file.size <= 150 * 1024 && (file.type === 'image/webp' || file.type === 'image/jpeg')) {
+    // Skip re-encoding completely when within limits so original pixels stay 100% untouched
+    if (w <= maxDim && h <= maxDim && file.size <= 4 * 1024 * 1024 && /^image\/(webp|jpeg|png)$/i.test(file.type)) {
       const dataUrl = await fileToDataUrl(file);
       return { dataUrl, name: file.name, mimeType: file.type, size: file.size };
     }
@@ -1576,7 +1574,7 @@ export async function compressImageForUpload(
  */
 export async function prepareAndStandardizeImage(file: File, kind: 'cloth' | 'model' = 'model'): Promise<{ dataUrl: string; name: string }> {
   if (kind === 'model') {
-    const compressed = await compressImageForUpload(file, { maxDim: 1400, quality: 0.84 });
+    const compressed = await compressImageForUpload(file, { maxDim: 2400, quality: 0.95 });
     return { dataUrl: compressed.dataUrl, name: compressed.name };
   }
 
@@ -1596,8 +1594,8 @@ export async function prepareAndStandardizeImage(file: File, kind: 'cloth' | 'mo
     }
 
     const maxSide = Math.max(w, h);
-    // Never upscale small images — cuts canvas encode time & upload bytes drastically
-    const targetSide = Math.min(1280, maxSide);
+    // Preserve high native resolution up to 2400px (never shrink crisp garment photos to 1280px)
+    const targetSide = Math.min(2400, Math.max(1024, maxSide));
 
     const canvas = document.createElement('canvas');
     canvas.width = targetSide;
@@ -1619,7 +1617,7 @@ export async function prepareAndStandardizeImage(file: File, kind: 'cloth' | 'mo
     const offsetY = Math.round((targetSide - renderH) / 2);
 
     ctx.drawImage(img, offsetX, offsetY, renderW, renderH);
-    const encoded = encodeCanvasForUpload(canvas, 0.84, file.name);
+    const encoded = encodeCanvasForUpload(canvas, 0.95, file.name);
     return { dataUrl: encoded.dataUrl, name: encoded.name };
   } finally {
     URL.revokeObjectURL(objectUrl);

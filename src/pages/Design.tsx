@@ -1538,12 +1538,8 @@ function ZoomCropDownloadModal({
     return canvas;
   };
 
-  const canvasToFastDataUrl = (canvas: HTMLCanvasElement, quality = 0.92): string => {
-    try {
-      const webp = canvas.toDataURL('image/webp', quality);
-      if (webp && webp.startsWith('data:image/webp')) return webp;
-    } catch { }
-    return canvas.toDataURL('image/jpeg', quality);
+  const canvasToFastDataUrl = (canvas: HTMLCanvasElement): string => {
+    return canvas.toDataURL('image/png');
   };
 
   const handleExportCrop = async () => {
@@ -1554,15 +1550,14 @@ function ZoomCropDownloadModal({
       const blob = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob(
           (b) => (b ? resolve(b) : reject(new Error('Failed to create image blob'))),
-          'image/webp',
-          0.92
+          'image/png'
         );
       });
       const objectUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = objectUrl;
       const cleanTitle = (imageTitle || 'render').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-      a.download = `shivnaresh-zoom-crop-1807x3000-${cleanTitle}-${Date.now().toString(36)}.webp`;
+      a.download = `shivnaresh-zoom-crop-1807x3000-${cleanTitle}-${Date.now().toString(36)}.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1579,8 +1574,8 @@ function ZoomCropDownloadModal({
     if (!(currentImage || imageUrl) || !viewportRef.current || !onUseCrop) return;
     setIsExporting(true);
     try {
-      const canvas = await renderCropCanvas(1024);
-      onUseCrop(canvasToFastDataUrl(canvas, 0.92));
+      const canvas = await renderCropCanvas(1600);
+      onUseCrop(canvasToFastDataUrl(canvas));
       onClose();
     } catch (err: any) {
       console.error('[zoom-crop] Apply crop error:', err);
@@ -1594,8 +1589,8 @@ function ZoomCropDownloadModal({
     if (!(currentImage || imageUrl) || !viewportRef.current || !onUseInEdit) return;
     setIsExporting(true);
     try {
-      const canvas = await renderCropCanvas(1280);
-      onUseInEdit(canvasToFastDataUrl(canvas, 0.94));
+      const canvas = await renderCropCanvas(1807, 3000);
+      onUseInEdit(canvasToFastDataUrl(canvas));
       onClose();
     } catch (err: any) {
       console.error('[zoom-crop] Use in Edit error:', err);
@@ -1610,7 +1605,7 @@ function ZoomCropDownloadModal({
     setIsExporting(true);
     try {
       const canvas = await renderCropCanvas(1807, 3000);
-      const croppedDataUrl = canvasToFastDataUrl(canvas, 0.92);
+      const croppedDataUrl = canvasToFastDataUrl(canvas);
       onClose();
       // Save in background so UI never freezes waiting for Cloudinary/MongoDB
       void Promise.resolve(onSaveCrop(croppedDataUrl, folder)).catch((err) => {
@@ -12009,11 +12004,8 @@ async function stampHdLogoOntoImage(
   }
 
   try {
-    try {
-      const webp = canvas.toDataURL('image/webp', 0.85);
-      if (webp && webp.startsWith('data:image/webp') && webp.length > 100) return webp;
-    } catch { }
-    return canvas.toDataURL('image/jpeg', 0.85);
+    // Always export lossless PNG so logo edges, embroidery stitches & text stay 100% razor-sharp
+    return canvas.toDataURL('image/png');
   } catch (exportErr) {
     console.warn('[stampHdLogoOntoImage] Canvas export failed, returning base url:', exportErr);
     return baseImgUrl;
