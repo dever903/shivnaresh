@@ -803,8 +803,11 @@ export async function uploadDirectToCloudinary(
     const sig = await getCachedCloudinarySignature(folder);
     if (!sig) return null;
 
+    const payload = typeof fileOrDataUrl === 'string' && fileOrDataUrl.startsWith('data:')
+      ? (dataUrlToBlobFast(fileOrDataUrl) || fileOrDataUrl)
+      : fileOrDataUrl;
     const form = new FormData();
-    form.append('file', fileOrDataUrl);
+    form.append('file', payload);
     form.append('api_key', String(sig.apiKey));
     form.append('timestamp', String(sig.timestamp));
     form.append('signature', sig.signature!);
@@ -818,9 +821,27 @@ export async function uploadDirectToCloudinary(
   }
 }
 
+function dataUrlToBlobFast(dataUrl: string): Blob | null {
+  try {
+    const comma = dataUrl.indexOf(',');
+    if (comma < 0) return null;
+    const header = dataUrl.slice(0, comma);
+    const mimeMatch = /^data:([^;]+)/i.exec(header);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    const b64 = dataUrl.slice(comma + 1);
+    const bin = atob(b64);
+    const len = bin.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Option 2: Uploads full-HD original untouched AND a tiny browser-made 480px WebP thumbnail
- * in parallel using ONE cached Cloudinary signature (0 extra backend round-trips, live progress %).
+ * Option 2: Uploads full-HD original as binary Blob (+33% smaller than base64!) AND a tiny
+ * browser-made 480px WebP thumbnail in parallel using ONE cached Cloudinary signature.
  */
 export async function uploadDirectToCloudinaryWithThumb(
   fileOrDataUrl: File | Blob | string,
@@ -828,9 +849,13 @@ export async function uploadDirectToCloudinaryWithThumb(
   onProgress?: (pct: number) => void
 ): Promise<{ url: string; thumbUrl: string } | null> {
   try {
+    const mainPayload: File | Blob | string =
+      typeof fileOrDataUrl === 'string' && fileOrDataUrl.startsWith('data:')
+        ? (dataUrlToBlobFast(fileOrDataUrl) || fileOrDataUrl)
+        : fileOrDataUrl;
     const [sig, thumbBlob] = await Promise.all([
       getCachedCloudinarySignature(folder),
-      createWebpThumbnail(fileOrDataUrl, 480, 0.8),
+      createWebpThumbnail(mainPayload, 480, 0.8),
     ]);
 
     if (!sig) return null;
@@ -847,10 +872,14 @@ export async function uploadDirectToCloudinaryWithThumb(
     };
 
     const [url, thumbUrl] = await Promise.all([
-      uploadWithSig(fileOrDataUrl, onProgress),
+      uploadWithSig(mainPayload, onProgress),
       thumbBlob ? uploadWithSig(thumbBlob) : Promise.resolve(''),
     ]);
-    return url ? { url, thumbUrl } : null;
+    if (!url) {
+      cloudinarySigCache.delete(folder || '__root__');
+      return null;
+    }
+    return { url, thumbUrl };
   } catch {
     return null;
   }
@@ -1567,7 +1596,8 @@ export async function prepareAndStandardizeImage(file: File, kind: 'cloth' | 'mo
     }
 
     const maxSide = Math.max(w, h);
-    const targetSide = Math.min(1400, Math.max(1024, maxSide));
+    // Never upscale small images — cuts canvas encode time & upload bytes drastically
+    const targetSide = Math.min(1280, maxSide);
 
     const canvas = document.createElement('canvas');
     canvas.width = targetSide;

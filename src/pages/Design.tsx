@@ -2862,18 +2862,15 @@ function MySetsPanel({
         reportProgress();
       };
 
-      const BATCH_SIZE = 18;
-      for (let start = 0; start < uniqueFiles.length; start += BATCH_SIZE) {
-        const batchEnd = Math.min(uniqueFiles.length, start + BATCH_SIZE);
-        let index = start;
-        const workers = Array(Math.min(6, batchEnd - start)).fill(0).map(async () => {
-          while (index < batchEnd) {
-            const i = index++;
-            await processOne(uniqueFiles[i], i);
-          }
-        });
-        await Promise.all(workers);
-      }
+      // Continuous 8-worker pool (no batch barrier leaving workers idle)
+      let index = 0;
+      const workers = Array(Math.min(8, uniqueFiles.length)).fill(0).map(async () => {
+        while (index < uniqueFiles.length) {
+          const i = index++;
+          await processOne(uniqueFiles[i], i);
+        }
+      });
+      await Promise.all(workers);
       const uploadedGens = uploadedByIndex.filter((g): g is UserGeneration => Boolean(g));
       if (uploadedGens.length > 0 && onAddGenerations) {
         onAddGenerations(uploadedGens);
@@ -9400,6 +9397,11 @@ const applyLogoAnglePreset = (preset: LogoAnglePreset) => {
   setActiveAnglePresetId(preset.id);
   setActiveRenderOption('b');
   setIsOptionBDirty(true);
+  // Safety guarantee: clicking a pose/angle preset must never leave all 4 logo slots invisible
+  const anySlotOn = Boolean(preset.chest.on || preset.pant.on || preset.back.on || preset.extra.on);
+  if (!anySlotOn && !(Array.isArray(preset.brandTextLayers) && preset.brandTextLayers.some((l) => l && l.enabled !== false && l.text.trim()))) {
+    setShowHdLogoOverlay(true);
+  }
 };
 
 const saveLogoAnglePreset = (targetId: string, newCustomName?: string) => {
@@ -10494,13 +10496,26 @@ useEffect(() => {
     .then((res) => {
       if (cancelled || !Array.isArray(res?.items)) return;
       const anchors: Record<string, LogoAnglePreset> = {};
+      const remotePresets: LogoAnglePreset[] = [];
       for (const it of res.items) {
-        if (it.id.startsWith('model_anchor_') && it.payload && typeof it.payload === 'object') {
+        if (!it.payload || typeof it.payload !== 'object') continue;
+        if (it.id.startsWith('model_anchor_')) {
           const key = it.id.slice('model_anchor_'.length);
           anchors[key] = { ...(it.payload as unknown as LogoAnglePreset), id: it.id, name: it.name };
+        } else {
+          remotePresets.push({ ...(it.payload as unknown as LogoAnglePreset), id: it.id, name: it.name });
         }
       }
       setModelAnchors(anchors);
+      if (remotePresets.length > 0) {
+        setLogoAnglePresets((prev) => {
+          const byId = new Map(prev.map((p) => [p.id, p]));
+          for (const rp of remotePresets) byId.set(rp.id, rp);
+          const merged = Array.from(byId.values());
+          try { localStorage.setItem(LOGO_ANGLE_PRESETS_KEY, JSON.stringify(merged)); } catch { }
+          return merged;
+        });
+      }
     })
     .catch(() => { });
   return () => {
@@ -11582,7 +11597,7 @@ async function handleMultipleFiles(files: FileList | null | File[] | undefined, 
     };
 
     let workerIdx = 0;
-    const workers = Array(Math.min(6, fileArr.length)).fill(0).map(async () => {
+    const workers = Array(Math.min(8, fileArr.length)).fill(0).map(async () => {
       while (workerIdx < fileArr.length) {
         const idx = workerIdx++;
         await processOne(fileArr[idx], idx);
@@ -12279,7 +12294,9 @@ async function inpaintEraseArea(
           const lumDiff = Math.abs(origLum - medFabricLum);
 
           const isContrastingInk = colorDiff > inkThreshold || lumDiff > lumThreshold;
-          const isTarget = hasRubStrokes ? (rubMask[idx] === 1 && isContrastingInk) : isContrastingInk;
+          // In Brush mode, erase EVERY pixel the user brushed so residue/shadows/dark-on-dark logos never get stuck!
+          // In Area mode, keep smart contrasting-ink detection so surrounding fabric stays crisp.
+          const isTarget = hasRubStrokes ? rubMask[idx] === 1 : isContrastingInk;
 
           if (isTarget) {
             coreInkMap[idx] = 1;
@@ -12323,7 +12340,8 @@ async function inpaintEraseArea(
       }
 
       // 5. Compute Euclidean distance from each pixel to core ink for dilation & feathering
-      // Dilate core ink by 2.2px to eradicate sub-pixel anti-aliasing around letter borders
+      // Dilate core ink by 2.8px (area) / 1.5px (brush) to eradicate anti-aliased edge rings
+      const dilateRadius = hasRubStrokes ? 1.5 : 2.8;
       const dilatedInkMap = new Uint8Array(bw * bh);
       const distToCoreInk = new Float32Array(bw * bh);
       const searchDist = 8;
@@ -12351,8 +12369,7 @@ async function inpaintEraseArea(
           }
           const dist = Math.sqrt(minDsq);
           distToCoreInk[idx] = dist;
-          // Dilate by 2.2px so anti-aliasing edges of letters are 100% covered
-          if (dist <= 2.2) {
+          if (dist <= dilateRadius) {
             dilatedInkMap[idx] = 1;
           }
         }
@@ -12384,7 +12401,7 @@ async function inpaintEraseArea(
         [3, 7],
       ];
 
-      const maxRaySteps = Math.max(10, Math.min(36, Math.round(Math.min(bw, bh) * 0.4)));
+      const maxRaySteps = Math.max(24, Math.min(140, Math.round(Math.max(bw, bh) * 0.85)));
 
       for (let r = 0; r < bh; r++) {
         for (let c = 0; c < bw; c++) {
