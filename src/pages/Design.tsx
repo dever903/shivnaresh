@@ -1403,6 +1403,7 @@ function ZoomCropDownloadModal({
   imageTitle,
   isLight,
   onUseCrop,
+  onUseInEdit,
   onSaveCrop,
 }: {
   isOpen: boolean;
@@ -1411,6 +1412,7 @@ function ZoomCropDownloadModal({
   imageTitle?: string;
   isLight: boolean;
   onUseCrop?: (croppedDataUrl: string) => void;
+  onUseInEdit?: (croppedDataUrl: string) => void;
   onSaveCrop?: (croppedDataUrl: string, targetFolder: 'ready' | 'edited') => Promise<void> | void;
 }) {
   const [zoom, setZoom] = useState(1);
@@ -1420,17 +1422,27 @@ function ZoomCropDownloadModal({
   const [rotating, setRotating] = useState(false);
 
   const imgRef = useRef<HTMLImageElement>(null);
+  const cachedSafeImgRef = useRef<{ url: string; img: HTMLImageElement } | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
-  // Reset viewport state when opening with a new image
+  // Reset viewport state & preload safe image once so Crop/Edit/Save/Download are instant
   useEffect(() => {
     if (isOpen) {
       setZoom(1);
       setPan({ x: 0, y: 0 });
       setIsExporting(false);
       setCurrentImage(imageUrl);
+      if (imageUrl && cachedSafeImgRef.current?.url !== imageUrl) {
+        let cancelled = false;
+        loadSafeCanvasImage(imageUrl)
+          .then((img) => {
+            if (!cancelled) cachedSafeImgRef.current = { url: imageUrl, img };
+          })
+          .catch(() => { });
+        return () => { cancelled = true; };
+      }
     }
   }, [isOpen, imageUrl]);
 
@@ -1477,93 +1489,80 @@ function ZoomCropDownloadModal({
     setZoom((prev) => Math.min(5.0, Math.max(1.0, Number((prev * factor).toFixed(2)))));
   };
 
-  const handleExportCrop = async () => {
+  const getCachedSafeImage = async (rawTarget: string): Promise<HTMLImageElement> => {
+    if (cachedSafeImgRef.current && cachedSafeImgRef.current.url === rawTarget) {
+      return cachedSafeImgRef.current.img;
+    }
+    const img = await loadSafeCanvasImage(rawTarget);
+    cachedSafeImgRef.current = { url: rawTarget, img };
+    return img;
+  };
+
+  const renderCropCanvas = async (canvasW: number, canvasH?: number): Promise<HTMLCanvasElement> => {
     const rawTarget = currentImage || imageUrl;
-    if (!rawTarget || !viewportRef.current) return;
+    if (!rawTarget || !viewportRef.current) throw new Error('Image not ready');
+    const tempImg = await getCachedSafeImage(rawTarget);
+    const vRect = viewportRef.current.getBoundingClientRect();
+    const V_w = vRect.width;
+    const V_h = vRect.height;
+    const realW = tempImg.naturalWidth || imgRef.current?.naturalWidth || imgRef.current?.width || 1807;
+    const realH = tempImg.naturalHeight || imgRef.current?.naturalHeight || imgRef.current?.height || 3000;
+    const baseScale = Math.min(V_w / realW, V_h / realH);
+    const screenW = realW * baseScale * zoom;
+    const screenH = realH * baseScale * zoom;
+    const screenX = (V_w / 2 + pan.x) - screenW / 2;
+    const screenY = (V_h / 2 + pan.y) - screenH / 2;
+
+    const targetW = canvasW;
+    const targetH = canvasH ?? Math.round((canvasW * V_h) / V_w);
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context not available');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    // Fill background with sampled corner color cleanly
+    let fill = '#ffffff';
+    try {
+      ctx.drawImage(tempImg, 0, 0, 1, 1, 0, 0, 1, 1);
+      const p = ctx.getImageData(0, 0, 1, 1).data;
+      fill = `rgb(${p[0]}, ${p[1]}, ${p[2]})`;
+    } catch { }
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, targetW, targetH);
+
+    const projScale = targetW / V_w;
+    ctx.drawImage(tempImg, 0, 0, realW, realH, screenX * projScale, screenY * projScale, screenW * projScale, screenH * projScale);
+    return canvas;
+  };
+
+  const canvasToFastDataUrl = (canvas: HTMLCanvasElement, quality = 0.92): string => {
+    try {
+      const webp = canvas.toDataURL('image/webp', quality);
+      if (webp && webp.startsWith('data:image/webp')) return webp;
+    } catch { }
+    return canvas.toDataURL('image/jpeg', quality);
+  };
+
+  const handleExportCrop = async () => {
+    if (!(currentImage || imageUrl) || !viewportRef.current) return;
     setIsExporting(true);
     try {
-      // Load clean, non-tainted image
-      const tempImg = await loadSafeCanvasImage(rawTarget);
-
-      const viewport = viewportRef.current;
-      const vRect = viewport.getBoundingClientRect();
-      const V_w = vRect.width;
-      const V_h = vRect.height;
-      const realW = tempImg.naturalWidth || imgRef.current?.naturalWidth || imgRef.current?.width || 1807;
-      const realH = tempImg.naturalHeight || imgRef.current?.naturalHeight || imgRef.current?.height || 3000;
-
-      // Base scale that fits image inside viewport preserving aspect ratio (contains full vertical portrait)
-      const baseScale = Math.min(V_w / realW, V_h / realH);
-      const unscaledW = realW * baseScale;
-      const unscaledH = realH * baseScale;
-
-      // Exact on-screen rendered size & position with pan and zoom
-      const screenW = unscaledW * zoom;
-      const screenH = unscaledH * zoom;
-      const screenX = (V_w / 2 + pan.x) - screenW / 2;
-      const screenY = (V_h / 2 + pan.y) - screenH / 2;
-
-      // Target high-resolution catalog canvas (1807x3000)
-      const canvasW = 1807;
-      const canvasH = 3000;
-      const canvas = document.createElement('canvas');
-      canvas.width = canvasW;
-      canvas.height = canvasH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D context not available');
-
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-
-      // Sample image background corner color to seamlessly fill any margins without harsh borders
-      try {
-        const bgCanvas = document.createElement('canvas');
-        bgCanvas.width = 1;
-        bgCanvas.height = 1;
-        const bgCtx = bgCanvas.getContext('2d');
-        if (bgCtx) {
-          bgCtx.drawImage(tempImg, 0, 0, 1, 1, 0, 0, 1, 1);
-          const p = bgCtx.getImageData(0, 0, 1, 1).data;
-          ctx.fillStyle = `rgb(${p[0]}, ${p[1]}, ${p[2]})`;
-        } else {
-          ctx.fillStyle = '#ffffff';
-        }
-      } catch {
-        ctx.fillStyle = '#ffffff';
-      }
-      ctx.fillRect(0, 0, canvasW, canvasH);
-
-      // Uniform projection from viewport to high-res canvas (strictly preserves natural aspect ratio and full framing)
-      const projScale = canvasW / V_w;
-      const destW = screenW * projScale;
-      const destH = screenH * projScale;
-      const destX = screenX * projScale;
-      const destY = screenY * projScale;
-
-      // Draw the full tempImg (0, 0, realW, realH) to prevent any inadvertent top-left clipping
-      ctx.drawImage(
-        tempImg,
-        0,
-        0,
-        realW,
-        realH,
-        destX,
-        destY,
-        destW,
-        destH
-      );
-
+      const canvas = await renderCropCanvas(1807, 3000);
       const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob((b) => {
-          if (b) resolve(b);
-          else reject(new Error('Failed to create image blob'));
-        }, 'image/png');
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('Failed to create image blob'))),
+          'image/webp',
+          0.92
+        );
       });
       const objectUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = objectUrl;
       const cleanTitle = (imageTitle || 'render').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-      a.download = `shivnaresh-zoom-crop-1807x3000-${cleanTitle}-${Date.now().toString(36)}.png`;
+      a.download = `shivnaresh-zoom-crop-1807x3000-${cleanTitle}-${Date.now().toString(36)}.webp`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1577,75 +1576,11 @@ function ZoomCropDownloadModal({
   };
 
   const handleApplyCropForGeneration = async () => {
-    const rawTarget = currentImage || imageUrl;
-    if (!rawTarget || !viewportRef.current || !onUseCrop) return;
+    if (!(currentImage || imageUrl) || !viewportRef.current || !onUseCrop) return;
     setIsExporting(true);
     try {
-      const tempImg = await loadSafeCanvasImage(rawTarget);
-
-      const viewport = viewportRef.current;
-      const vRect = viewport.getBoundingClientRect();
-      const V_w = vRect.width;
-      const V_h = vRect.height;
-      const realW = tempImg.naturalWidth || imgRef.current?.naturalWidth || imgRef.current?.width || 1024;
-      const realH = tempImg.naturalHeight || imgRef.current?.naturalHeight || imgRef.current?.height || 1700;
-
-      const baseScale = Math.min(V_w / realW, V_h / realH);
-      const unscaledW = realW * baseScale;
-      const unscaledH = realH * baseScale;
-
-      const screenW = unscaledW * zoom;
-      const screenH = unscaledH * zoom;
-      const screenX = (V_w / 2 + pan.x) - screenW / 2;
-      const screenY = (V_h / 2 + pan.y) - screenH / 2;
-
-      const targetW = 1024;
-      const targetH = Math.round((1024 * V_h) / V_w);
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D context not available');
-
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, targetW, targetH);
-
-      // Sample image background corner color
-      try {
-        const bgCanvas = document.createElement('canvas');
-        bgCanvas.width = 1;
-        bgCanvas.height = 1;
-        const bgCtx = bgCanvas.getContext('2d');
-        if (bgCtx) {
-          bgCtx.drawImage(tempImg, 0, 0, 1, 1, 0, 0, 1, 1);
-          const p = bgCtx.getImageData(0, 0, 1, 1).data;
-          ctx.fillStyle = `rgb(${p[0]}, ${p[1]}, ${p[2]})`;
-          ctx.fillRect(0, 0, targetW, targetH);
-        }
-      } catch { }
-
-      const projScale = targetW / V_w;
-      const destW = screenW * projScale;
-      const destH = screenH * projScale;
-      const destX = screenX * projScale;
-      const destY = screenY * projScale;
-
-      ctx.drawImage(
-        tempImg,
-        0,
-        0,
-        realW,
-        realH,
-        destX,
-        destY,
-        destW,
-        destH
-      );
-
-      const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.95);
-      onUseCrop(croppedDataUrl);
+      const canvas = await renderCropCanvas(1024);
+      onUseCrop(canvasToFastDataUrl(canvas, 0.92));
       onClose();
     } catch (err: any) {
       console.error('[zoom-crop] Apply crop error:', err);
@@ -1655,68 +1590,32 @@ function ZoomCropDownloadModal({
     }
   };
 
-  const handleSaveCropToFolder = async (folder: 'ready' | 'edited') => {
-    const rawTarget = currentImage || imageUrl;
-    if (!rawTarget || !viewportRef.current || !onSaveCrop) return;
+  const handleUseCropInEdit = async () => {
+    if (!(currentImage || imageUrl) || !viewportRef.current || !onUseInEdit) return;
     setIsExporting(true);
     try {
-      const tempImg = await loadSafeCanvasImage(rawTarget);
-
-      const viewport = viewportRef.current;
-      const vRect = viewport.getBoundingClientRect();
-      const V_w = vRect.width;
-      const V_h = vRect.height;
-      const realW = tempImg.naturalWidth || imgRef.current?.naturalWidth || imgRef.current?.width || 1807;
-      const realH = tempImg.naturalHeight || imgRef.current?.naturalHeight || imgRef.current?.height || 3000;
-
-      const baseScale = Math.min(V_w / realW, V_h / realH);
-      const unscaledW = realW * baseScale;
-      const unscaledH = realH * baseScale;
-
-      const screenW = unscaledW * zoom;
-      const screenH = unscaledH * zoom;
-      const screenX = (V_w / 2 + pan.x) - screenW / 2;
-      const screenY = (V_h / 2 + pan.y) - screenH / 2;
-
-      const canvasW = 1807;
-      const canvasH = 3000;
-      const canvas = document.createElement('canvas');
-      canvas.width = canvasW;
-      canvas.height = canvasH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D context not available');
-
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-
-      try {
-        const bgCanvas = document.createElement('canvas');
-        bgCanvas.width = 1;
-        bgCanvas.height = 1;
-        const bgCtx = bgCanvas.getContext('2d');
-        if (bgCtx) {
-          bgCtx.drawImage(tempImg, 0, 0, 1, 1, 0, 0, 1, 1);
-          const p = bgCtx.getImageData(0, 0, 1, 1).data;
-          ctx.fillStyle = `rgb(${p[0]}, ${p[1]}, ${p[2]})`;
-        } else {
-          ctx.fillStyle = '#ffffff';
-        }
-      } catch {
-        ctx.fillStyle = '#ffffff';
-      }
-      ctx.fillRect(0, 0, canvasW, canvasH);
-
-      const projScale = canvasW / V_w;
-      const destW = screenW * projScale;
-      const destH = screenH * projScale;
-      const destX = screenX * projScale;
-      const destY = screenY * projScale;
-
-      ctx.drawImage(tempImg, 0, 0, realW, realH, destX, destY, destW, destH);
-
-      const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.95);
-      await onSaveCrop(croppedDataUrl, folder);
+      const canvas = await renderCropCanvas(1280);
+      onUseInEdit(canvasToFastDataUrl(canvas, 0.94));
       onClose();
+    } catch (err: any) {
+      console.error('[zoom-crop] Use in Edit error:', err);
+      alert(`Could not open zoomed crop in Edit: ${err.message || err}`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleSaveCropToFolder = async (folder: 'ready' | 'edited') => {
+    if (!(currentImage || imageUrl) || !viewportRef.current || !onSaveCrop) return;
+    setIsExporting(true);
+    try {
+      const canvas = await renderCropCanvas(1807, 3000);
+      const croppedDataUrl = canvasToFastDataUrl(canvas, 0.92);
+      onClose();
+      // Save in background so UI never freezes waiting for Cloudinary/MongoDB
+      void Promise.resolve(onSaveCrop(croppedDataUrl, folder)).catch((err) => {
+        console.error('[zoom-crop] Background save error:', err);
+      });
     } catch (err: any) {
       console.error('[zoom-crop] Save crop error:', err);
       alert(`Could not save crop: ${err.message || err}`);
@@ -1949,6 +1848,18 @@ function ZoomCropDownloadModal({
                 className="w-full rounded-xl bg-[#e5373f] hover:bg-[#c92a32] text-white py-3 px-4 text-xs font-bold uppercase tracking-wider transition shadow-lg cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 <span> Use This Zoomed View for Generation</span>
+              </button>
+            )}
+
+            {onUseInEdit && (
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => void handleUseCropInEdit()}
+                className="w-full rounded-xl bg-[#00827F] hover:bg-[#006b68] text-white py-3 px-4 text-xs font-bold uppercase tracking-wider transition shadow-lg cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                title="Open this zoomed/cropped view directly in Edit / Erase Studio without saving to Ready or Edited"
+              >
+                <span>✂️ Use in Edit (Direct — No Save)</span>
               </button>
             )}
 
@@ -13389,6 +13300,10 @@ return (
       imageTitle={zoomCropTitle}
       isLight={isLight}
       onUseCrop={zoomCropOnUse || undefined}
+      onUseInEdit={(croppedDataUrl) => {
+        setPageView('studio');
+        handleLoadImageForEraser(croppedDataUrl);
+      }}
       onSaveCrop={async (croppedDataUrl, targetFolder) => {
         try {
           const newCropId = crypto.randomUUID();
