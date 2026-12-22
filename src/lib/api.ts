@@ -733,40 +733,86 @@ async function createWebpThumbnail(
   }
 }
 
+type CloudinarySig = {
+  configured?: boolean;
+  cloudName?: string;
+  apiKey?: string;
+  timestamp?: number | string;
+  signature?: string;
+  folder?: string;
+};
+
+const cloudinarySigCache = new Map<string, { sig: CloudinarySig; expiresAt: number }>();
+
+async function getCachedCloudinarySignature(folder?: string): Promise<CloudinarySig | null> {
+  const key = folder || '__root__';
+  const cached = cloudinarySigCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.sig;
+  }
+  const query = folder ? `?folder=${encodeURIComponent(folder)}` : '';
+  const sig = await request<CloudinarySig>(`/api/cloudinary-signature${query}`);
+  if (!sig?.configured || !sig.cloudName || !sig.apiKey || !sig.timestamp || !sig.signature) {
+    return null;
+  }
+  // Cache for 45 min (Cloudinary signatures stay valid for 60 min) — eliminates 1 backend round-trip per image
+  cloudinarySigCache.set(key, { sig, expiresAt: Date.now() + 45 * 60 * 1000 });
+  return sig;
+}
+
+function postFormToCloudinary(
+  cloudName: string,
+  form: FormData,
+  onProgress?: (pct: number) => void
+): Promise<string> {
+  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`;
+  if (!onProgress) {
+    return fetch(endpoint, { method: 'POST', body: form })
+      .then((res) => (res.ok ? res.json().catch(() => null) : null))
+      .then((data) => (typeof data?.secure_url === 'string' && data.secure_url ? data.secure_url : ''));
+  }
+  return new Promise<string>((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', endpoint, true);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        onProgress(Math.max(0, Math.min(100, Math.round((ev.loaded / ev.total) * 100))));
+      }
+    };
+    xhr.onload = () => {
+      try {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          const data = JSON.parse(xhr.responseText);
+          resolve(typeof data?.secure_url === 'string' && data.secure_url ? data.secure_url : '');
+          return;
+        }
+      } catch { }
+      resolve('');
+    };
+    xhr.onerror = () => resolve('');
+    xhr.send(form);
+  });
+}
+
 export async function uploadDirectToCloudinary(
   fileOrDataUrl: File | Blob | string,
-  folder?: string
+  folder?: string,
+  onProgress?: (pct: number) => void
 ): Promise<string | null> {
   try {
-    const query = folder ? `?folder=${encodeURIComponent(folder)}` : '';
-    const sig = await request<{
-      configured?: boolean;
-      cloudName?: string;
-      apiKey?: string;
-      timestamp?: number | string;
-      signature?: string;
-      folder?: string;
-    }>(`/api/cloudinary-signature${query}`);
-
-    if (!sig?.configured || !sig.cloudName || !sig.apiKey || !sig.timestamp || !sig.signature) {
-      return null;
-    }
+    const sig = await getCachedCloudinarySignature(folder);
+    if (!sig) return null;
 
     const form = new FormData();
     form.append('file', fileOrDataUrl);
     form.append('api_key', String(sig.apiKey));
     form.append('timestamp', String(sig.timestamp));
-    form.append('signature', sig.signature);
+    form.append('signature', sig.signature!);
     const targetFolder = sig.folder || folder;
     if (targetFolder) form.append('folder', targetFolder);
 
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName)}/image/upload`,
-      { method: 'POST', body: form }
-    );
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    return typeof data?.secure_url === 'string' && data.secure_url ? data.secure_url : null;
+    const url = await postFormToCloudinary(sig.cloudName!, form, onProgress);
+    return url || null;
   } catch {
     return null;
   }
@@ -774,31 +820,22 @@ export async function uploadDirectToCloudinary(
 
 /**
  * Option 2: Uploads full-HD original untouched AND a tiny browser-made 480px WebP thumbnail
- * in parallel using ONE shared Cloudinary signature (cuts round-trips in half, 0 Cloudinary transforms).
+ * in parallel using ONE cached Cloudinary signature (0 extra backend round-trips, live progress %).
  */
 export async function uploadDirectToCloudinaryWithThumb(
   fileOrDataUrl: File | Blob | string,
-  folder?: string
+  folder?: string,
+  onProgress?: (pct: number) => void
 ): Promise<{ url: string; thumbUrl: string } | null> {
   try {
-    const query = folder ? `?folder=${encodeURIComponent(folder)}` : '';
     const [sig, thumbBlob] = await Promise.all([
-      request<{
-        configured?: boolean;
-        cloudName?: string;
-        apiKey?: string;
-        timestamp?: number | string;
-        signature?: string;
-        folder?: string;
-      }>(`/api/cloudinary-signature${query}`),
+      getCachedCloudinarySignature(folder),
       createWebpThumbnail(fileOrDataUrl, 480, 0.8),
     ]);
 
-    if (!sig?.configured || !sig.cloudName || !sig.apiKey || !sig.timestamp || !sig.signature) {
-      return null;
-    }
+    if (!sig) return null;
 
-    const uploadWithSig = async (file: File | Blob | string): Promise<string> => {
+    const uploadWithSig = (file: File | Blob | string, prog?: (pct: number) => void): Promise<string> => {
       const form = new FormData();
       form.append('file', file);
       form.append('api_key', String(sig.apiKey));
@@ -806,17 +843,11 @@ export async function uploadDirectToCloudinaryWithThumb(
       form.append('signature', sig.signature!);
       const targetFolder = sig.folder || folder;
       if (targetFolder) form.append('folder', targetFolder);
-      const res = await fetch(
-        `https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName!)}/image/upload`,
-        { method: 'POST', body: form }
-      );
-      if (!res.ok) return '';
-      const data = await res.json().catch(() => null);
-      return typeof data?.secure_url === 'string' ? data.secure_url : '';
+      return postFormToCloudinary(sig.cloudName!, form, prog);
     };
 
     const [url, thumbUrl] = await Promise.all([
-      uploadWithSig(fileOrDataUrl),
+      uploadWithSig(fileOrDataUrl, onProgress),
       thumbBlob ? uploadWithSig(thumbBlob) : Promise.resolve(''),
     ]);
     return url ? { url, thumbUrl } : null;

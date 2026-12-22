@@ -2602,6 +2602,7 @@ function MySetsPanel({
   onBatchRenameGenerations,
   onReorderGenerations,
   onSendToDescription,
+  onUploadProgressChange,
   isBatchBranding,
   batchBrandProgress: _batchBrandProgress,
   isLight,
@@ -2637,6 +2638,7 @@ function MySetsPanel({
   onBatchRenameGenerations?: (ids: string[], newTitle: string) => Promise<void> | void;
   onReorderGenerations?: (orderedIds: string[]) => void;
   onSendToDescription?: (targets: UserGeneration[]) => void;
+  onUploadProgressChange?: (p: { current: number; total: number; pct?: number } | null) => void;
   isBatchBranding?: boolean;
   batchBrandProgress?: { current: number; total: number } | null;
   isLight: boolean;
@@ -2818,7 +2820,10 @@ function MySetsPanel({
   const [setPromptText, setSetPromptText] = useState('');
   const batchUploadMySetsRef = useRef<HTMLInputElement>(null);
   const [mySetsUploading, setMySetsUploading] = useState(false);
-  const [mySetsUploadProgress, setMySetsUploadProgress] = useState<{ current: number; total: number } | null>(null);
+  const [mySetsUploadProgress, setMySetsUploadProgress] = useState<{ current: number; total: number; pct?: number } | null>(null);
+  useEffect(() => {
+    onUploadProgressChange?.(mySetsUploadProgress);
+  }, [mySetsUploadProgress, onUploadProgressChange]);
   const [batchMovingFolder, setBatchMovingFolder] = useState<string>('');
   const [folderActionNotice, setFolderActionNotice] = useState<string>('');
   const [editingGenId, setEditingGenId] = useState<string>('');
@@ -2895,16 +2900,29 @@ function MySetsPanel({
     }
 
     setMySetsUploading(true);
-    setMySetsUploadProgress({ current: 0, total: uniqueFiles.length });
+    setMySetsUploadProgress({ current: 0, total: uniqueFiles.length, pct: 2 });
 
     try {
       let completed = 0;
+      const perFilePct = new Float32Array(uniqueFiles.length);
+      const reportProgress = () => {
+        let sum = 0;
+        for (let k = 0; k < perFilePct.length; k++) sum += perFilePct[k];
+        const avgPct = Math.max(2, Math.min(100, Math.round(sum / Math.max(1, uniqueFiles.length))));
+        setMySetsUploadProgress({ current: completed, total: uniqueFiles.length, pct: avgPct });
+      };
       const uploadedByIndex: (UserGeneration | undefined)[] = new Array(uniqueFiles.length);
       const processOne = async (file: File, fileIdx: number) => {
+        perFilePct[fileIdx] = 10;
+        reportProgress();
         const standardized = await prepareAndStandardizeImage(file);
-        // Fast path: upload directly to Cloudinary (original + 480px WebP thumb with 1 shared signature),
-        // skipping the extra POST /api/upload round-trip entirely!
-        const direct = await uploadDirectToCloudinaryWithThumb(standardized.dataUrl, 'uploads/cloth');
+        perFilePct[fileIdx] = 25;
+        reportProgress();
+        // Fast path: upload directly to Cloudinary using 45-min cached signature + real XHR byte progress
+        const direct = await uploadDirectToCloudinaryWithThumb(standardized.dataUrl, 'uploads/cloth', (p) => {
+          perFilePct[fileIdx] = Math.max(perFilePct[fileIdx], 25 + Math.round(p * 0.6));
+          reportProgress();
+        });
         let finalUrl = direct?.url || '';
         let thumbUrl = direct?.thumbUrl || '';
         if (!finalUrl) {
@@ -2912,6 +2930,8 @@ function MySetsPanel({
           finalUrl = uploaded.url && !uploaded.url.startsWith('/uploads/') ? uploaded.url : standardized.dataUrl;
           thumbUrl = uploaded.thumb && uploaded.thumb !== uploaded.url ? uploaded.thumb : '';
         }
+        perFilePct[fileIdx] = 90;
+        reportProgress();
         const cleanName = file.name.replace(/\.[^/.]+$/, '');
         const saved = await api.saveUserGeneration({
           type: 'image',
@@ -2927,14 +2947,15 @@ function MySetsPanel({
           uploadedByIndex[fileIdx] = saved;
         }
         completed++;
-        setMySetsUploadProgress({ current: completed, total: uniqueFiles.length });
+        perFilePct[fileIdx] = 100;
+        reportProgress();
       };
 
-      const BATCH_SIZE = 15;
+      const BATCH_SIZE = 18;
       for (let start = 0; start < uniqueFiles.length; start += BATCH_SIZE) {
         const batchEnd = Math.min(uniqueFiles.length, start + BATCH_SIZE);
         let index = start;
-        const workers = Array(Math.min(4, batchEnd - start)).fill(0).map(async () => {
+        const workers = Array(Math.min(6, batchEnd - start)).fill(0).map(async () => {
           while (index < batchEnd) {
             const i = index++;
             await processOne(uniqueFiles[i], i);
@@ -3548,24 +3569,25 @@ function MySetsPanel({
         </div>
       </div>
 
-      {/* Real-time Simultaneous Upload Progress Bar */}
-      {mySetsUploadProgress && (
-        <div className="mt-4 p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-emerald-400">Uploading photos to My Sets simultaneously…</span>
-            <span className="font-bold text-white">
-              {Math.round((mySetsUploadProgress.current / (mySetsUploadProgress.total || 1)) * 100)}%
-            </span>
+      {/* Real-time Simultaneous Upload Progress Bar (live byte % even on single image) */}
+      {mySetsUploadProgress && (() => {
+        const pct = mySetsUploadProgress.pct ?? Math.round((mySetsUploadProgress.current / (mySetsUploadProgress.total || 1)) * 100);
+        return (
+          <div className="mt-4 p-3.5 rounded-2xl bg-white/5 border border-emerald-500/30 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-emerald-400">Uploading photos to My Sets…</span>
+              <span className="font-bold text-white tabular-nums">{pct}%</span>
+            </div>
+            <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden">
+              <div
+                className="bg-emerald-500 h-full transition-all duration-150 ease-out"
+                style={{ width: `${Math.max(2, Math.min(100, pct))}%` }}
+              />
+            </div>
+            <p className="text-[10px] opacity-70">Uploaded {mySetsUploadProgress.current} of {mySetsUploadProgress.total} photos (safe to switch tabs — upload keeps running!)</p>
           </div>
-          <div className="w-full bg-white/10 rounded-full h-1.5 overflow-hidden">
-            <div
-              className="bg-emerald-500 h-full transition-all duration-300"
-              style={{ width: `${Math.round((mySetsUploadProgress.current / (mySetsUploadProgress.total || 1)) * 100)}%` }}
-            />
-          </div>
-          <p className="text-[10px] opacity-60">Uploaded {mySetsUploadProgress.current} of {mySetsUploadProgress.total} photos</p>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Filter Tabs */}
       <div className={`mt-6 flex flex-wrap items-center gap-2 border-b pb-4 ${isLight ? 'border-[#C9A468]/30' : 'border-white/10'}`}>
@@ -10713,7 +10735,12 @@ const batchPayloadRef = useRef<{
 } | null>(null);
 
 const [uploading, setUploading] = useState(false);
-const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; kind: 'cloth' | 'model' } | null>(null);
+const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; kind: 'cloth' | 'model'; pct?: number } | null>(null);
+const [mySetsGlobalUpload, setMySetsGlobalUpload] = useState<{ current: number; total: number; pct?: number } | null>(null);
+const [visitedMySets, setVisitedMySets] = useState<boolean>(pageView === 'my-sets');
+useEffect(() => {
+  if (pageView === 'my-sets' && !visitedMySets) setVisitedMySets(true);
+}, [pageView, visitedMySets]);
 
 /* Generation confirmation modal */
 const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -11594,21 +11621,48 @@ async function handleMultipleFiles(files: FileList | null | File[] | undefined, 
   try {
     setError('');
     setUploading(true);
-    setUploadProgress({ current: 0, total: fileArr.length, kind });
+    setUploadProgress({ current: 0, total: fileArr.length, kind, pct: 2 });
 
     let completed = 0;
+    const perFilePct = new Float32Array(fileArr.length);
+    const reportUploadPct = () => {
+      let sum = 0;
+      for (let k = 0; k < perFilePct.length; k++) sum += perFilePct[k];
+      setUploadProgress({
+        current: completed,
+        total: fileArr.length,
+        kind,
+        pct: Math.max(2, Math.min(100, Math.round(sum / Math.max(1, fileArr.length)))),
+      });
+    };
     const orderedPicks: Array<{ url: string; preview: string; name: string } | null> = Array(fileArr.length).fill(null);
 
     const processOne = async (file: File, i: number) => {
       try {
+        perFilePct[i] = 10;
+        reportUploadPct();
         // Fast standardized compression: preserves natural portrait aspect ratio for models
         const standardized = await prepareAndStandardizeImage(file, kind);
-        const uploaded = await api.upload(standardized.dataUrl, kind, standardized.name);
+        perFilePct[i] = 25;
+        reportUploadPct();
+        // Fast direct-to-Cloudinary path using cached signature + live XHR byte progress
+        const direct = await uploadDirectToCloudinaryWithThumb(standardized.dataUrl, `uploads/${kind}`, (p) => {
+          perFilePct[i] = Math.max(perFilePct[i], 25 + Math.round(p * 0.7));
+          reportUploadPct();
+        });
+        let finalUrl = direct?.url || '';
+        let previewUrl = standardized.dataUrl || direct?.thumbUrl || finalUrl;
+        if (!finalUrl) {
+          const uploaded = await api.upload(standardized.dataUrl, kind, standardized.name);
+          finalUrl = uploaded.url;
+          previewUrl = standardized.dataUrl || uploaded.preview || uploaded.url;
+        }
         completed++;
-        setUploadProgress({ current: completed, total: fileArr.length, kind });
+        perFilePct[i] = 100;
+        reportUploadPct();
         orderedPicks[i] = {
-          url: uploaded.url,
-          preview: standardized.dataUrl || uploaded.preview || uploaded.url,
+          url: finalUrl,
+          preview: previewUrl,
           name: file.name,
         };
       } catch (err) {
@@ -11617,7 +11671,7 @@ async function handleMultipleFiles(files: FileList | null | File[] | undefined, 
     };
 
     let workerIdx = 0;
-    const workers = Array(Math.min(4, fileArr.length)).fill(0).map(async () => {
+    const workers = Array(Math.min(6, fileArr.length)).fill(0).map(async () => {
       while (workerIdx < fileArr.length) {
         const idx = workerIdx++;
         await processOne(fileArr[idx], idx);
@@ -13861,9 +13915,10 @@ return (
       </Suspense>
     )}
 
-    {/* ============= MY SETS VIEW ============= */}
-    {pageView === 'my-sets' && (
-      <MySetsPanel
+    {/* ============= MY SETS VIEW (kept mounted once visited so tab switches never cancel/hide active uploads) ============= */}
+    {visitedMySets && (
+      <div className={pageView === 'my-sets' ? '' : 'hidden'}>
+        <MySetsPanel
         uploadSets={uploadSets}
         loadingSets={loadingSets}
         generations={userGenerations}
@@ -14081,6 +14136,7 @@ return (
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onBatchAddLogo={handleBatchAddLogo}
+        onUploadProgressChange={setMySetsGlobalUpload}
         onRenameGeneration={handleRenameGeneration}
         onBatchRenameGenerations={handleBatchRenameGenerations}
         onReorderGenerations={(orderedIds) => {
@@ -14097,6 +14153,7 @@ return (
         batchBrandProgress={batchBrandProgress}
         isLight={isLight}
       />
+      </div>
     )}
 
     {/* ============= CUSTOM REQUESTS & DELIVERIES VIEW ============= */}
@@ -16418,12 +16475,18 @@ return (
                       {uploading && uploadProgress?.kind === 'cloth' ? (
                         <div className="flex items-center gap-3 w-full py-1">
                           <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#e5373f] border-t-transparent" />
-                          <div>
+                          <div className="w-full max-w-[260px] mx-auto space-y-1">
                             <span className={`block font-semibold text-xs ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                              Uploading {uploadProgress.current} of {uploadProgress.total} garments...
+                              Uploading {uploadProgress.current} of {uploadProgress.total} garments ({uploadProgress.pct ?? Math.round((uploadProgress.current / (uploadProgress.total || 1)) * 100)}%)
                             </span>
-                            <span className={`block text-[11px] ${isLight ? 'text-slate-600' : 'text-white/50'}`}>
-                              Auto-classifying each garment
+                            <div className="w-full h-2 rounded-full bg-black/20 overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-500 transition-all duration-150 ease-out"
+                                style={{ width: `${Math.max(2, Math.min(100, uploadProgress.pct ?? Math.round((uploadProgress.current / (uploadProgress.total || 1)) * 100)))}%` }}
+                              />
+                            </div>
+                            <span className={`block text-[10px] ${isLight ? 'text-slate-600' : 'text-white/50'}`}>
+                              Auto-classifying each garment · Safe to switch tabs
                             </span>
                           </div>
                         </div>
@@ -16815,9 +16878,17 @@ return (
                 />
 
                 {uploading && uploadProgress?.kind === 'model' && (
-                  <div className="mt-3 flex items-center gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-500">
-                    <div className="h-4 w-4 animate-spin rounded-full border-2 border-amber-500 border-t-transparent shrink-0" />
-                    <span>Uploading {uploadProgress.current} of {uploadProgress.total} model images...</span>
+                  <div className="mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-400 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">Uploading {uploadProgress.current} of {uploadProgress.total} model images…</span>
+                      <span className="font-bold tabular-nums">{uploadProgress.pct ?? Math.round((uploadProgress.current / (uploadProgress.total || 1)) * 100)}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-black/25 overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400 transition-all duration-150 ease-out"
+                        style={{ width: `${Math.max(2, Math.min(100, uploadProgress.pct ?? Math.round((uploadProgress.current / (uploadProgress.total || 1)) * 100)))}%` }}
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -19228,6 +19299,25 @@ return (
         </div>
       </div>
     )}
+
+    {/* Global floating upload progress pill (visible across all tabs so uploads never look lost) */}
+    {((uploadProgress && pageView !== 'studio') || (mySetsGlobalUpload && pageView !== 'my-sets')) && (() => {
+      const active = uploadProgress && pageView !== 'studio'
+        ? { label: `Uploading ${uploadProgress.kind === 'model' ? 'models' : 'garments'}`, cur: uploadProgress.current, tot: uploadProgress.total, pct: uploadProgress.pct ?? Math.round((uploadProgress.current / (uploadProgress.total || 1)) * 100) }
+        : { label: 'Uploading to My Sets', cur: mySetsGlobalUpload!.current, tot: mySetsGlobalUpload!.total, pct: mySetsGlobalUpload!.pct ?? Math.round((mySetsGlobalUpload!.current / (mySetsGlobalUpload!.total || 1)) * 100) };
+      return (
+        <div className="fixed bottom-4 right-4 z-[120] w-64 rounded-2xl border border-emerald-500/40 bg-[#0b1210]/95 backdrop-blur-md p-3 shadow-2xl text-white space-y-1.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-bold text-emerald-400 truncate">{active.label}…</span>
+            <span className="font-mono font-bold tabular-nums">{active.pct}%</span>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+            <div className="h-full bg-emerald-500 transition-all duration-150 ease-out" style={{ width: `${Math.max(2, Math.min(100, active.pct))}%` }} />
+          </div>
+          <p className="text-[10px] text-white/60">{active.cur} of {active.tot} done · continues in background</p>
+        </div>
+      );
+    })()}
   </div>
 );
 }
