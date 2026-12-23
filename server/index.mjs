@@ -10,7 +10,12 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+
+const execFileAsync = promisify(execFile);
 import JSZip from 'jszip';
 import { ObjectId } from 'mongodb';
 import { createAuth } from './auth.mjs';
@@ -11004,6 +11009,212 @@ app.use((err, req, res, _next) => {
   }).catch(() => { });
   if (!res.headersSent) {
     res.status(500).json({ error: 'internal_server_error', message: err.message || 'An unexpected error occurred.' });
+  }
+});
+
+/* Secure Backend-to-Backend Bridge (Website A <-> Website B, zero CORS, zero exposed secrets) */
+const bridgeJobs = new Map();
+
+function verifyBridgeKey(req, res) {
+  const expected = String(process.env.INTERNAL_BRIDGE_KEY || '').trim();
+  if (!expected) {
+    res.status(503).json({ error: 'bridge_not_configured', message: 'INTERNAL_BRIDGE_KEY is not configured.' });
+    return false;
+  }
+  const provided = String(req.headers['x-internal-key'] || '').trim();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    res.status(401).json({ error: 'unauthorized_bridge', message: 'Invalid internal bridge key.' });
+    return false;
+  }
+  return true;
+}
+
+function isAllowedBridgeCloudinaryUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'res.cloudinary.com') return false;
+    if (!/^\/[^/]+\/image\/upload\//.test(parsed.pathname)) return false;
+    const allowedCloud = String(process.env.CLOUDINARY_ALLOWED_CLOUD_NAME || '').trim().toLowerCase();
+    if (allowedCloud && !parsed.pathname.toLowerCase().startsWith(`/${allowedCloud}/image/upload/`)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/warmup-site-b', async (_req, res) => {
+  const siteB = String(process.env.SITE_B_API_URL || '').trim().replace(/\/+$/, '');
+  if (!siteB) return res.json({ ok: true, skipped: true });
+  try {
+    const r = await fetch(`${siteB}/api/health`, { method: 'GET', signal: AbortSignal.timeout(6000) });
+    res.json({ ok: r.ok, status: r.status });
+  } catch {
+    res.json({ ok: false, warming: true });
+  }
+});
+
+app.post('/api/bridge/process', async (req, res) => {
+  if (!verifyBridgeKey(req, res)) return;
+  try {
+    const { imageUrl, options = {} } = req.body || {};
+    if (!isAllowedBridgeCloudinaryUrl(imageUrl)) {
+      return res.status(400).json({ error: 'invalid_image_url', message: 'Only HTTPS res.cloudinary.com image URLs are allowed.' });
+    }
+    const jobId = `br_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    bridgeJobs.set(jobId, { status: 'processing', resultUrl: null, error: null, createdAt: Date.now() });
+
+    const imgRes = await fetch(imageUrl, { redirect: 'manual', signal: AbortSignal.timeout(12000) });
+    if (!imgRes.ok) {
+      bridgeJobs.set(jobId, { status: 'failed', resultUrl: null, error: `Source fetch HTTP ${imgRes.status}`, createdAt: Date.now() });
+      return res.status(400).json({ error: 'fetch_failed', message: `Could not fetch source image (HTTP ${imgRes.status}).` });
+    }
+    const contentLen = Number(imgRes.headers.get('content-length') || 0);
+    if (contentLen > 15 * 1024 * 1024) {
+      bridgeJobs.set(jobId, { status: 'failed', resultUrl: null, error: 'Source exceeds 15 MB', createdAt: Date.now() });
+      return res.status(413).json({ error: 'image_too_large', message: 'Source image exceeds 15 MB limit.' });
+    }
+    const mime = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/.test(mime)) {
+      bridgeJobs.set(jobId, { status: 'failed', resultUrl: null, error: 'Invalid image mime', createdAt: Date.now() });
+      return res.status(400).json({ error: 'invalid_mime', message: 'Source URL did not return a raster image.' });
+    }
+    const buf = Buffer.from(await imgRes.arrayBuffer());
+    if (buf.length > 15 * 1024 * 1024) {
+      bridgeJobs.set(jobId, { status: 'failed', resultUrl: null, error: 'Source exceeds 15 MB', createdAt: Date.now() });
+      return res.status(413).json({ error: 'image_too_large', message: 'Source image exceeds 15 MB limit.' });
+    }
+    const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+    const folder = typeof options?.folder === 'string' && /^[a-z0-9_/-]{1,40}$/i.test(options.folder)
+      ? options.folder
+      : 'bridge_from_a';
+    const hosted = await uploadToCloudinary(dataUrl, 'bridge', folder);
+    const resultUrl = hosted?.url || null;
+    if (!resultUrl) {
+      bridgeJobs.set(jobId, { status: 'failed', resultUrl: null, error: 'Cloudinary upload unavailable', createdAt: Date.now() });
+      return res.status(502).json({ error: 'upload_failed', message: 'Destination Cloudinary upload failed.' });
+    }
+    bridgeJobs.set(jobId, { status: 'completed', resultUrl, error: null, createdAt: Date.now() });
+    return res.json({ ok: true, jobId, status: 'completed', resultUrl });
+  } catch (err) {
+    console.error('[bridge/process] failed:', err?.message);
+    return res.status(500).json({ error: 'bridge_process_failed', message: 'Bridge processing failed.' });
+  } finally {
+    if (bridgeJobs.size > 200) {
+      const oldest = Array.from(bridgeJobs.entries()).sort((a, b) => a[1].createdAt - b[1].createdAt).slice(0, 50);
+      for (const [k] of oldest) bridgeJobs.delete(k);
+    }
+  }
+});
+
+app.get('/api/bridge/status/:jobId', (req, res) => {
+  if (!verifyBridgeKey(req, res)) return;
+  const job = bridgeJobs.get(String(req.params.jobId || ''));
+  if (!job) return res.status(404).json({ error: 'job_not_found' });
+  res.json({ ok: true, status: job.status, resultUrl: job.resultUrl, error: job.error });
+});
+
+app.post('/api/trigger-site-b', auth.requireUser, async (req, res) => {
+  const siteB = String(process.env.SITE_B_API_URL || '').trim().replace(/\/+$/, '');
+  const key = String(process.env.INTERNAL_BRIDGE_KEY || '').trim();
+  if (!siteB || !key) {
+    return res.status(503).json({ error: 'bridge_not_configured', message: 'SITE_B_API_URL or INTERNAL_BRIDGE_KEY is missing.' });
+  }
+  const { imageUrl, options = {} } = req.body || {};
+  if (!isAllowedBridgeCloudinaryUrl(imageUrl)) {
+    return res.status(400).json({ error: 'invalid_image_url', message: 'Only HTTPS res.cloudinary.com image URLs are allowed.' });
+  }
+  try {
+    const r = await fetch(`${siteB}/api/bridge/process`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-internal-key': key },
+      body: JSON.stringify({ imageUrl, options }),
+      signal: AbortSignal.timeout(25000),
+    });
+    const data = await r.json().catch(() => ({}));
+    return res.status(r.status).json(data);
+  } catch (err) {
+    console.error('[trigger-site-b] failed:', err?.message);
+    return res.status(502).json({ error: 'site_b_unreachable', message: 'Editing backend is waking up or unreachable. Please retry.' });
+  }
+});
+
+/* Local-PC-only Gemini Watermark Remover CLI (`gwr` from E:\clean_zip.ps1).
+   Refuses non-loopback cloud requests so Render/Vercel never carry heavy image load. */
+let cachedGwrCmd = undefined;
+async function resolveLocalGwrCommand() {
+  if (cachedGwrCmd !== undefined) return cachedGwrCmd;
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@pilio', 'gemini-watermark-remover', 'bin', 'gwr.mjs'),
+        'gwr.cmd',
+      ]
+    : ['gwr'];
+  for (const cand of candidates) {
+    try {
+      if (cand.endsWith('.mjs')) {
+        if (fsSync.existsSync(cand)) {
+          cachedGwrCmd = { bin: process.execPath, prefixArgs: [cand] };
+          return cachedGwrCmd;
+        }
+      } else {
+        await execFileAsync(cand, ['--help'], { timeout: 3000 });
+        cachedGwrCmd = { bin: cand, prefixArgs: [] };
+        return cachedGwrCmd;
+      }
+    } catch { }
+  }
+  cachedGwrCmd = null;
+  return null;
+}
+
+function isLocalPcRequest(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').trim();
+  if (fwd) return false; // behind cloud proxy (Render/Vercel) -> never execute local CLI
+  const addr = String(req.socket?.remoteAddress || '').toLowerCase();
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+app.get('/api/bulk/gwr-status', async (req, res) => {
+  if (!isLocalPcRequest(req)) {
+    return res.json({ ok: true, available: false, reason: 'cloud_uses_browser' });
+  }
+  const cmd = await resolveLocalGwrCommand();
+  res.json({ ok: true, available: Boolean(cmd), engine: cmd ? 'gwr-local' : 'browser' });
+});
+
+app.post('/api/bulk/remove-watermark', async (req, res) => {
+  if (!isLocalPcRequest(req)) {
+    return res.status(503).json({ error: 'local_only', message: 'Use browser processing on cloud deployments.' });
+  }
+  const cmd = await resolveLocalGwrCommand();
+  if (!cmd) {
+    return res.status(503).json({ error: 'gwr_unavailable', message: 'Local gwr CLI not found.' });
+  }
+  const { dataUrl, name = 'image.png' } = req.body || {};
+  const match = /^data:(image\/(png|jpeg|jpg|webp));base64,(.+)$/i.exec(String(dataUrl || ''));
+  if (!match) {
+    return res.status(400).json({ error: 'invalid_image', message: 'Expected PNG, JPEG, or WebP data URL.' });
+  }
+  const ext = match[2].toLowerCase() === 'jpeg' ? 'jpg' : match[2].toLowerCase();
+  const buf = Buffer.from(match[3], 'base64');
+  if (buf.length > 15 * 1024 * 1024) {
+    return res.status(413).json({ error: 'image_too_large', message: 'Image exceeds 15 MB limit.' });
+  }
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pj_gwr_'));
+  const inFile = path.join(tmpDir, `in.${ext}`);
+  const outFile = path.join(tmpDir, 'out.png');
+  try {
+    await fs.writeFile(inFile, buf);
+    await execFileAsync(cmd.bin, [...cmd.prefixArgs, 'remove', inFile, '--output', outFile, '--overwrite'], { timeout: 60000 });
+    const outBuf = fsSync.existsSync(outFile) ? await fs.readFile(outFile) : buf;
+    res.json({ ok: true, engine: 'gwr-local', name, dataUrl: `data:image/png;base64,${outBuf.toString('base64')}` });
+  } catch (err) {
+    console.error('[bulk/gwr] failed:', err?.message);
+    res.status(500).json({ error: 'gwr_failed', message: 'Local watermark removal failed.' });
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => { });
   }
 });
 

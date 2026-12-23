@@ -7,6 +7,7 @@ const About = lazy(() => import('./pages/About'));
 const Contact = lazy(() => import('./pages/Contact'));
 const Terms = lazy(() => import('./pages/Terms'));
 const ShareView = lazy(() => import('./pages/ShareView'));
+const BulkStudio = lazy(() => import('./pages/BulkStudio'));
 import SiteFooter from './components/SiteFooter';
 import { useTheme, ThemeToggle } from './lib/theme';
 import { api, getThumbnailUrl } from './lib/api';
@@ -843,6 +844,8 @@ export default function App() {
     if (path === "/about" || path.startsWith("/about/")) return <About />;
     if (path === "/contact" || path.startsWith("/contact/")) return <Contact />;
     if (path === "/terms" || path.startsWith("/terms/")) return <Terms />;
+    if (path === "/bulk-studio" || path.startsWith("/bulk-studio/")) return <BulkStudio />;
+    if (import.meta.env.VITE_SITE_ROLE === "editor" && (path === "/" || path === "")) return <BulkStudio />;
     if (path.startsWith("/share/")) {
       const shareToken = decodeURIComponent(path.slice("/share/".length).split("/")[0] || "");
       return <ShareView token={shareToken} />;

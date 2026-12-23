@@ -8480,7 +8480,16 @@ function CompareStudio({
 /* ================================================================
    Main Design page
    ================================================================ */
-export default function Design() {
+export default function Design(props?: {
+  embeddedEraseMode?: boolean;
+  initialEraseImageUrl?: string | null;
+  initialEraseImageName?: string;
+  onExportEditedToBulk?: (dataUrl: string, name: string) => void;
+}) {
+  const embeddedEraseMode = Boolean(props?.embeddedEraseMode);
+  const initialEraseImageUrl = props?.initialEraseImageUrl || null;
+  const initialEraseImageName = props?.initialEraseImageName || 'edited-image.png';
+  const onExportEditedToBulk = props?.onExportEditedToBulk;
   const [user, setUser] = useState<User | null>(() => {
     try {
       if (!getToken()) return null;
@@ -8688,6 +8697,7 @@ const handleSendToDescription = (targets: UserGeneration[]) => {
 
 /* Page view tabs */
 const [pageView, setPageView] = useState<'studio' | 'color-swap' | 'my-sets' | 'description' | 'custom-requests' | 'deliveries' | 'video' | 'compare'>(() => {
+  if (embeddedEraseMode) return 'studio';
   try {
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
@@ -8703,6 +8713,7 @@ const [hdLogoWrapX, setHdLogoWrapX] = useState<number>(0);
 const [hdLogoWrapY, setHdLogoWrapY] = useState<number>(0);
 
 const [mode, setMode] = useState<ModeId>(() => {
+  if (embeddedEraseMode) return 'removelogo';
   try {
     const saved = localStorage.getItem('pixeljadu_studio_mode');
     if (saved && MODES.some((m) => m.id === saved)) return saved as ModeId;
@@ -8710,8 +8721,9 @@ const [mode, setMode] = useState<ModeId>(() => {
   return 'tryon';
 });
 useEffect(() => {
+  if (embeddedEraseMode) return;
   try { localStorage.setItem('pixeljadu_studio_mode', mode); } catch { }
-}, [mode]);
+}, [mode, embeddedEraseMode]);
 const [globalAllowedTabs, setGlobalAllowedTabs] = useState<string[] | null>(null);
 const [userNotifications, setUserNotifications] = useState<
   { id: string; type: string; title: string; message: string; photoshootsLeft?: number; videosLeft?: number; createdAt: string }[]
@@ -10114,6 +10126,12 @@ const handleLoadImageForEraser = (imageUrl: string) => {
   setIsOptionBDirty(false);
 };
 
+useEffect(() => {
+  if (embeddedEraseMode && initialEraseImageUrl) {
+    handleLoadImageForEraser(initialEraseImageUrl);
+  }
+}, [embeddedEraseMode, initialEraseImageUrl]);
+
 const handleFileUploadForEraser = async (file: File) => {
   try {
     const dataUrl = await fileToDataUrl(file);
@@ -11106,7 +11124,7 @@ useEffect(() => {
       if (s) {
         setSettings(s);
         setPrompt((prev) => prev || s.defaultPrompt || '');
-        if (s.defaultMode) {
+        if (s.defaultMode && !embeddedEraseMode) {
           let hasSavedMode = false;
           try {
             const saved = localStorage.getItem('pixeljadu_studio_mode');
@@ -13474,7 +13492,8 @@ return (
       />
     )}
 
-    {/* Main Studio Header */}
+    {/* Main Studio Header (hidden when embedded inside Bulk Studio Erase/Replace tab) */}
+    {!embeddedEraseMode && (
     <header className={`sticky top-0 z-40 border-b transition-colors ${isLight ? 'border-[#C9A468]/30 bg-[#5E4F45]' : 'border-white/10 bg-[#08080a]/95'
       }`}>
       <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5 sm:px-8">
@@ -13646,9 +13665,22 @@ return (
               <span>{v.label}</span>
             </button>
           ))}
+          <a
+            href={(import.meta.env.VITE_EDITING_SITE_URL as string) || '/bulk-studio'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`ml-auto rounded-lg border px-3.5 py-2 text-xs font-semibold tracking-normal transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${isLight
+              ? 'border-[#C9A468]/60 bg-[#1E3028] text-[#f5f0e7] hover:bg-[#17261f]'
+              : 'border-[#C9A468]/50 bg-[#C9A468]/15 text-[#f5f0e7] hover:bg-[#C9A468]/25'
+              }`}
+            title="Open separate Bulk Editing Studio (ZIP upload & bulk background replace) in a new tab"
+          >
+            <span>Bulk Studio ↗</span>
+          </a>
         </div>
       </div>
     </header>
+    )}
 
     {/* Warning banner if credits locked by admin */}
     {user?.creditsLocked && (
@@ -14154,13 +14186,18 @@ return (
         {/* Main Controls Form */}
         <section className="space-y-6 min-w-0">
           <div>
-            <h1 className={`text-2xl font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>Virtual Try-On Studio</h1>
+            <h1 className={`text-2xl font-bold tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+              {embeddedEraseMode ? 'Erase & Replace Logo Studio' : 'Virtual Try-On Studio'}
+            </h1>
             <p className={`mt-1 text-xs ${isLight ? 'text-slate-800' : 'text-white/50'}`}>
-              Fit your garments onto studio models or swap outfits seamlessly.
+              {embeddedEraseMode
+                ? 'Erase unwanted logos, apply HD vector logos & text, and save lossless PNGs directly to Bulk My Sets.'
+                : 'Fit your garments onto studio models or swap outfits seamlessly.'}
             </p>
           </div>
 
-          {/* Mode Selector */}
+          {/* Mode Selector (hidden when embedded inside Bulk Studio Erase / Replace tab) */}
+          {!embeddedEraseMode && (
           <div className="flex flex-wrap gap-2">
             {MODES.map((m) => {
               const active = mode === m.id;
@@ -14195,8 +14232,10 @@ return (
               <span>Split Compare</span>
             </button>
           </div>
+          )}
 
-          {/* Resolution / Quality & 5-Pose Mode Pickers */}
+          {/* Resolution / Quality & 5-Pose Mode Pickers (hidden when embedded inside Bulk Studio Erase / Replace tab) */}
+          {!embeddedEraseMode && (
           <div className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-4 ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/10 bg-white/[0.02]'
             }`}>
             <div>
@@ -14238,6 +14277,7 @@ return (
               </div>
             </div>
           </div>
+          )}
 
           {/* Official PixelJadu HD Vector Branding Engine Setup Card */}
           <div id="branding-engine-selector" className={`rounded-2xl border p-4 ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-emerald-500/20 bg-emerald-950/10'}`}>
@@ -18055,11 +18095,20 @@ return (
               ) : (
                 <div className="flex flex-col items-center justify-center text-center p-6 text-white/30">
                   {mode === 'removelogo' ? (
-                    <div className="flex flex-col items-center justify-center max-w-sm p-4">
+                    <div
+                      onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const f = Array.from(e.dataTransfer.files || []).find((file) => file.type.startsWith('image/'));
+                        if (f) void handleFileUploadForEraser(f);
+                      }}
+                      className="flex flex-col items-center justify-center max-w-sm p-6 rounded-2xl border-2 border-dashed border-amber-400/40 bg-amber-500/5 hover:border-amber-400/70 transition"
+                    >
                       <Eraser className="h-10 w-10 mb-2 text-amber-400 opacity-90" />
                       <p className="text-sm font-bold text-white mb-1">Erase or Replace AI Logo</p>
                       <p className="text-xs text-white/60 mb-4">
-                        Upload an image from your device or pick one from My Sets on the left to erase unwanted logos on this canvas.
+                        Drag &amp; drop an image here, upload from your PC, or click Edit / Logo in My Sets.
                       </p>
                       <button
                         type="button"
@@ -18604,6 +18653,23 @@ return (
                         <span>Open in new tab</span>
                       </button>
                     </>
+                  )}
+
+                  {onExportEditedToBulk && result && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const baseToUse = cleanResultBackup || result;
+                        const finalUrl = activeRenderOption === 'b'
+                          ? await stampHdLogoOntoImage(baseToUse)
+                          : baseToUse;
+                        onExportEditedToBulk(finalUrl, initialEraseImageName);
+                      }}
+                      className="rounded-full bg-[#C9A468] hover:brightness-105 text-[#14110B] px-3.5 py-1.5 text-xs font-bold transition shadow-sm cursor-pointer flex items-center gap-1"
+                      title="Save this edited lossless PNG directly into Bulk Studio → My Sets (Edited)"
+                    >
+                      <span>Save to Bulk My Sets</span>
+                    </button>
                   )}
 
                   <button
