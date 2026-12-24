@@ -132,11 +132,10 @@ const formatLogoPreviewTransform = (angleDeg: number, turn: number, tilt: number
   const safeAngle = normalizeAngle180(angleDeg, 0);
   const safeTurn = clampFinite(turn, -1, 1, 0);
   const safeTilt = clampFinite(tilt, -1, 1, 0);
-  const rotY = Math.round(safeTurn * 58 * 10) / 10;
-  const rotX = Math.round(-safeTilt * 58 * 10) / 10;
-  const scaleX = Math.max(0.35, Math.cos(safeTurn * 0.9)).toFixed(3);
-  const scaleY = Math.max(0.35, Math.cos(safeTilt * 0.9)).toFixed(3);
-  return `translate(-50%, -50%) perspective(420px) rotate(${safeAngle}deg) rotateY(${rotY}deg) rotateX(${rotX}deg) scale(${scaleX}, ${scaleY})`;
+  // Matches buildTurnTiltQuad (±45°, gentle lens distance, NO double cos*scale squashing!)
+  const rotY = Math.round(safeTurn * 44.7 * 10) / 10;
+  const rotX = Math.round(safeTilt * 44.7 * 10) / 10;
+  return `translate(-50%, -50%) rotate(${safeAngle}deg) perspective(560px) rotateY(${rotY}deg) rotateX(${rotX}deg)`;
 };
 
 function isTransientLocalAssetUrl(url: string): boolean {
@@ -5613,7 +5612,7 @@ function CustomRequestsPanel({
 
           {/* Submission Form */}
           {formOpen && (
-            <div className={`mt-6 rounded-2xl border p-7 shadow-lg backdrop-blur-md ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/15 bg-white/[0.03]'
+            <div className={`mt-6 rounded-2xl border p-7 shadow-lg ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/15 bg-white/[0.03]'
               }`}>
               <div className="flex items-center justify-between">
                 <h3 className={`text-sm font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>Submit design request to studio tailors</h3>
@@ -5919,7 +5918,7 @@ function CustomRequestsPanel({
               {requests.map((req) => (
                 <div
                   key={req.id}
-                  className={`rounded-2xl border p-6 backdrop-blur-sm shadow-md ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/10 bg-white/[0.02]'
+                  className={`rounded-2xl border p-6 shadow-md ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/10 bg-white/[0.02]'
                     }`}
                 >
                   {/* Status Header */}
@@ -6230,7 +6229,7 @@ function CustomRequestsPanel({
                 return (
                   <div
                     key={delivery.id}
-                    className={`rounded-2xl border p-6 backdrop-blur-sm shadow-md transition-all ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/10 bg-white/[0.02]'
+                    className={`rounded-2xl border p-6 shadow-md transition-all ${isLight ? 'border-gray-200 bg-white text-gray-900 shadow-sm' : 'border-white/10 bg-white/[0.02]'
                       }`}
                   >
                     {/* Header */}
@@ -8347,10 +8346,10 @@ function CompareStudio({
                 </div>
               )}
               <div className="absolute top-2 left-2 flex items-center gap-1.5 pointer-events-none">
-                <span className="rounded-full bg-black/75 backdrop-blur-sm px-2.5 py-1 text-[10px] font-bold text-white truncate max-w-[200px]">
+                <span className="rounded-full bg-black/80 px-2.5 py-1 text-[10px] font-bold text-white truncate max-w-[200px]">
                   {leftName}
                 </span>
-                <span className="rounded-full bg-black/75 backdrop-blur-sm px-2 py-0.5 text-[9px] font-mono text-white/80">
+                <span className="rounded-full bg-black/80 px-2 py-0.5 text-[9px] font-mono text-white/80">
                   {Math.round(activeLeftZoom * 100)}%
                 </span>
               </div>
@@ -8445,10 +8444,10 @@ function CompareStudio({
                 </div>
               )}
               <div className="absolute top-2 left-2 flex items-center gap-1.5 pointer-events-none">
-                <span className="rounded-full bg-black/75 backdrop-blur-sm px-2.5 py-1 text-[10px] font-bold text-white truncate max-w-[200px]">
+                <span className="rounded-full bg-black/80 px-2.5 py-1 text-[10px] font-bold text-white truncate max-w-[200px]">
                   {rightName}
                 </span>
-                <span className="rounded-full bg-black/75 backdrop-blur-sm px-2 py-0.5 text-[9px] font-mono text-white/80">
+                <span className="rounded-full bg-black/80 px-2 py-0.5 text-[9px] font-mono text-white/80">
                   {Math.round(activeRightZoom * 100)}%
                 </span>
               </div>
@@ -8544,10 +8543,10 @@ function CompareStudio({
             </div>
 
             {/* Floating Labels */}
-            <div className="absolute top-3 left-3 rounded-full bg-black/80 backdrop-blur-sm px-3 py-1 text-[10px] font-bold text-[#E7CFA4] pointer-events-none">
+            <div className="absolute top-3 left-3 rounded-full bg-black/85 px-3 py-1 text-[10px] font-bold text-[#E7CFA4] pointer-events-none">
               Reference: {leftName}
             </div>
-            <div className="absolute top-3 right-3 rounded-full bg-black/80 backdrop-blur-sm px-3 py-1 text-[10px] font-bold text-emerald-300 pointer-events-none">
+            <div className="absolute top-3 right-3 rounded-full bg-black/85 px-3 py-1 text-[10px] font-bold text-emerald-300 pointer-events-none">
               Render: {rightName}
             </div>
             <div className="absolute bottom-3 right-3 rounded-full bg-black/80 px-2.5 py-0.5 text-[9px] font-mono text-white/70 pointer-events-none">
@@ -8916,6 +8915,9 @@ const textLayerPreviews = useMemo(() => {
       const previewCanvas = warpTextCanvasPreview(raster.canvas, layer);
       const dataUrl = previewCanvas.toDataURL('image/png');
       const aspect = previewCanvas.height / Math.max(1, previewCanvas.width);
+      if (previewCanvas !== raster.canvas) { previewCanvas.width = 0; previewCanvas.height = 0; }
+      raster.canvas.width = 0;
+      raster.canvas.height = 0;
       cache[layer.id] = { sig, dataUrl, aspect };
       out[layer.id] = { dataUrl, aspect };
     } catch { }
@@ -11170,17 +11172,16 @@ useEffect(() => {
   const onVisibilityChange = () => {
     if (document.visibilityState === 'visible') fetchNotifs();
   };
+  if (embeddedEraseMode) return;
   fetchNotifs();
   const timer = setInterval(fetchNotifs, 45000);
-  window.addEventListener('focus', fetchNotifs);
   document.addEventListener('visibilitychange', onVisibilityChange);
   return () => {
     active = false;
     clearInterval(timer);
-    window.removeEventListener('focus', fetchNotifs);
     document.removeEventListener('visibilitychange', onVisibilityChange);
   };
-}, [user, playNotificationChime]);
+}, [user, playNotificationChime, embeddedEraseMode]);
 
 useEffect(() => {
   if (pageView !== 'compare' && visibleStudioTabs.length > 0 && !visibleStudioTabs.some((t) => t.id === pageView)) {
@@ -11191,8 +11192,8 @@ useEffect(() => {
 useEffect(() => {
   let cancelled = false;
   (async () => {
-    // 0. Pre-fetch archive media immediately in background if session token exists
-    const prefetchedArchive = Boolean(getToken());
+    // 0. Pre-fetch archive media immediately in background if session token exists (skip in embedded Bulk Erase mode)
+    const prefetchedArchive = !embeddedEraseMode && Boolean(getToken());
     if (prefetchedArchive) {
       void Promise.allSettled([
         loadUploadSets(),
@@ -11203,10 +11204,10 @@ useEffect(() => {
       ]);
     }
 
-    // 1. Immediately fetch models & studio settings in parallel
+    // 1. Immediately fetch models & studio settings in parallel (skip heavy models fetch in embedded Erase mode)
     void Promise.allSettled([
       api.studio().catch(() => null),
-      api.models().catch(() => ({ categories: [] })),
+      embeddedEraseMode ? Promise.resolve({ categories: [] }) : api.models().catch(() => ({ categories: [] })),
     ]).then(([sRes, mRes]) => {
       if (cancelled) return;
       const s = sRes.status === 'fulfilled' ? sRes.value : null;
@@ -11283,8 +11284,8 @@ useEffect(() => {
     // Always default to 1K Standard across all plans (including Ultra)
     setQuality('1k');
 
-    // Secondary panels loaded concurrently (skip if already prefetched above)
-    if (!prefetchedArchive) {
+    // Secondary panels loaded concurrently (skip if already prefetched or in embedded Erase mode)
+    if (!prefetchedArchive && !embeddedEraseMode) {
       void Promise.allSettled([
         loadUploads(),
         loadUploadSets(),
@@ -17916,7 +17917,7 @@ return (
                               top: `${layer.y}%`,
                               width: `${Math.max(2, Math.min(92, layer.widthPct || 26))}%`,
                               zIndex: draggingTextId === layer.id ? 40 : 32,
-                              transform: `translate(-50%, -50%) rotate(${layer.angle || 0}deg) scaleX(${Math.max(0.3, Math.cos((layer.turn || 0) * 1.1))}) scaleY(${Math.max(0.3, Math.cos((layer.tilt || 0) * 1.1))})`,
+                              transform: formatLogoPreviewTransform(layer.angle || 0, layer.turn || 0, layer.tilt || 0),
                             }}
                             title="Drag to move text anywhere on garment"
                           >

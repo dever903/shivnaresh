@@ -131,15 +131,16 @@ export function computeHomography3x3(src: LogoQuadCorners, dst: LogoQuadCorners)
   return [m[0][8], m[1][8], m[2][8], m[3][8], m[4][8], m[5][8], m[6][8], m[7][8], 1];
 }
 
-/** Project normalized logo corners (-0.5..0.5) through simultaneous 3D yaw (turn) and pitch (tilt). */
+/** Project normalized logo corners (-0.5..0.5) through clean independent perspective turn (yaw) and tilt (pitch).
+ * Avoids cross-axis diagonal shear so combining left/right + up/down never twists the logo into a diamond. */
 export function buildTurnTiltQuad(turn = 0, tilt = 0): LogoQuadCorners {
-  const yaw = clampUnit(turn) * 1.1;
-  const pitch = clampUnit(tilt) * 1.1;
+  const yaw = clampUnit(turn) * 0.78;   // max ~45° — natural garment angle, never crushes to a sliver
+  const pitch = clampUnit(tilt) * 0.78; // max ~45°
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
   const cosP = Math.cos(pitch);
   const sinP = Math.sin(pitch);
-  const camD = 2.4;
+  const camD = 3.2;
 
   const base: LogoQuadCorners = [
     { x: -0.5, y: -0.5 },
@@ -149,11 +150,10 @@ export function buildTurnTiltQuad(turn = 0, tilt = 0): LogoQuadCorners {
   ];
   return base.map(({ x, y }) => {
     const x1 = x * cosY;
-    const z1 = x * sinY;
-    const y2 = y * cosP - z1 * sinP;
-    const z2 = y * sinP + z1 * cosP;
-    const p = camD / Math.max(0.4, camD - z2);
-    return { x: x1 * p, y: y2 * p };
+    const y1 = y * cosP;
+    const z = -x * sinY + y * sinP;
+    const p = camD / Math.max(0.8, camD - z);
+    return { x: x1 * p, y: y1 * p };
   }) as LogoQuadCorners;
 }
 
@@ -243,8 +243,8 @@ export function turnTiltToScale(turn = 0, tilt = 0): { scaleX: number; scaleY: n
   const t = clampUnit(turn);
   const v = clampUnit(tilt);
   return {
-    scaleX: Math.max(0.25, Math.cos(t * 1.15)),
-    scaleY: Math.max(0.25, Math.cos(v * 1.15)),
+    scaleX: Math.max(0.45, Math.cos(t * 0.78)),
+    scaleY: Math.max(0.45, Math.cos(v * 0.78)),
   };
 }
 
@@ -978,9 +978,10 @@ export function renderRealisticLogoSlot({
         }
 
         if (printFinish === 'embroidery') {
-          // Real diagonal satin-stitch ridges visible even on pure white (#FFFFFF) and pure black (#000000)
+          // Attenuate stitch ridges on small chest logos so they never produce harsh diagonal zebra moire
+          const embFade = Math.min(1, Math.max(0.22, refDim / 180));
           const ridge = Math.sin((x + y * 0.55) * 1.45);
-          const stitchDelta = logoLum > 0.5 ? ridge * 14 - 8 : ridge * 12 + 6;
+          const stitchDelta = (logoLum > 0.5 ? ridge * 10 - 4 : ridge * 9 + 3) * embFade;
           lr = clampByte(lr + stitchDelta);
           lg = clampByte(lg + stitchDelta);
           lb = clampByte(lb + stitchDelta);
@@ -1162,7 +1163,7 @@ export function warpTextCanvasPreview(
   if (Math.abs(wx) <= 0.01 && Math.abs(wy) <= 0.01 && Math.abs(bend) <= 0.5 && Math.abs(bg) <= 0.01 && Math.abs(wv) <= 0.01) {
     return srcCanvas;
   }
-  const maxW = 420;
+  const maxW = 280; // Crisp on-screen preview with 2.25x fewer pixels per slider drag frame (export stays full-res)
   const s = Math.min(1, maxW / Math.max(1, srcCanvas.width));
   const sw = Math.max(8, Math.round(srcCanvas.width * s));
   const sh = Math.max(8, Math.round(srcCanvas.height * s));
