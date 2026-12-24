@@ -11,6 +11,7 @@ export interface StoredBulkItem {
   id: string;
   name: string;
   blob: Blob;
+  thumbBlob?: Blob;
   folder: BulkFolder;
   prevFolder?: Exclude<BulkFolder, 'bin'>;
   sourceId?: string;
@@ -58,30 +59,26 @@ export async function idbGetAllItems(): Promise<StoredBulkItem[]> {
 
 export async function idbPutItems(items: StoredBulkItem[]): Promise<void> {
   if (items.length === 0) return;
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      for (const it of items) store.put(it);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    // Graceful degradation if storage quota is full or private mode disables IDB
-  }
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    for (const it of items) store.put(it);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Local browser storage write failed'));
+    tx.onabort = () => reject(tx.error || new Error('Local browser storage quota exceeded'));
+  });
 }
 
 export async function idbDeleteItems(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      for (const id of ids) store.delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch { }
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    for (const id of ids) store.delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Local browser storage delete failed'));
+    tx.onabort = () => reject(tx.error || new Error('Local browser storage delete aborted'));
+  });
 }

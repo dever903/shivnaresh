@@ -37,6 +37,8 @@ export interface BrandTextLayer {
   wrapX?: number; // -1..1
   wrapY?: number; // -1..1
   bend?: number; // -30..30
+  bulge?: number; // -1..1 (middle curve / chest bulge or pinch)
+  wave?: number; // -1..1 (S-wave drape across left-mid-right)
   printFinish?: LogoPrintFinish;
   fabricBlend?: boolean;
   autoSkinMask?: boolean;
@@ -64,6 +66,8 @@ export interface RenderLogoSlotParams {
   /** Optional 4-corner perspective quad in normalized canvas coordinates (0..1: TL, TR, BR, BL). */
   quadCorners?: LogoQuadCorners;
   bend?: number; // -30..30
+  bulge?: number; // -1..1 (middle bulge/pinch)
+  wave?: number; // -1..1 (S-wave drape)
   fabricBlend?: boolean; // default true
   surfaceWarp?: boolean; // default true when fabricBlend is true
   /** Real print finish shader: sublimation | screenprint | embroidery (default screenprint). */
@@ -153,21 +157,34 @@ export function buildTurnTiltQuad(turn = 0, tilt = 0): LogoQuadCorners {
   }) as LogoQuadCorners;
 }
 
-/** Inverse-map planar UV (0..1) through simultaneous cylindrical X/Y wrap and arc bend. */
+/** Inverse-map planar UV (0..1) through simultaneous cylindrical X/Y wrap, arc bend, middle bulge, and S-wave. */
 export function applyCylindricalWrapInverse(
   u: number,
   v: number,
   wrapX = 0,
   wrapY = 0,
-  bend = 0
+  bend = 0,
+  bulge = 0,
+  wave = 0
 ): { u: number; v: number } | null {
   const wx = clampUnit(wrapX);
   const wy = clampUnit(wrapY);
+  const bg = clampUnit(bulge);
+  const wv = clampUnit(wave);
   let nx = (u - 0.5) * 2;
   let ny = (v - 0.5) * 2;
 
   if (Math.abs(bend) > 0.5) {
     ny -= bend * 0.016 * (nx * nx - 0.5);
+  }
+  if (Math.abs(wv) > 0.01) {
+    ny -= wv * 0.28 * Math.sin(nx * Math.PI);
+  }
+  if (Math.abs(bg) > 0.01) {
+    const r2 = Math.min(1, (nx * nx + ny * ny) * 0.55);
+    const k = 1 / Math.max(0.45, 1 + bg * 0.42 * (1 - r2));
+    nx *= k;
+    ny *= k;
   }
 
   let sx = nx;
@@ -209,14 +226,16 @@ export function mapCanvasPointToLogoUv(
   invHomography: number[],
   wrapX = 0,
   wrapY = 0,
-  bend = 0
+  bend = 0,
+  bulge = 0,
+  wave = 0
 ): { u: number; v: number } | null {
   const d = invHomography[6] * x + invHomography[7] * y + invHomography[8];
   if (Math.abs(d) < 1e-6) return null;
   const u = (invHomography[0] * x + invHomography[1] * y + invHomography[2]) / d;
   const v = (invHomography[3] * x + invHomography[4] * y + invHomography[5]) / d;
   if (u < -0.25 || u > 1.25 || v < -0.25 || v > 1.25) return null;
-  return applyCylindricalWrapInverse(u, v, wrapX, wrapY, bend);
+  return applyCylindricalWrapInverse(u, v, wrapX, wrapY, bend, bulge, wave);
 }
 
 /** Map centered turn/tilt (-1..1, neutral 0) to foreshortened canvas scale factors */
@@ -566,6 +585,8 @@ export function renderRealisticLogoSlot({
   wrapY = 0,
   quadCorners,
   bend = 0,
+  bulge = 0,
+  wave = 0,
   fabricBlend = true,
   surfaceWarp = fabricBlend,
   printFinish = 'screenprint',
@@ -580,10 +601,12 @@ export function renderRealisticLogoSlot({
   const clampedTilt = hasTilt ? clampUnit(tilt) : 0;
   const clampedWrapX = clampUnit(wrapX);
   const clampedWrapY = clampUnit(wrapY);
+  const clampedBulge = clampUnit(bulge);
+  const clampedWave = clampUnit(wave);
   const hasQuad = Array.isArray(quadCorners) && quadCorners.length === 4;
   const hasWrap = Math.abs(clampedWrapX) > 0.01 || Math.abs(clampedWrapY) > 0.01;
   const hasTurnTilt = Math.abs(clampedTurn) > 0.01 || Math.abs(clampedTilt) > 0.01;
-  const hasBend = Math.abs(bend) > 0.5;
+  const hasBend = Math.abs(bend) > 0.5 || Math.abs(clampedBulge) > 0.01 || Math.abs(clampedWave) > 0.01;
   const useMeshWarp = hasQuad || hasWrap || hasTurnTilt || hasBend;
 
   const mapped = turnTiltToScale(clampedTurn, clampedTilt);
@@ -593,7 +616,7 @@ export function renderRealisticLogoSlot({
   const absTilt = Math.max(0.15, Math.abs(effTiltY));
   const effW = logoW * absPersp;
   const effH = logoH * absTilt;
-  const bendAmp = Math.abs(bend) * 0.012 * effH;
+  const bendAmp = (Math.abs(bend) * 0.012 + Math.abs(clampedWave) * 0.16 + Math.abs(clampedBulge) * 0.18) * effH;
   const pad = Math.ceil(bendAmp) + (fabricBlend ? 18 : 8);
 
   // Build destination quad in main-canvas pixel coords when using mesh warp
@@ -768,7 +791,7 @@ export function renderRealisticLogoSlot({
         const oData = outImg.data;
         for (let y = 0; y < boxH; y++) {
           for (let x = 0; x < boxW; x++) {
-            const uv = mapCanvasPointToLogoUv(boxX + x, boxY + y, invH, clampedWrapX, clampedWrapY, bend);
+            const uv = mapCanvasPointToLogoUv(boxX + x, boxY + y, invH, clampedWrapX, clampedWrapY, bend, clampedBulge, clampedWave);
             if (!uv) continue;
             const [lr, lg, lb, rawA] = sampleBilinearRgba(srcData, srcW, srcH, uv.u * (srcW - 1), uv.v * (srcH - 1));
             const cutA = activeStrokes.length > 0 ? evalCutAlpha(x, y) : 1;
@@ -889,7 +912,7 @@ export function renderRealisticLogoSlot({
       }
 
       if (invH && srcData) {
-        const uv = mapCanvasPointToLogoUv(boxX + x + dx, boxY + y + dy, invH, clampedWrapX, clampedWrapY, bend);
+        const uv = mapCanvasPointToLogoUv(boxX + x + dx, boxY + y + dy, invH, clampedWrapX, clampedWrapY, bend, clampedBulge, clampedWave);
         if (!uv) continue;
         const [sr, sg, sb, rawA] = sampleBilinearRgba(srcData, srcW, srcH, uv.u * (srcW - 1), uv.v * (srcH - 1));
         alpha = (rawA / 255) * 0.96;
@@ -935,19 +958,19 @@ export function renderRealisticLogoSlot({
         const logoLum = (0.2126 * lr + 0.7152 * lg + 0.0722 * lb) / 255;
 
         const strength =
-          printFinish === 'sublimation' ? 0.88 : printFinish === 'embroidery' ? 0.72 : 0.58;
+          printFinish === 'sublimation' ? 0.90 : printFinish === 'embroidery' ? 0.76 : 0.68;
         const minShade =
-          printFinish === 'sublimation' ? 0.48 : printFinish === 'embroidery' ? 0.54 : 0.60;
+          printFinish === 'sublimation' ? 0.46 : printFinish === 'embroidery' ? 0.52 : 0.52;
 
         if (logoLum < 0.18) {
           // Rich black stays truly black — only subtle crease sheen on bright highlights
-          const highlightLift = Math.max(0, softDelta) * (printFinish === 'sublimation' ? 42 : 24);
+          const highlightLift = Math.max(0, softDelta) * (printFinish === 'sublimation' ? 42 : 26);
           lr = clampByte(lr + highlightLift);
           lg = clampByte(lg + highlightLift);
           lb = clampByte(lb + highlightLift);
         } else {
           // Pull pure digital white slightly toward ambient garment lighting so it stops glowing like a sticker
-          const whiteMatte = logoLum > 0.85 ? (printFinish === 'screenprint' ? 0.94 : 0.90) : 1.0;
+          const whiteMatte = logoLum > 0.85 ? (printFinish === 'screenprint' ? 0.91 : 0.88) : 1.0;
           const shade = Math.max(minShade, Math.min(1.08, (1 + softDelta * strength) * whiteMatte));
           lr = clampByte(lr * shade);
           lg = clampByte(lg * shade);
@@ -963,11 +986,18 @@ export function renderRealisticLogoSlot({
           lb = clampByte(lb + stitchDelta);
         } else if (printFinish === 'sublimation') {
           // Let delicate garment luminance weave show through dyed ink
-          const weave = (localLum - meanLum) * 34;
+          const weave = (localLum - meanLum) * 38;
           lr = clampByte(lr + weave);
           lg = clampByte(lg + weave);
           lb = clampByte(lb + weave);
           alpha *= 0.90;
+        } else {
+          // Subtle screenprint fabric-weave modulation so ink sits inside garment grain instead of floating
+          const grain = (localLum - meanLum) * 16;
+          lr = clampByte(lr + grain);
+          lg = clampByte(lg + grain);
+          lb = clampByte(lb + grain);
+          alpha *= 0.96;
         }
       }
 
@@ -1119,6 +1149,63 @@ export function rasterizeBrandTextLayer(layer: BrandTextLayer): { canvas: HTMLCa
   return { canvas, aspect: ch / cw };
 }
 
+/** Lightweight 1:1 preview warp matching renderBrandTextLayers (arc, wrapX/Y, middle bulge, S-wave). */
+export function warpTextCanvasPreview(
+  srcCanvas: HTMLCanvasElement,
+  layer: Pick<BrandTextLayer, 'wrapX' | 'wrapY' | 'bend' | 'bulge' | 'wave'>
+): HTMLCanvasElement {
+  const wx = clampUnit(layer.wrapX ?? 0);
+  const wy = clampUnit(layer.wrapY ?? 0);
+  const bend = Number(layer.bend) || 0;
+  const bg = clampUnit(layer.bulge ?? 0);
+  const wv = clampUnit(layer.wave ?? 0);
+  if (Math.abs(wx) <= 0.01 && Math.abs(wy) <= 0.01 && Math.abs(bend) <= 0.5 && Math.abs(bg) <= 0.01 && Math.abs(wv) <= 0.01) {
+    return srcCanvas;
+  }
+  const maxW = 420;
+  const s = Math.min(1, maxW / Math.max(1, srcCanvas.width));
+  const sw = Math.max(8, Math.round(srcCanvas.width * s));
+  const sh = Math.max(8, Math.round(srcCanvas.height * s));
+  const padY = Math.ceil((Math.abs(bend) * 0.012 + Math.abs(wv) * 0.16 + Math.abs(bg) * 0.18) * sh) + 8;
+  const padX = Math.ceil(Math.abs(bg) * 0.14 * sw) + 6;
+  const tmp = document.createElement('canvas');
+  tmp.width = sw;
+  tmp.height = sh;
+  const tCtx = tmp.getContext('2d');
+  if (!tCtx) return srcCanvas;
+  tCtx.drawImage(srcCanvas, 0, 0, sw, sh);
+  const srcData = tCtx.getImageData(0, 0, sw, sh).data;
+
+  const dw = sw + padX * 2;
+  const dh = sh + padY * 2;
+  const out = document.createElement('canvas');
+  out.width = dw;
+  out.height = dh;
+  const oCtx = out.getContext('2d');
+  if (!oCtx) return srcCanvas;
+  const outImg = oCtx.createImageData(dw, dh);
+  const oData = outImg.data;
+  for (let y = 0; y < dh; y++) {
+    const v = (y - padY) / Math.max(1, sh - 1);
+    for (let x = 0; x < dw; x++) {
+      const u = (x - padX) / Math.max(1, sw - 1);
+      const uv = applyCylindricalWrapInverse(u, v, wx, wy, bend, bg, wv);
+      if (!uv) continue;
+      const [r, g, b, a] = sampleBilinearRgba(srcData, sw, sh, uv.u * (sw - 1), uv.v * (sh - 1));
+      if (a <= 1) continue;
+      const p = (y * dw + x) * 4;
+      oData[p] = clampByte(r);
+      oData[p + 1] = clampByte(g);
+      oData[p + 2] = clampByte(b);
+      oData[p + 3] = clampByte(a);
+    }
+  }
+  oCtx.putImageData(outImg, 0, 0);
+  tmp.width = 0;
+  tmp.height = 0;
+  return out;
+}
+
 /** Render all enabled BrandTextLayers onto a target canvas using the exact same fabric physics engine */
 export async function renderBrandTextLayers({
   ctx,
@@ -1170,6 +1257,8 @@ export async function renderBrandTextLayers({
       wrapX: clampUnit(layer.wrapX ?? 0),
       wrapY: clampUnit(layer.wrapY ?? 0),
       bend: Number(layer.bend) || 0,
+      bulge: clampUnit(layer.bulge ?? 0),
+      wave: clampUnit(layer.wave ?? 0),
       fabricBlend: layer.fabricBlend !== false,
       surfaceWarp: layer.fabricBlend !== false,
       printFinish: layer.printFinish || 'screenprint',

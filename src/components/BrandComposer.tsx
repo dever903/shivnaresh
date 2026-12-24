@@ -56,6 +56,8 @@ const makeLayer = (overrides: Partial<BrandTextLayer> = {}): BrandTextLayer => (
   wrapX: 0,
   wrapY: 0,
   bend: 0,
+  bulge: 0,
+  wave: 0,
   printFinish: 'screenprint',
   fabricBlend: true,
   autoSkinMask: false,
@@ -644,12 +646,83 @@ export function BrandComposer({
             </label>
           </div>
 
+          {/* Always-visible Multi-Direction Curve, Warp & Fabric Blend Controls */}
+          <div className="space-y-2 rounded-xl border border-white/10 bg-black/20 p-2.5 text-[10px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold uppercase tracking-wider opacity-80">Curve / Bend (Any Angle)</span>
+              <button
+                type="button"
+                onClick={() => updateActive({ angle: 0, turn: 0, tilt: 0, wrapX: 0, wrapY: 0, bend: 0, bulge: 0, wave: 0 })}
+                className="inline-flex items-center gap-1 text-[10px] opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" /> Reset warp
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-0.5">
+                <span className="flex justify-between"><span>Curve Arc (Top/Bot)</span><span>{Number(active.bend || 0).toFixed(1)}</span></span>
+                <input type="range" min={-30} max={30} step={0.5} value={active.bend || 0} onChange={(e) => updateActive({ bend: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              </label>
+              <label className="space-y-0.5">
+                <span className="flex justify-between"><span>Middle Bulge / Pinch</span><span>{((active.bulge || 0) * 100).toFixed(0)}%</span></span>
+                <input type="range" min={-1} max={1} step={0.01} value={active.bulge || 0} onChange={(e) => updateActive({ bulge: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              </label>
+              <label className="space-y-0.5">
+                <span className="flex justify-between"><span>S-Wave Drape</span><span>{((active.wave || 0) * 100).toFixed(0)}%</span></span>
+                <input type="range" min={-1} max={1} step={0.01} value={active.wave || 0} onChange={(e) => updateActive({ wave: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              </label>
+              <label className="space-y-0.5">
+                <span className="flex justify-between"><span>Turn (Left / Right)</span><span>{((active.turn || 0) * 100).toFixed(0)}%</span></span>
+                <input type="range" min={-1} max={1} step={0.01} value={active.turn || 0} onChange={(e) => updateActive({ turn: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              </label>
+              <label className="space-y-0.5">
+                <span className="flex justify-between"><span>Tilt (Top / Bottom)</span><span>{((active.tilt || 0) * 100).toFixed(0)}%</span></span>
+                <input type="range" min={-1} max={1} step={0.01} value={active.tilt || 0} onChange={(e) => updateActive({ tilt: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              </label>
+              <label className="space-y-0.5">
+                <span className="flex justify-between"><span>Wrap X (Torso/Arm)</span><span>{((active.wrapX || 0) * 100).toFixed(0)}%</span></span>
+                <input type="range" min={-1} max={1} step={0.01} value={active.wrapX || 0} onChange={(e) => updateActive({ wrapX: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              </label>
+              <label className="space-y-0.5 col-span-2">
+                <span className="flex justify-between"><span>Wrap Y (Chest / Vertical Curve)</span><span>{((active.wrapY || 0) * 100).toFixed(0)}%</span></span>
+                <input type="range" min={-1} max={1} step={0.01} value={active.wrapY || 0} onChange={(e) => updateActive({ wrapY: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
+              </label>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 flex-wrap">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={active.fabricBlend !== false}
+                  onChange={(e) => updateActive({ fabricBlend: e.target.checked })}
+                  className="accent-[#C9A468]"
+                />
+                <span className="font-semibold">Blend into Fabric</span>
+              </label>
+              <div className="flex gap-1">
+                {(['screenprint', 'sublimation', 'embroidery'] as const).map((fn) => (
+                  <button
+                    key={fn}
+                    type="button"
+                    onClick={() => updateActive({ printFinish: fn })}
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold border capitalize cursor-pointer ${
+                      (active.printFinish || printFinish) === fn
+                        ? 'border-[#C9A468] bg-[#C9A468]/25 text-white'
+                        : 'border-white/15 opacity-65'
+                    }`}
+                  >
+                    {fn === 'screenprint' ? 'Print' : fn === 'sublimation' ? 'Sublim.' : 'Embroid.'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={() => setShowAdvanced((v) => !v)}
             className="text-[10px] font-semibold opacity-75 hover:opacity-100 underline cursor-pointer"
           >
-            {showAdvanced ? 'Hide advanced controls' : 'More controls (stretch, spacing, outline, wrap, curve)'}
+            {showAdvanced ? 'Hide typography controls' : 'More controls (stretch, spacing, outline, line height, align)'}
           </button>
 
           {showAdvanced && (
@@ -670,40 +743,19 @@ export function BrandComposer({
                 <span className="flex justify-between"><span>Line Height</span><span>{(active.lineHeight || 1.15).toFixed(2)}</span></span>
                 <input type="range" min={0.8} max={2.0} step={0.01} value={active.lineHeight || 1.15} onChange={(e) => updateActive({ lineHeight: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
               </label>
-              <label className="space-y-0.5">
-                <span className="flex justify-between"><span>Curve Arc</span><span>{Number(active.bend || 0).toFixed(1)}</span></span>
-                <input type="range" min={-30} max={30} step={0.5} value={active.bend || 0} onChange={(e) => updateActive({ bend: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
-              </label>
-              <label className="space-y-0.5">
-                <span className="flex justify-between"><span>Wrap X</span><span>{((active.wrapX || 0) * 100).toFixed(0)}%</span></span>
-                <input type="range" min={-1} max={1} step={0.01} value={active.wrapX || 0} onChange={(e) => updateActive({ wrapX: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
-              </label>
-              <label className="space-y-0.5">
-                <span className="flex justify-between"><span>Turn L/R</span><span>{((active.turn || 0) * 100).toFixed(0)}%</span></span>
-                <input type="range" min={-1} max={1} step={0.01} value={active.turn || 0} onChange={(e) => updateActive({ turn: Number(e.target.value) })} className="w-full accent-[#C9A468]" />
-              </label>
-              <div className="col-span-2 flex items-center justify-between gap-2 pt-1">
-                <div className="flex gap-1">
-                  {(['left', 'center', 'right'] as const).map((al) => (
-                    <button
-                      key={al}
-                      type="button"
-                      onClick={() => updateActive({ align: al })}
-                      className={`rounded px-2 py-0.5 text-[10px] border capitalize cursor-pointer ${
-                        (active.align || 'center') === al ? 'border-[#C9A468] bg-[#C9A468]/25' : 'border-white/15 opacity-70'
-                      }`}
-                    >
-                      {al}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => updateActive({ angle: 0, turn: 0, tilt: 0, wrapX: 0, wrapY: 0, bend: 0 })}
-                  className="inline-flex items-center gap-1 text-[10px] opacity-75 hover:opacity-100 cursor-pointer"
-                >
-                  <RotateCcw className="h-3 w-3" /> Reset warp
-                </button>
+              <div className="col-span-2 flex items-center gap-1 pt-1">
+                {(['left', 'center', 'right'] as const).map((al) => (
+                  <button
+                    key={al}
+                    type="button"
+                    onClick={() => updateActive({ align: al })}
+                    className={`rounded px-2 py-0.5 text-[10px] border capitalize cursor-pointer ${
+                      (active.align || 'center') === al ? 'border-[#C9A468] bg-[#C9A468]/25' : 'border-white/15 opacity-70'
+                    }`}
+                  >
+                    {al}
+                  </button>
+                ))}
               </div>
             </div>
           )}

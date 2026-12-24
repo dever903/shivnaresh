@@ -74,7 +74,7 @@ import {
   type User,
   type UserGeneration,
 } from '../lib/api';
-import { renderRealisticLogoSlot, renderBrandTextLayers, rasterizeBrandTextLayer, type BrandTextLayer, type LogoCutStroke, type LogoPrintFinish } from '../lib/logoFabricBlend';
+import { renderRealisticLogoSlot, renderBrandTextLayers, rasterizeBrandTextLayer, warpTextCanvasPreview, type BrandTextLayer, type LogoCutStroke, type LogoPrintFinish } from '../lib/logoFabricBlend';
 import { BrandComposer } from '../components/BrandComposer';
 import {
   GarmentOptionsPanel,
@@ -438,7 +438,7 @@ export const HOOD_STYLE_OPTIONS = [
   },
 ];
 
-export type LogoStyle = 'classic' | 'modern' | 'embroidered' | 'sn' | 'dualtone' | 'custom';
+export type LogoStyle = 'classic' | 'modern' | 'embroidered' | 'sn' | 'sn-chrome' | 'dualtone' | 'custom';
 export type LogoTarget = 'chest' | 'pant' | 'back' | 'extra';
 
 export const SN_MONOGRAM_PATHS = [
@@ -461,6 +461,74 @@ export const EMBROIDERED_BODY_PATH =
 
 export const EMBROIDERED_TEXT_PATH =
   "M 199 235 L 198 242 L 200 246 L 213 247 L 218 242 L 217 234 L 203 233 Z M 507 209 L 504 213 L 503 222 L 504 225 L 502 239 L 505 259 L 507 261 L 515 260 L 517 256 L 517 245 L 520 242 L 529 242 L 533 247 L 532 252 L 534 261 L 543 260 L 546 250 L 545 243 L 547 228 L 547 213 L 546 211 L 539 209 L 534 213 L 534 219 L 532 224 L 526 229 L 518 229 L 517 227 L 518 216 L 517 212 L 514 209 Z M 102 210 L 98 209 L 95 210 L 92 214 L 91 228 L 88 232 L 82 232 L 78 230 L 76 226 L 76 214 L 74 211 L 67 210 L 63 213 L 62 216 L 62 248 L 65 265 L 69 267 L 74 264 L 76 260 L 77 248 L 78 246 L 83 244 L 89 245 L 92 247 L 93 249 L 93 262 L 96 266 L 101 266 L 105 263 L 106 260 L 106 228 L 105 214 Z M 133 208 L 123 209 L 121 211 L 120 215 L 122 248 L 121 257 L 123 266 L 126 267 L 132 266 L 135 263 L 137 256 L 136 212 Z M 18 208 L 14 212 L 10 213 L 7 220 L 7 229 L 9 233 L 15 238 L 5 245 L 6 254 L 11 260 L 21 265 L 39 265 L 44 261 L 48 251 L 47 239 L 40 232 L 46 226 L 45 216 L 37 208 Z M 190 207 L 182 207 L 178 211 L 176 217 L 173 221 L 172 229 L 167 232 L 161 219 L 161 214 L 158 210 L 155 208 L 150 208 L 145 210 L 144 216 L 145 220 L 148 224 L 149 230 L 152 235 L 152 238 L 157 246 L 159 254 L 162 257 L 163 262 L 166 264 L 171 264 L 176 261 L 181 245 L 181 241 L 187 231 L 190 223 L 190 219 L 192 216 L 192 208 Z M 459 207 L 454 209 L 449 215 L 450 229 L 456 235 L 454 237 L 449 237 L 446 239 L 445 242 L 446 246 L 450 254 L 453 255 L 454 258 L 459 260 L 473 260 L 485 254 L 488 248 L 488 238 L 485 234 L 485 229 L 489 224 L 488 219 L 484 211 L 478 208 L 468 206 Z M 397 205 L 394 208 L 393 211 L 393 251 L 394 255 L 398 257 L 421 257 L 432 255 L 435 250 L 434 248 L 430 246 L 412 245 L 409 242 L 411 239 L 417 238 L 418 239 L 423 239 L 430 236 L 432 232 L 430 228 L 414 226 L 412 225 L 411 221 L 413 219 L 417 218 L 421 219 L 430 217 L 433 214 L 434 211 L 433 209 L 423 208 L 411 205 L 403 206 L 402 205 Z M 341 205 L 338 208 L 337 256 L 338 258 L 344 259 L 346 258 L 350 252 L 352 242 L 356 241 L 368 256 L 373 258 L 379 258 L 382 256 L 382 250 L 377 244 L 376 240 L 373 238 L 373 235 L 378 230 L 379 224 L 381 222 L 380 213 L 372 207 L 357 207 L 348 205 Z M 310 205 L 302 205 L 298 208 L 297 213 L 287 231 L 287 235 L 281 249 L 281 253 L 279 256 L 279 259 L 281 261 L 286 262 L 292 259 L 298 251 L 309 250 L 318 259 L 325 260 L 329 258 L 329 252 L 326 245 L 325 238 L 319 230 L 313 208 Z M 267 204 L 261 204 L 257 206 L 256 208 L 257 219 L 256 225 L 254 227 L 249 218 L 249 213 L 245 208 L 238 205 L 230 207 L 228 214 L 229 228 L 228 258 L 231 261 L 235 262 L 240 260 L 242 251 L 241 247 L 244 243 L 254 253 L 258 260 L 261 261 L 268 260 L 271 256 L 270 207 Z";
+
+const SN_CHROME_PRESETS: Array<{ label: string; left: string; right: string }> = [
+  { label: 'Original', left: '#e6eaf0', right: '#536fa3' },
+  { label: 'Chrome', left: '#ffffff', right: '#8f9bad' },
+  { label: 'Gold', left: '#fff1b8', right: '#c99322' },
+  { label: 'Ruby', left: '#ffc2c7', right: '#c41f2e' },
+  { label: 'Ice Blue', left: '#e6f6ff', right: '#1f74b5' },
+  { label: 'Stealth', left: '#7b8494', right: '#222834' },
+];
+
+function mixHexColor(hex: string, targetHex: string, t: number): string {
+  const parse = (h: string): [number, number, number] => {
+    const c = (h || '#888888').replace('#', '').trim();
+    const f = c.length === 3 ? c.split('').map((ch) => ch + ch).join('') : c.padEnd(6, '8').slice(0, 6);
+    return [parseInt(f.slice(0, 2), 16) || 136, parseInt(f.slice(2, 4), 16) || 136, parseInt(f.slice(4, 6), 16) || 136];
+  };
+  const [r1, g1, b1] = parse(hex);
+  const [r2, g2, b2] = parse(targetHex);
+  const ch = (a: number, b: number) => Math.max(0, Math.min(255, Math.round(a + (b - a) * t))).toString(16).padStart(2, '0');
+  return `#${ch(r1, r2)}${ch(g1, g2)}${ch(b1, b2)}`;
+}
+
+/** Shared SVG inner markup for the 3D glossy metallic SN badge (identical in live preview & HD export). */
+function buildSnChromeSvgInner(rawId: string, leftHex: string, rightHex: string): string {
+  const safeL = (leftHex || '#e6eaf0').replace(/[^#a-fA-F0-9]/g, '') || '#e6eaf0';
+  const safeR = (rightHex || '#536fa3').replace(/[^#a-fA-F0-9]/g, '') || '#536fa3';
+  const lHi = mixHexColor(safeL, '#ffffff', 0.48);
+  const lLo = mixHexColor(safeL, '#18202c', 0.34);
+  const rHi = mixHexColor(safeR, '#ffffff', 0.36);
+  const rLo = mixHexColor(safeR, '#0e131d', 0.42);
+  const rimId = `snc-rim-${rawId}`;
+  const coreId = `snc-core-${rawId}`;
+  const specId = `snc-spec-${rawId}`;
+  const clipId = `snc-clip-${rawId}`;
+  const dPaths = SN_MONOGRAM_PATHS.map((d) => `<path d="${d}" />`).join('');
+  return `<defs>
+    <linearGradient id="${rimId}" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="28%" stop-color="#d7dde6" />
+      <stop offset="56%" stop-color="#697383" />
+      <stop offset="82%" stop-color="#cfd6e0" />
+      <stop offset="100%" stop-color="#8c96a5" />
+    </linearGradient>
+    <linearGradient id="${coreId}" x1="4%" y1="22%" x2="96%" y2="78%">
+      <stop offset="0%" stop-color="${lHi}" />
+      <stop offset="28%" stop-color="${safeL}" />
+      <stop offset="48%" stop-color="${lLo}" />
+      <stop offset="56%" stop-color="${rHi}" />
+      <stop offset="78%" stop-color="${safeR}" />
+      <stop offset="100%" stop-color="${rLo}" />
+    </linearGradient>
+    <linearGradient id="${specId}" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72" />
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.16" />
+      <stop offset="52%" stop-color="#000000" stop-opacity="0.18" />
+      <stop offset="78%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.34" />
+    </linearGradient>
+    <clipPath id="${clipId}">${dPaths}</clipPath>
+  </defs>
+  <g transform="translate(8,8) scale(0.93,0.90)" stroke-linejoin="round" stroke-linecap="round">
+    <g fill="#0b0e14" stroke="#0b0e14" stroke-width="20">${dPaths}</g>
+    <g fill="url(#${rimId})" stroke="url(#${rimId})" stroke-width="13">${dPaths}</g>
+    <g fill="#1b222e" stroke="#1b222e" stroke-width="5.5">${dPaths}</g>
+    <g fill="url(#${coreId})">${dPaths}</g>
+    <rect x="-10" y="-10" width="260" height="180" fill="url(#${specId})" clip-path="url(#${clipId})" />
+  </g>`;
+}
 
 export function ShivNareshSvgLogo({
   color = '#ffffff',
@@ -554,6 +622,21 @@ export function ShivNareshSvgLogo({
           ))}
         </g>
       </svg>
+    );
+  }
+
+  if (logoStyle === 'sn-chrome') {
+    const leftTone = color && color.toLowerCase() !== '#ffffff' ? color : '#e6eaf0';
+    const rightTone = textColor && textColor.toLowerCase() !== '#ffffff' ? textColor : '#536fa3';
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 236 156"
+        width="100%"
+        height="100%"
+        className={className}
+        dangerouslySetInnerHTML={{ __html: buildSnChromeSvgInner(rawId, leftTone, rightTone) }}
+      />
     );
   }
 
@@ -8816,6 +8899,11 @@ const textLayerPreviews = useMemo(() => {
       layer.letterSpacing,
       layer.lineHeight,
       layer.stretchX,
+      layer.bend,
+      layer.wrapX,
+      layer.wrapY,
+      layer.bulge,
+      layer.wave,
     ]);
     const hit = cache[layer.id];
     if (hit && hit.sig === sig) {
@@ -8825,9 +8913,11 @@ const textLayerPreviews = useMemo(() => {
     const raster = rasterizeBrandTextLayer(layer);
     if (!raster) continue;
     try {
-      const dataUrl = raster.canvas.toDataURL('image/png');
-      cache[layer.id] = { sig, dataUrl, aspect: raster.aspect };
-      out[layer.id] = { dataUrl, aspect: raster.aspect };
+      const previewCanvas = warpTextCanvasPreview(raster.canvas, layer);
+      const dataUrl = previewCanvas.toDataURL('image/png');
+      const aspect = previewCanvas.height / Math.max(1, previewCanvas.width);
+      cache[layer.id] = { sig, dataUrl, aspect };
+      out[layer.id] = { dataUrl, aspect };
     } catch { }
   }
   return out;
@@ -9213,7 +9303,7 @@ const migrateSlotSnapshot = (slot: Partial<LogoSlotSnapshot> | undefined, fallba
     tiltY: tilt,
     turn,
     tilt,
-    style: (slot.style === 'classic' || slot.style === 'modern' || slot.style === 'embroidered' || slot.style === 'sn') ? slot.style : fallback.style,
+    style: (slot.style === 'classic' || slot.style === 'modern' || slot.style === 'embroidered' || slot.style === 'sn' || slot.style === 'sn-chrome' || slot.style === 'dualtone') ? slot.style : fallback.style,
     color: typeof slot.color === 'string' ? slot.color : fallback.color,
     on: typeof slot.on === 'boolean' ? slot.on : fallback.on,
   };
@@ -11773,7 +11863,7 @@ async function stampHdLogoOntoImage(
   const buildLogoImg = async (style: LogoStyle, colorStr: string, customLogoUrl?: string | null, textColorStr?: string) => {
     const logoImg = new Image();
     logoImg.crossOrigin = 'anonymous';
-    const logoAspect = style === 'modern' ? 160 / 320 : style === 'embroidered' ? 409 / 939 : style === 'sn' ? 156 / 236 : style === 'dualtone' ? 212 / 489 : 210 / 360;
+    const logoAspect = style === 'modern' ? 160 / 320 : style === 'embroidered' ? 409 / 939 : (style === 'sn' || style === 'sn-chrome') ? 156 / 236 : style === 'dualtone' ? 212 / 489 : 210 / 360;
     let blobUrl = '';
 
     if (customLogoUrl) {
@@ -11833,6 +11923,10 @@ async function stampHdLogoOntoImage(
               ${pathsXml}
             </g>
           </svg>`;
+      } else if (style === 'sn-chrome') {
+        const leftTone = colorStr && colorStr.toLowerCase() !== '#ffffff' ? colorStr : '#e6eaf0';
+        const rightTone = textColorStr && textColorStr.toLowerCase() !== '#ffffff' ? textColorStr : (dualtoneTextColor && dualtoneTextColor.toLowerCase() !== '#ffffff' ? dualtoneTextColor : '#536fa3');
+        svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 236 156" width="1180" height="780">${buildSnChromeSvgInner('exp', leftTone, rightTone)}</svg>`;
       } else if (style === 'sn') {
         const pathsXml = SN_MONOGRAM_PATHS.map((d) => `<path d="${d}" />`).join('\n');
         svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 236 156" width="944" height="624">
@@ -14546,7 +14640,8 @@ return (
                       { id: 'modern' as LogoStyle, label: 'Speed-Slash', title: 'Modern speed-slash icon' },
                       { id: 'embroidered' as LogoStyle, label: 'Embroidered', title: '3D stitched embroidered emblem' },
                       { id: 'dualtone' as LogoStyle, label: 'Dual-Tone', title: 'Textured cheetah + separate text color' },
-                      { id: 'sn' as LogoStyle, label: 'Monogram', title: 'Compact monogram emblem' },
+                      { id: 'sn-chrome' as LogoStyle, label: 'SN 3D Shine', title: 'Glossy metallic 3D SN badge (keeps shine on any color)' },
+                      { id: 'sn' as LogoStyle, label: 'Monogram', title: 'Compact flat monogram emblem' },
                       ...(customLogoUrl ? [{ id: 'custom' as LogoStyle, label: customLogoName || 'Custom', title: 'Uploaded transparent HD logo' }] : []),
                     ]).map((st) => (
                       <button
@@ -14673,11 +14768,30 @@ return (
                     )}
                   </div>
 
-                  {getActiveTargetStyle() === 'dualtone' && (
-                    <div className="mt-2.5 pt-2.5 border-t border-white/10">
+                  {(getActiveTargetStyle() === 'dualtone' || getActiveTargetStyle() === 'sn-chrome') && (
+                    <div className="mt-2.5 pt-2.5 border-t border-white/10 space-y-2">
+                      {getActiveTargetStyle() === 'sn-chrome' && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[9px] font-bold uppercase tracking-wider opacity-65">3D Shine Presets:</span>
+                          {SN_CHROME_PRESETS.map((pr) => (
+                            <button
+                              key={pr.label}
+                              type="button"
+                              onClick={() => {
+                                setActiveTargetColor(pr.left);
+                                updateDualtoneTextColor(pr.right);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-black/30 hover:bg-white/15 px-2 py-0.5 text-[9px] font-semibold cursor-pointer"
+                            >
+                              <span className="w-2.5 h-2.5 rounded-full border border-white/40" style={{ background: `linear-gradient(135deg, ${pr.left}, ${pr.right})` }} />
+                              {pr.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
                         <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                          Text Color (SHIV-NARESH)
+                          {getActiveTargetStyle() === 'sn-chrome' ? 'Second Tone / Shine (N)' : 'Text Color (SHIV-NARESH)'}
                         </span>
                         <div className="flex items-center gap-2">
                           <button
@@ -14688,9 +14802,9 @@ return (
                               updateDualtoneTextColor(sym);
                             }}
                             className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-white/10 hover:bg-white/20 text-white/85 cursor-pointer"
-                            title="Swap Symbol and Text colors"
+                            title="Swap colors"
                           >
-                            Swap Symbol / Text
+                            {getActiveTargetStyle() === 'sn-chrome' ? 'Swap S / N' : 'Swap Symbol / Text'}
                           </button>
                           <span className="text-[10px] font-mono text-emerald-400 font-bold">{dualtoneTextColor}</span>
                         </div>
@@ -18805,6 +18919,15 @@ return (
                       title="Authentic Needle & Thread Embroidered (3D Stitch Weave)"
                     >
                       🧵 Thread
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTargetStyle('sn-chrome')}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition-all cursor-pointer ${getActiveTargetStyle() === 'sn-chrome' ? 'bg-emerald-500 text-white shadow-xs' : 'text-current opacity-70 hover:opacity-100'
+                        }`}
+                      title="Glossy 3D Metallic SN Badge (preserves shine on any color)"
+                    >
+                      SN 3D Shine
                     </button>
                     <button
                       type="button"

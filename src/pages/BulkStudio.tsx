@@ -17,7 +17,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { getToken } from '../lib/api';
+import { getToken, uploadDirectToCloudinaryWithThumb } from '../lib/api';
 import {
   idbDeleteItems,
   idbGetAllItems,
@@ -33,6 +33,7 @@ const Design = lazy(() => import('./Design'));
 type BulkItem = Omit<StoredBulkItem, 'blob'> & {
   blob: Blob;
   url: string;
+  thumbUrl?: string;
 };
 
 type BulkTab = 'upload' | 'watermark' | 'bg' | 'erase' | 'mysets';
@@ -101,8 +102,85 @@ async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
 }
 
 function toStoredItem(it: BulkItem): StoredBulkItem {
-  const { url: _unused, ...rest } = it;
+  const { url: _unused, thumbUrl: _unusedThumb, ...rest } = it;
   return rest;
+}
+
+/** Generate a tiny WebP preview (~25-45 KB) so card grids don't decode multi-MB lossless PNGs. */
+async function createSmallThumbBlob(blob: Blob, maxDim = 360, quality = 0.85): Promise<Blob | undefined> {
+  try {
+    const img = await loadBlobImage(blob);
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h || Math.max(w, h) <= maxDim) return undefined;
+    const s = maxDim / Math.max(w, h);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * s));
+    c.height = Math.max(1, Math.round(h * s));
+    const ctx = c.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const out = await new Promise<Blob | null>((r) => c.toBlob((b) => r(b), 'image/webp', quality));
+    c.width = 0;
+    c.height = 0;
+    return out || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Keep transparent images as lossless PNG; convert heavy solid-background images to HD WebP
+ * capped near `maxBytes` (default ~700 KB) with zero visible quality loss.
+ */
+async function prepareLiveUploadBlob(blob: Blob, maxBytes = 700 * 1024): Promise<{ blob: Blob; ext: string }> {
+  const origExt = blob.type.includes('jpeg') ? 'jpg' : blob.type.includes('webp') ? 'webp' : 'png';
+  if (blob.size <= maxBytes && (origExt === 'webp' || origExt === 'jpg')) {
+    return { blob, ext: origExt };
+  }
+  try {
+    const img = await loadBlobImage(blob);
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) return { blob, ext: origExt };
+
+    // Sample alpha across image: keep lossless PNG if ANY pixel is transparent
+    const sCanvas = document.createElement('canvas');
+    const sampleScale = Math.min(1, 256 / Math.max(w, h));
+    sCanvas.width = Math.max(1, Math.round(w * sampleScale));
+    sCanvas.height = Math.max(1, Math.round(h * sampleScale));
+    const sCtx = sCanvas.getContext('2d', { willReadFrequently: true });
+    if (sCtx) {
+      sCtx.drawImage(img, 0, 0, sCanvas.width, sCanvas.height);
+      const sd = sCtx.getImageData(0, 0, sCanvas.width, sCanvas.height).data;
+      let hasAlpha = false;
+      for (let i = 3; i < sd.length; i += 4) {
+        if (sd[i] < 250) { hasAlpha = true; break; }
+      }
+      sCanvas.width = 0;
+      sCanvas.height = 0;
+      if (hasAlpha) return { blob, ext: 'png' };
+    }
+
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return { blob, ext: origExt };
+    ctx.drawImage(img, 0, 0, w, h);
+
+    let best: Blob | null = null;
+    for (const q of [0.94, 0.90, 0.86, 0.82]) {
+      const candidate = await new Promise<Blob | null>((r) => c.toBlob((b) => r(b), 'image/webp', q));
+      if (!candidate) continue;
+      best = candidate;
+      if (candidate.size <= maxBytes) break;
+    }
+    c.width = 0;
+    c.height = 0;
+    if (best && best.size < blob.size) return { blob: best, ext: 'webp' };
+  } catch { }
+  return { blob, ext: origExt };
 }
 
 /**
@@ -247,6 +325,8 @@ async function replaceBackgroundLossless(
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png');
   });
+  canvas.width = 0;
+  canvas.height = 0;
   return { blob, width: w, height: h };
 }
 
@@ -301,6 +381,7 @@ export default function BulkStudio() {
         const hydrated: BulkItem[] = stored.map((s) => ({
           ...s,
           url: URL.createObjectURL(s.blob),
+          thumbUrl: s.thumbBlob ? URL.createObjectURL(s.thumbBlob) : undefined,
         }));
         setItems(hydrated);
       })
@@ -311,6 +392,7 @@ export default function BulkStudio() {
       cancelled = true;
       for (const it of itemsRef.current) {
         try { URL.revokeObjectURL(it.url); } catch { }
+        if (it.thumbUrl) { try { URL.revokeObjectURL(it.thumbUrl); } catch { } }
       }
     };
   }, []);
@@ -351,60 +433,91 @@ export default function BulkStudio() {
   );
 
   const nonBinItems = useMemo(() => items.filter((it) => it.folder !== 'bin'), [items]);
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   const addItemsPersisted = async (newItems: BulkItem[]) => {
     if (newItems.length === 0) return;
-    setItems((prev) => [...newItems, ...prev]);
-    await idbPutItems(newItems.map(toStoredItem));
+    // Generate small card preview thumbs so grids don't decode full lossless PNGs
+    for (const it of newItems) {
+      if (!it.thumbBlob) {
+        const tb = await createSmallThumbBlob(it.blob);
+        if (tb) {
+          it.thumbBlob = tb;
+          it.thumbUrl = URL.createObjectURL(tb);
+        }
+      }
+    }
+    try {
+      await idbPutItems(newItems.map(toStoredItem));
+      setItems((prev) => [...newItems, ...prev]);
+    } catch (err: any) {
+      setItems((prev) => [...newItems, ...prev]);
+      const msg = err?.name === 'QuotaExceededError'
+        ? 'Browser storage full — items kept in this tab only! Download ZIP or clear Recycle Bin before refreshing.'
+        : `Could not save locally (${err?.message || 'storage error'}) — kept in memory for this tab only.`;
+      setError(msg);
+      throw new Error(msg);
+    }
   };
 
   const moveItemsToFolder = async (ids: string[], targetFolder: BulkFolder) => {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
     const updated: StoredBulkItem[] = [];
-    setItems((prev) =>
-      prev.map((it) => {
-        if (!idSet.has(it.id)) return it;
-        const next: BulkItem = {
-          ...it,
-          prevFolder: targetFolder === 'bin' ? (it.folder === 'bin' ? it.prevFolder : it.folder) : undefined,
-          folder: targetFolder,
-        };
-        updated.push(toStoredItem(next));
-        return next;
-      })
-    );
-    await idbPutItems(updated);
-    setSelectedIds([]);
+    const nextList = items.map((it) => {
+      if (!idSet.has(it.id)) return it;
+      const next: BulkItem = {
+        ...it,
+        prevFolder: targetFolder === 'bin' ? (it.folder === 'bin' ? it.prevFolder : it.folder) : undefined,
+        folder: targetFolder,
+      };
+      updated.push(toStoredItem(next));
+      return next;
+    });
+    try {
+      await idbPutItems(updated);
+      setItems(nextList);
+      setSelectedIds([]);
+    } catch (err: any) {
+      setError(`Could not move items in local storage: ${err?.message || 'quota exceeded'}`);
+    }
   };
 
   const restoreFromBin = async (ids: string[]) => {
     const idSet = new Set(ids);
     const updated: StoredBulkItem[] = [];
-    setItems((prev) =>
-      prev.map((it) => {
-        if (!idSet.has(it.id) || it.folder !== 'bin') return it;
-        const next: BulkItem = { ...it, folder: it.prevFolder || 'originals', prevFolder: undefined };
-        updated.push(toStoredItem(next));
-        return next;
-      })
-    );
-    await idbPutItems(updated);
-    setSelectedIds([]);
+    const nextList = items.map((it) => {
+      if (!idSet.has(it.id) || it.folder !== 'bin') return it;
+      const next: BulkItem = { ...it, folder: it.prevFolder || 'originals', prevFolder: undefined };
+      updated.push(toStoredItem(next));
+      return next;
+    });
+    try {
+      await idbPutItems(updated);
+      setItems(nextList);
+      setSelectedIds([]);
+    } catch (err: any) {
+      setError(`Could not restore items in local storage: ${err?.message || 'quota exceeded'}`);
+    }
   };
 
   const permanentDelete = async (ids: string[]) => {
     const idSet = new Set(ids);
-    setItems((prev) => {
-      prev.forEach((it) => {
-        if (idSet.has(it.id)) {
-          try { URL.revokeObjectURL(it.url); } catch { }
-        }
+    try {
+      await idbDeleteItems(ids);
+      setItems((prev) => {
+        prev.forEach((it) => {
+          if (idSet.has(it.id)) {
+            try { URL.revokeObjectURL(it.url); } catch { }
+            if (it.thumbUrl) { try { URL.revokeObjectURL(it.thumbUrl); } catch { } }
+          }
+        });
+        return prev.filter((it) => !idSet.has(it.id));
       });
-      return prev.filter((it) => !idSet.has(it.id));
-    });
-    await idbDeleteItems(ids);
-    setSelectedIds([]);
+      setSelectedIds([]);
+    } catch (err: any) {
+      setError(`Could not delete items from local storage: ${err?.message || 'delete failed'}`);
+    }
   };
 
   const toggleSelect = (id: string) => {
@@ -438,10 +551,15 @@ export default function BulkStudio() {
         if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
       }
       if (created.length > 0) {
-        await addItemsPersisted(created);
-        setSelectedIds(created.map((c) => c.id));
-        flash(`Saved ${created.length} image${created.length > 1 ? 's' : ''} locally in Originals (refresh-safe, 0 cloud credits).`);
-        setTab('watermark');
+        try {
+          await addItemsPersisted(created);
+          setSelectedIds(created.map((c) => c.id));
+          flash(`Saved ${created.length} image${created.length > 1 ? 's' : ''} locally in Originals (refresh-safe, 0 cloud credits).`);
+          setTab('watermark');
+        } catch {
+          setSelectedIds(created.map((c) => c.id));
+          setTab('watermark');
+        }
       } else {
         setError('No readable images found.');
       }
@@ -512,7 +630,7 @@ export default function BulkStudio() {
   };
 
   const handleRunBulkWatermarkRemove = async () => {
-    const targets = nonBinItems.filter((it) => selectedIds.includes(it.id));
+    const targets = nonBinItems.filter((it) => selectedIdSet.has(it.id));
     if (targets.length === 0) {
       setError('Select at least one image first.');
       return;
@@ -595,7 +713,7 @@ export default function BulkStudio() {
   };
 
   const handleRunBulkBgReplace = async () => {
-    const targets = nonBinItems.filter((it) => selectedIds.includes(it.id));
+    const targets = nonBinItems.filter((it) => selectedIdSet.has(it.id));
     if (targets.length === 0) {
       setError('Select at least one image first.');
       return;
@@ -721,7 +839,7 @@ export default function BulkStudio() {
   };
 
   const handleDownloadSelectedZip = async () => {
-    const targets = items.filter((it) => selectedIds.includes(it.id));
+    const targets = items.filter((it) => selectedIdSet.has(it.id));
     if (targets.length === 0) {
       setError('Select at least one image to download.');
       return;
@@ -753,7 +871,7 @@ export default function BulkStudio() {
   };
 
   const handleSendToMainSite = async () => {
-    const targets = items.filter((it) => selectedIds.includes(it.id) && it.folder !== 'bin');
+    const targets = items.filter((it) => selectedIdSet.has(it.id) && it.folder !== 'bin');
     if (targets.length === 0) {
       setError('Select images to send to live My Sets.');
       return;
@@ -770,22 +888,37 @@ export default function BulkStudio() {
     try {
       for (let i = 0; i < targets.length; i++) {
         const it = targets[i];
-        const dataUrl = await blobToDataUrl(it.blob);
-        const upRes = await fetch(`${apiBase}/api/upload`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ dataUrl, kind: 'cloth', name: it.name, skipTempRecord: true, sync: true }),
-        });
-        if (!upRes.ok) continue;
-        const up = await upRes.json().catch(() => null);
-        const finalUrl = up?.url;
+        const prepared = await prepareLiveUploadBlob(it.blob, 700 * 1024);
+        const uploadName = `${it.name.replace(/\.[^/.]+$/, '')}.${prepared.ext}`;
+        let finalUrl = '';
+        let thumbUrl = '';
+
+        // Primary: direct browser-to-Cloudinary binary upload + 720px WebP thumb (0% Render RAM!)
+        const direct = await uploadDirectToCloudinaryWithThumb(prepared.blob, 'bulk-studio');
+        if (direct?.url) {
+          finalUrl = direct.url;
+          thumbUrl = direct.thumbUrl || '';
+        } else {
+          // Fallback only if direct Cloudinary signature is unavailable
+          const dataUrl = await blobToDataUrl(prepared.blob);
+          const upRes = await fetch(`${apiBase}/api/upload`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ dataUrl, kind: 'cloth', name: uploadName, skipTempRecord: true, sync: true }),
+          });
+          if (!upRes.ok) continue;
+          const up = await upRes.json().catch(() => null);
+          finalUrl = up?.url || '';
+        }
         if (!finalUrl) continue;
+
         await fetch(`${apiBase}/api/user/generations`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             type: 'image',
             url: finalUrl,
+            ...(thumbUrl ? { thumbUrl } : {}),
             title: it.name.replace(/\.[^/.]+$/, ''),
             prompt: `Bulk Studio (${it.badge || it.folder})`,
             folder: syncFolder,
@@ -795,7 +928,7 @@ export default function BulkStudio() {
         sent++;
         setProgress({ label: `Sending to Live My Sets (${syncFolder})`, current: i + 1, total: targets.length });
       }
-      if (sent > 0) flash(`Sent ${sent} image${sent > 1 ? 's' : ''} straight into Live My Sets → ${syncFolder}.`);
+      if (sent > 0) flash(`Sent ${sent} HD image${sent > 1 ? 's' : ''} (≤700 KB solid / PNG transparent) straight into Live My Sets → ${syncFolder}.`);
       else setError('Could not transfer images — check login or backend connection.');
     } catch (err: any) {
       setError(err?.message || 'Transfer failed.');
@@ -808,7 +941,7 @@ export default function BulkStudio() {
   const renderPickerGrid = (sourceItems: BulkItem[]) => (
     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
       {sourceItems.map((it) => {
-        const selected = selectedIds.includes(it.id);
+        const selected = selectedIdSet.has(it.id);
         return (
           <div
             key={it.id}
@@ -822,7 +955,7 @@ export default function BulkStudio() {
               className="aspect-[3/4] flex items-center justify-center"
               style={{ backgroundImage: 'conic-gradient(#26282c 25%, #1a1c20 0 50%, #26282c 0 75%, #1a1c20 0)', backgroundSize: '14px 14px' }}
             >
-              <img src={it.url} alt={it.name} loading="lazy" className="h-full w-full object-contain" />
+              <img src={it.thumbUrl || it.url} alt={it.name} loading="lazy" className="h-full w-full object-contain" />
             </div>
             <span className="absolute top-2 left-2 rounded px-1.5 py-0.5 text-[9px] font-semibold bg-black/80 text-white/90">
               {it.badge || FOLDERS.find((f) => f.id === it.folder)?.short}
@@ -1387,7 +1520,7 @@ export default function BulkStudio() {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
                 {visibleFolderItems.map((it) => {
-                  const selected = selectedIds.includes(it.id);
+                  const selected = selectedIdSet.has(it.id);
                   return (
                     <div
                       key={it.id}
@@ -1401,7 +1534,7 @@ export default function BulkStudio() {
                         className="aspect-[3/4] flex items-center justify-center"
                         style={{ backgroundImage: 'conic-gradient(#26282c 25%, #1a1c20 0 50%, #26282c 0 75%, #1a1c20 0)', backgroundSize: '14px 14px' }}
                       >
-                        <img src={it.url} alt={it.name} loading="lazy" className="h-full w-full object-contain" />
+                        <img src={it.thumbUrl || it.url} alt={it.name} loading="lazy" className="h-full w-full object-contain" />
                       </div>
                       {it.badge && (
                         <span className="absolute top-2 left-2 rounded px-1.5 py-0.5 text-[9px] font-semibold bg-black/80 text-white/90">
