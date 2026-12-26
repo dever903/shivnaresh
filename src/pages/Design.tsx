@@ -2853,7 +2853,7 @@ function MySetsPanel({
       setSharingGenId('');
     }
   };
-  const [visibleImageCount, setVisibleImageCount] = useState(48);
+  const [visibleImageCount, setVisibleImageCount] = useState(120);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   const [binGenerations, setBinGenerations] = useState<UserGeneration[]>([]);
   const [loadingBin, setLoadingBin] = useState(false);
@@ -2938,26 +2938,61 @@ function MySetsPanel({
   const uploadFilesToMySets = async (fileArr: File[]) => {
     if (!fileArr || fileArr.length === 0) return;
 
-    // Deduplicate incoming files and skip images already present in My Set
-    const existingNames = new Set(
-      generations
-        .filter((g) => !(g as any).deletedAt && !g.deleted)
-        .map((g) => String(g.title || '').trim().toLowerCase())
-        .filter(Boolean)
+    const targetUploadFolder: 'ready' | 'edited' | 'generated' =
+      filter === 'ready' || filter === 'edited' ? filter : 'generated';
+    const folderLabel = (f: string) =>
+      f === 'ready' ? 'Ready to Use' : f === 'edited' ? 'Edited' : 'Generated';
+
+    // Only treat an image as existing if it is genuinely visible (not deleted, has valid URL, not broken)
+    const visibleExisting = generations.filter(
+      (g) =>
+        g.type !== 'video' &&
+        !(g as any).deletedAt &&
+        !g.deleted &&
+        !(g as any).isDeleted &&
+        Boolean(getBestGenUrl(g)) &&
+        !brokenImgIds[g.id]
     );
+    const existingByNameInFolder = new Map<string, UserGeneration>();
+    const existingByNameAny = new Map<string, UserGeneration>();
+    for (const g of visibleExisting) {
+      const key = String(g.title || '').trim().toLowerCase();
+      if (!key) continue;
+      if (!existingByNameAny.has(key)) existingByNameAny.set(key, g);
+      if (getGenFolder(g) === targetUploadFolder && !existingByNameInFolder.has(key)) {
+        existingByNameInFolder.set(key, g);
+      }
+    }
+
+    // Deduplicate identical files inside the same batch AND skip only truly visible duplicates in the SAME target folder
     const seenBatch = new Set<string>();
+    let firstExistingMatch: UserGeneration | null = null;
     const uniqueFiles = fileArr.filter((f) => {
       const batchKey = `${f.name.toLowerCase()}::${f.size}`;
       const clean = f.name.replace(/\.[^/.]+$/, '').trim().toLowerCase();
-      if (seenBatch.has(batchKey) || existingNames.has(clean)) return false;
+      if (seenBatch.has(batchKey)) return false;
+      const inSameFolder = existingByNameInFolder.get(clean);
+      if (inSameFolder) {
+        if (!firstExistingMatch) firstExistingMatch = inSameFolder;
+        return false;
+      }
+      // Remember across folders only to help show a helpful hint if skipped
+      if (!firstExistingMatch && existingByNameAny.has(clean)) {
+        firstExistingMatch = existingByNameAny.get(clean) || null;
+      }
       seenBatch.add(batchKey);
-      existingNames.add(clean);
       return true;
     });
 
     if (uniqueFiles.length === 0) {
-      setFolderActionNotice('All selected images already exist in My Set (skipped duplicates).');
-      setTimeout(() => setFolderActionNotice(''), 3500);
+      const match = firstExistingMatch as UserGeneration | null;
+      const matchFolder = match ? getGenFolder(match) : targetUploadFolder;
+      setFilter(matchFolder);
+      setVisibleImageCount((c) => Math.max(c, 500));
+      setFolderActionNotice(
+        `Already exists in ${folderLabel(matchFolder)} — showing it now (nothing hidden).`
+      );
+      setTimeout(() => setFolderActionNotice(''), 5000);
       return;
     }
 
@@ -3003,7 +3038,7 @@ function MySetsPanel({
           prompt: `Manual Upload · ${file.name}`,
           resolution: '2k',
           isManualUpload: true,
-          folder: 'generated',
+          folder: targetUploadFolder,
         });
         if (saved) {
           uploadedByIndex[fileIdx] = saved;
@@ -3028,10 +3063,11 @@ function MySetsPanel({
       } else {
         refreshGenerations();
       }
-      setFilter('generated');
+      setFilter(targetUploadFolder);
+      setVisibleImageCount((c) => Math.max(c, 120 + uploadedGens.length));
       const skippedCount = fileArr.length - uniqueFiles.length;
       setFolderActionNotice(
-        `✓ Uploaded ${uploadedGens.length} image${uploadedGens.length > 1 ? 's' : ''}${skippedCount > 0 ? ` (${skippedCount} duplicate skipped)` : ''}`
+        `✓ Uploaded ${uploadedGens.length} image${uploadedGens.length > 1 ? 's' : ''} to ${folderLabel(targetUploadFolder)}${skippedCount > 0 ? ` (${skippedCount} already in ${folderLabel(targetUploadFolder)})` : ''}`
       );
       setTimeout(() => setFolderActionNotice(''), 4000);
     } catch (err: any) {
@@ -3667,7 +3703,7 @@ function MySetsPanel({
                 setFilter(tab.id);
                 setSelectedGenIds([]);
                 setSelectedUploadIds([]);
-                setVisibleImageCount(48);
+                setVisibleImageCount(120);
               }}
               className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors ${filter === tab.id
                 ? 'bg-[#e5373f] text-white shadow-md'
@@ -3839,16 +3875,26 @@ function MySetsPanel({
                 ))}
               </div>
               {displayedImages.length > visibleImageCount && (
-                <div className="mt-6 flex justify-center">
+                <div className="mt-6 flex items-center justify-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => setVisibleImageCount((c) => c + 48)}
-                    className={`rounded-full border px-6 py-2.5 text-xs font-bold transition cursor-pointer ${isLight
+                    onClick={() => setVisibleImageCount((c) => c + 120)}
+                    className={`rounded-full border px-5 py-2 text-xs font-bold transition cursor-pointer ${isLight
                       ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#f5f0e7] hover:bg-[#4e4139]'
                       : 'border-white/15 bg-white/5 text-white hover:bg-white/10'
                       }`}
                   >
-                    Load More ({displayedImages.length - visibleImageCount} remaining)
+                    Load More ({displayedImages.length - visibleImageCount} hidden)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleImageCount(displayedImages.length)}
+                    className={`rounded-full border px-5 py-2 text-xs font-bold transition cursor-pointer ${isLight
+                      ? 'border-[#C9A468]/40 bg-[#263B32] text-[#f5f0e7] hover:bg-[#1e3028]'
+                      : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      }`}
+                  >
+                    Show All ({displayedImages.length})
                   </button>
                 </div>
               )}
@@ -4421,16 +4467,26 @@ function MySetsPanel({
                 })}
               </div>
               {displayedImages.length > visibleImageCount && (
-                <div className="mt-6 flex justify-center">
+                <div className="mt-6 flex items-center justify-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => setVisibleImageCount((c) => c + 48)}
-                    className={`rounded-full border px-6 py-2.5 text-xs font-bold transition cursor-pointer ${isLight
+                    onClick={() => setVisibleImageCount((c) => c + 120)}
+                    className={`rounded-full border px-5 py-2 text-xs font-bold transition cursor-pointer ${isLight
                       ? 'border-[#C9A468]/40 bg-[#5E4F45] text-[#f5f0e7] hover:bg-[#4e4139]'
                       : 'border-white/15 bg-white/5 text-white hover:bg-white/10'
                       }`}
                   >
-                    Load More ({displayedImages.length - visibleImageCount} remaining)
+                    Load More ({displayedImages.length - visibleImageCount} hidden)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleImageCount(displayedImages.length)}
+                    className={`rounded-full border px-5 py-2 text-xs font-bold transition cursor-pointer ${isLight
+                      ? 'border-[#C9A468]/40 bg-[#263B32] text-[#f5f0e7] hover:bg-[#1e3028]'
+                      : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      }`}
+                  >
+                    Show All ({displayedImages.length})
                   </button>
                 </div>
               )}
