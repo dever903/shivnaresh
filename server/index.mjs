@@ -715,7 +715,7 @@ const readGenerations = async () => {
   try {
     const db = await getMongoDb();
     if (db) {
-      const items = await db.collection('generations').find({}, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(5000).toArray();
+      const items = await db.collection('generations').find({}, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(25000).toArray();
       if (items && items.length > 0) {
         const cleanItems = items.map((it) => {
           const clean = { ...it };
@@ -738,7 +738,7 @@ const readGenerations = async () => {
 
 const writeGenerations = async (list) => {
   const deduped = deduplicateGenerations(list);
-  const safeList = Array.isArray(deduped) ? deduped.slice(0, 1000) : [];
+  const safeList = Array.isArray(deduped) ? deduped.slice(0, 25000) : [];
   cachedGenerations = { items: safeList, time: Date.now() };
   await writeJson(GENERATIONS_FILE, safeList).catch(() => { });
   try {
@@ -4510,7 +4510,7 @@ app.get('/api/uploads', async (req, res) => {
           .collection('user_uploads')
           .find(uploadQuery, { projection: { dataUrl: 0 } })
           .sort({ createdAt: -1 })
-          .limit(2000)
+          .limit(25000)
           .toArray();
         for (const u of dbUploads) {
           if (u.deleted) continue;
@@ -7189,7 +7189,7 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
           ],
         };
         const query = ownerFilter ? { $and: [baseQuery, ownerFilter] } : baseQuery;
-        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(2000).toArray();
+        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(25000).toArray();
         list = (docs || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
@@ -7282,7 +7282,7 @@ app.get('/api/user/generations/bin', auth.requireUser, async (req, res) => {
       try {
         const deletedFilter = { $or: [{ deleted: true }, { isDeleted: true }] };
         const query = ownerFilter ? { $and: [deletedFilter, ownerFilter] } : deletedFilter;
-        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1, createdAt: -1 }).limit(2000).toArray();
+        const docs = await db.collection('generations').find(query, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1, createdAt: -1 }).limit(25000).toArray();
         list = (docs || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
@@ -7470,7 +7470,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
         console.warn('[generations] direct MongoDB existing-item update warning:', dbErr.message);
       }
       cachedGenerations = { items: null, time: 0 };
-      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => { });
       return res.json(existing);
     }
 
@@ -7515,7 +7515,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
 
     list.unshift(item);
     cachedGenerations = { items: null, time: 0 };
-    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => { });
 
     res.json(item);
   } catch (error) {
@@ -7560,7 +7560,7 @@ const handleUpdateUserGeneration = async (req, res) => {
           );
           if (upRes?.matchedCount || upRes?.upsertedCount) matchedCount = 1;
         }
-        await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+        await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => {});
       } else if (matchedCount === 0) {
         return res.status(403).json({ error: 'forbidden', message: 'You do not have permission to update this item.' });
       }
@@ -7609,7 +7609,7 @@ app.post('/api/user/generations/batch-rename', auth.requireUser, async (req, res
         updatedCount++;
       }
     }
-    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => {});
     cachedGenerations = { items: null, time: 0 };
 
     const finalCount = Math.max(matchedCount, updatedCount);
@@ -7650,7 +7650,7 @@ app.post('/api/user/generations/reorder', auth.requireUser, async (req, res) => 
         item.sortOrder = orderMap.get(matchedId);
       }
     }
-    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => { });
     cachedGenerations = { items: null, time: 0 };
     res.json({ ok: true });
   } catch (error) {
@@ -7711,7 +7711,7 @@ const handleDeleteUserGeneration = async (req, res) => {
 
     if (listGen) {
       Object.assign(listGen, deletePatch);
-      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => {});
     }
 
     if (db) {
@@ -7766,7 +7766,7 @@ app.post('/api/user/generations/:id/restore', auth.requireUser, async (req, res)
       listGen.isDeleted = false;
       delete listGen.deletedAt;
       delete listGen.deletedBy;
-      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => {});
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => {});
     }
     cachedGenerations = { items: null, time: 0 };
 
@@ -7814,7 +7814,7 @@ const handlePermanentDeleteUserGeneration = async (req, res) => {
       isGenerationOwner(g, req.user)
     ));
     if (filtered.length !== list.length) {
-      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => {});
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 25000)).catch(() => {});
     }
     cachedGenerations = { items: null, time: 0 };
 
@@ -7898,7 +7898,7 @@ app.post('/api/user/generations/bin/batch-delete', auth.requireUser, async (req,
     const filtered = list.filter((g) => !(isInBin(g) && matchesId(g) && canDeleteDoc(g)));
     const localDeletedCount = list.length - filtered.length;
     if (localDeletedCount > 0) {
-      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => {});
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 25000)).catch(() => {});
     }
     cachedGenerations = { items: null, time: 0 };
 
@@ -7935,7 +7935,7 @@ app.post('/api/user/generations/batch-delete', auth.requireUser, async (req, res
         localDeletedCount++;
       }
     }
-    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => { });
 
     let dbMatchedCount = 0;
     let dbDeletedCount = 0;
@@ -7994,7 +7994,7 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
       }
     }
     cachedGenerations = { items: null, time: 0 };
-    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 1000)).catch(() => { });
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => { });
 
     let matchedCount = localUpdatedCount;
     if (db) {
@@ -9110,7 +9110,7 @@ app.get('/api/admin/bin', requireAdmin, async (_req, res) => {
     let deletedUploads = [];
     if (db) {
       try {
-        const dbDeleted = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1 }).limit(2000).toArray();
+        const dbDeleted = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }, { projection: { dataUrl: 0 } }).sort({ deletedAt: -1 }).limit(25000).toArray();
         deletedGenerations = (dbDeleted || []).map((it) => {
           const clean = { ...it };
           delete clean._id;
@@ -9266,7 +9266,7 @@ async function deleteBinItemPermanently(db, type, id) {
     const filtered = all.filter((g) => String(g?.id) !== rawId && String(g?.jobId) !== rawId && String(g?._id) !== rawId);
     const localDeleted = all.length - filtered.length;
     if (localDeleted > 0) {
-      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 1000)).catch(() => { });
+      await writeJson(GENERATIONS_FILE, deduplicateGenerations(filtered).slice(0, 25000)).catch(() => { });
     }
     let dbDeleted = 0;
     if (db) {
@@ -9720,7 +9720,7 @@ app.post('/api/admin/bin/empty', requireAdmin, async (_req, res) => {
     const activeGenerations = allGenerations.filter((g) => !g.deleted && !g.isDeleted);
     const deletedGenCount = deletedGenerations.length;
     await Promise.allSettled(deletedGenerations.map((g) => cleanupGenerationMedia(g, db)));
-    await writeJson(GENERATIONS_FILE, deduplicateGenerations(activeGenerations).slice(0, 1000)).catch(() => { });
+    await writeJson(GENERATIONS_FILE, deduplicateGenerations(activeGenerations).slice(0, 25000)).catch(() => { });
     if (db) {
       const dbDeletedGens = await db.collection('generations').find({ $or: [{ deleted: true }, { isDeleted: true }] }, { projection: { dataUrl: 0 } }).limit(200).toArray().catch(() => []);
       await Promise.allSettled(dbDeletedGens.map((g) => cleanupGenerationMedia(g, db)));
@@ -10481,7 +10481,7 @@ app.get('/api/admin/generations', requireAdmin, async (_req, res) => {
         const docs = await db.collection('generations').find({
           deleted: { $ne: true },
           isDeleted: { $ne: true },
-        }, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(2000).toArray();
+        }, { projection: { dataUrl: 0 } }).sort({ createdAt: -1 }).limit(25000).toArray();
         if (docs && docs.length > 0) {
           list = docs.map((it) => {
             const clean = { ...it };
