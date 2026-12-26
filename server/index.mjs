@@ -7413,9 +7413,11 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
         } catch { }
 
         existing = list.find((g) => {
-          if (req.body.isManualUpload && !g.deletedAt && isGenerationOwner(g, req.user)) {
-            if (finalUrl && (g.url === finalUrl || g.remoteUrl === finalUrl)) return true;
-            if (title && g.title && g.title.trim().toLowerCase() === String(title).trim().toLowerCase() && (g.folder || 'generated') === (req.body.folder || 'generated')) return true;
+          // Never reuse a soft-deleted / Recycle Bin record (otherwise GET hides the newly uploaded image forever!)
+          if (g.deleted === true || g.isDeleted === true || g.deletedAt) return false;
+          if (req.body.isManualUpload && isGenerationOwner(g, req.user)) {
+            // Only match exact URL for manual uploads — never collapse distinct images sharing a filename
+            return Boolean(finalUrl && (g.url === finalUrl || g.remoteUrl === finalUrl));
           }
           const gKeys = getGenerationKeys(g);
           for (const k of incomingKeys) {
@@ -7427,8 +7429,11 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
     }
     if (existing) {
       const now = Date.now();
-      // Update in place, do NOT duplicate!
+      // Update in place, do NOT duplicate, and guarantee visibility flags stay cleared!
       if (!existing.id) existing.id = targetId || crypto.randomUUID();
+      existing.deleted = false;
+      existing.isDeleted = false;
+      delete existing.deletedAt;
       existing.url = finalUrl || existing.url;
       existing.highResUrl = finalHighRes || resolvedRemoteUrl || existing.highResUrl || finalUrl;
       existing.remoteUrl = resolvedRemoteUrl || existing.remoteUrl || '';
@@ -7457,7 +7462,7 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
           const { _id, ...docToSave } = existing;
           await db.collection('generations').updateOne(
             { id: existing.id },
-            { $set: docToSave },
+            { $set: docToSave, $unset: { deletedAt: '' } },
             { upsert: true }
           );
         }

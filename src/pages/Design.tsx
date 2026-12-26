@@ -3009,46 +3009,65 @@ function MySetsPanel({
         setMySetsUploadProgress({ current: completed, total: uniqueFiles.length, pct: avgPct });
       };
       const uploadedByIndex: (UserGeneration | undefined)[] = new Array(uniqueFiles.length);
+      let failedCount = 0;
       const processOne = async (file: File, fileIdx: number) => {
-        perFilePct[fileIdx] = 10;
-        reportProgress();
-        const standardized = await prepareAndStandardizeImage(file);
-        perFilePct[fileIdx] = 25;
-        reportProgress();
-        // Fast path: upload directly to Cloudinary using 45-min cached signature + real XHR byte progress
-        const direct = await uploadDirectToCloudinaryWithThumb(standardized.dataUrl, 'uploads/cloth', (p) => {
-          perFilePct[fileIdx] = Math.max(perFilePct[fileIdx], 25 + Math.round(p * 0.6));
+        try {
+          perFilePct[fileIdx] = 10;
           reportProgress();
-        });
-        let finalUrl = direct?.url || '';
-        let thumbUrl = direct?.thumbUrl || '';
-        if (!finalUrl) {
-          const uploaded = await api.upload(standardized.dataUrl, 'cloth', file.name, { skipTempRecord: true, sync: true });
-          finalUrl = uploaded.url && !uploaded.url.startsWith('/uploads/') ? uploaded.url : standardized.dataUrl;
-          thumbUrl = uploaded.thumb && uploaded.thumb !== uploaded.url ? uploaded.thumb : '';
+          const standardized = await prepareAndStandardizeImage(file);
+          perFilePct[fileIdx] = 25;
+          reportProgress();
+          // Fast path: upload directly to Cloudinary using 45-min cached signature + real XHR byte progress
+          const direct = await uploadDirectToCloudinaryWithThumb(standardized.dataUrl, 'uploads/cloth', (p) => {
+            perFilePct[fileIdx] = Math.max(perFilePct[fileIdx], 25 + Math.round(p * 0.6));
+            reportProgress();
+          });
+          let finalUrl = direct?.url || '';
+          let thumbUrl = direct?.thumbUrl || '';
+          if (!finalUrl) {
+            const uploaded = await api.upload(standardized.dataUrl, 'cloth', file.name, { skipTempRecord: true, sync: true });
+            finalUrl = uploaded.url && !uploaded.url.startsWith('/uploads/') ? uploaded.url : standardized.dataUrl;
+            thumbUrl = uploaded.thumb && uploaded.thumb !== uploaded.url ? uploaded.thumb : '';
+          }
+          perFilePct[fileIdx] = 90;
+          reportProgress();
+          const cleanName = file.name.replace(/\.[^/.]+$/, '');
+          const saved = await api.saveUserGeneration({
+            id: crypto.randomUUID(),
+            type: 'image',
+            url: finalUrl,
+            ...(thumbUrl ? { thumbUrl } : {}),
+            title: cleanName,
+            prompt: `Manual Upload · ${file.name}`,
+            resolution: '2k',
+            isManualUpload: true,
+            folder: targetUploadFolder,
+          });
+          if (saved) {
+            const norm = normalizeGen({
+              ...saved,
+              folder: saved.folder || targetUploadFolder,
+              isManualUpload: true,
+              deleted: false,
+              isDeleted: false,
+            });
+            uploadedByIndex[fileIdx] = norm;
+            // Show each uploaded image IMMEDIATELY in My Sets as soon as it finishes
+            onAddGenerations?.([norm]);
+          } else {
+            failedCount++;
+          }
+        } catch (fileErr) {
+          failedCount++;
+          console.warn('[my-sets-upload] Failed for', file.name, fileErr);
+        } finally {
+          completed++;
+          perFilePct[fileIdx] = 100;
+          reportProgress();
         }
-        perFilePct[fileIdx] = 90;
-        reportProgress();
-        const cleanName = file.name.replace(/\.[^/.]+$/, '');
-        const saved = await api.saveUserGeneration({
-          type: 'image',
-          url: finalUrl,
-          ...(thumbUrl ? { thumbUrl } : {}),
-          title: cleanName,
-          prompt: `Manual Upload · ${file.name}`,
-          resolution: '2k',
-          isManualUpload: true,
-          folder: targetUploadFolder,
-        });
-        if (saved) {
-          uploadedByIndex[fileIdx] = saved;
-        }
-        completed++;
-        perFilePct[fileIdx] = 100;
-        reportProgress();
       };
 
-      // Continuous 8-worker pool (no batch barrier leaving workers idle)
+      // Continuous 8-worker pool (1 failed file never cancels or hides the rest!)
       let index = 0;
       const workers = Array(Math.min(8, uniqueFiles.length)).fill(0).map(async () => {
         while (index < uniqueFiles.length) {
@@ -3056,20 +3075,24 @@ function MySetsPanel({
           await processOne(uniqueFiles[i], i);
         }
       });
-      await Promise.all(workers);
+      await Promise.allSettled(workers);
       const uploadedGens = uploadedByIndex.filter((g): g is UserGeneration => Boolean(g));
-      if (uploadedGens.length > 0 && onAddGenerations) {
-        onAddGenerations(uploadedGens);
+      if (uploadedGens.length > 0) {
+        setFilter(targetUploadFolder);
+        setVisibleImageCount((c) => Math.max(c, 120 + uploadedGens.length));
+        const skippedCount = fileArr.length - uniqueFiles.length;
+        setFolderActionNotice(
+          `✓ Uploaded ${uploadedGens.length}/${uniqueFiles.length} image${uploadedGens.length > 1 ? 's' : ''} to ${folderLabel(targetUploadFolder)}${skippedCount > 0 ? ` (${skippedCount} already in ${folderLabel(targetUploadFolder)})` : ''}${failedCount > 0 ? ` · ${failedCount} failed` : ''}`
+        );
       } else {
         refreshGenerations();
+        setError(
+          failedCount > 0
+            ? `Could not upload ${failedCount} image${failedCount > 1 ? 's' : ''} — please check connection and retry.`
+            : 'No images were uploaded.'
+        );
       }
-      setFilter(targetUploadFolder);
-      setVisibleImageCount((c) => Math.max(c, 120 + uploadedGens.length));
-      const skippedCount = fileArr.length - uniqueFiles.length;
-      setFolderActionNotice(
-        `✓ Uploaded ${uploadedGens.length} image${uploadedGens.length > 1 ? 's' : ''} to ${folderLabel(targetUploadFolder)}${skippedCount > 0 ? ` (${skippedCount} already in ${folderLabel(targetUploadFolder)})` : ''}`
-      );
-      setTimeout(() => setFolderActionNotice(''), 4000);
+      setTimeout(() => setFolderActionNotice(''), 5000);
     } catch (err: any) {
       setError(err?.message || 'Failed to upload images to My Sets');
     } finally {
@@ -3641,6 +3664,7 @@ function MySetsPanel({
           <button
             type="button"
             onClick={() => {
+              setBrokenImgIds({});
               refreshSets();
               refreshGenerations();
               if (filter === 'bin') void loadBinGenerations();
