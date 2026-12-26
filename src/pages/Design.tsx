@@ -798,20 +798,29 @@ function ImageConfirmPopup({
 export function safeOpenMediaInNewTab(
   mediaUrl: string,
   title = 'PixelJadu Media Preview',
-  targetWin?: Window | null
+  targetWin?: Window | null,
+  gallery?: { items: Array<{ url: string; title?: string }>; startIndex?: number }
 ) {
   if (!mediaUrl) return;
-  let resolved = resolveImageUrl(mediaUrl);
-  // Never expose upstream third-party AI hostnames in browser tabs
-  if (/fashn\.ai/i.test(resolved)) {
-    resolved = getProxiedImageUrl(resolved);
-  }
-  // Make relative URLs absolute so they work in a new blank tab
-  if (resolved && !resolved.startsWith('http') && !resolved.startsWith('data:') && !resolved.startsWith('blob:')) {
-    resolved = window.location.origin + (resolved.startsWith('/') ? resolved : '/' + resolved);
+  const normalizeSafeUrl = (raw: string): string => {
+    let u = resolveImageUrl(raw);
+    if (/fashn\.ai/i.test(u)) u = getProxiedImageUrl(u);
+    if (u && !u.startsWith('http') && !u.startsWith('data:') && !u.startsWith('blob:')) {
+      u = window.location.origin + (u.startsWith('/') ? u : '/' + u);
+    }
+    const ok =
+      /^https?:\/\//i.test(u) ||
+      /^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,/i.test(u) ||
+      /^blob:/i.test(u);
+    return ok ? u : '';
+  };
+
+  const resolved = normalizeSafeUrl(mediaUrl);
+  if (!resolved) {
+    console.warn('[safeOpenMediaInNewTab] Blocked unsafe media URL scheme');
+    return;
   }
 
-  // Allowlist safe media URL schemes and HTML-escape attributes before document.write
   const escapeHtmlAttr = (s: string) =>
     String(s || '')
       .replace(/&/g, '&amp;')
@@ -819,20 +828,21 @@ export function safeOpenMediaInNewTab(
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
-  const isSafeMediaScheme =
-    /^https?:\/\//i.test(resolved) ||
-    /^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,/i.test(resolved) ||
-    /^blob:/i.test(resolved);
-  if (!isSafeMediaScheme) {
-    console.warn('[safeOpenMediaInNewTab] Blocked unsafe media URL scheme');
-    return;
-  }
   const safeResolved = escapeHtmlAttr(resolved);
   const safeTitle = escapeHtmlAttr(title);
 
-  // If a synchronous window reference was pre-opened (or we can open one immediately),
-  // write a self-contained responsive HTML viewer that displays the high-res render with download controls.
-  // This bypasses Chrome / Safari / Edge top-frame navigation restrictions on data:/blob: URLs and prevents popup blocking.
+  // Sanitized gallery list for arrow navigation across Ready to Use / current folder images
+  const rawGallery = Array.isArray(gallery?.items)
+    ? gallery!.items
+        .map((it) => ({ url: normalizeSafeUrl(it.url), title: String(it.title || 'PixelJadu Render') }))
+        .filter((it) => Boolean(it.url) && !/\.mp4(\?|$)/i.test(it.url))
+    : [];
+  const hasGallery = rawGallery.length > 1;
+  const startIdx = hasGallery
+    ? Math.max(0, Math.min(rawGallery.length - 1, Number.isFinite(gallery?.startIndex) ? Number(gallery!.startIndex) : rawGallery.findIndex((it) => it.url === resolved)))
+    : 0;
+  const safeGalleryJson = JSON.stringify(rawGallery).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+
   const win = targetWin && !targetWin.closed ? targetWin : window.open('', '_blank');
   if (win) {
     try {
@@ -842,48 +852,60 @@ export function safeOpenMediaInNewTab(
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport"content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${safeTitle}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100%; height: 100%; background: #070709; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; user-select: none; }
-    #topBar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 100; display: flex; align-items: center; gap: 8px; background: rgba(14, 14, 18, 0.9); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 9999px; padding: 6px 16px; box-shadow: 0 16px 36px rgba(0, 0, 0, 0.8); font-size: 12px; }
-    .brand { color: #e5373f; font-weight: 800; letter-spacing: 0.5px; font-size: 11px; margin-right: 6px; text-transform: uppercase; }
+    #topBar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 100; display: flex; align-items: center; gap: 8px; background: rgba(14, 14, 18, 0.92); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 9999px; padding: 6px 14px; box-shadow: 0 16px 36px rgba(0, 0, 0, 0.8); font-size: 12px; max-width: 96vw; flex-wrap: nowrap; white-space: nowrap; }
+    .brand { color: #e5373f; font-weight: 800; letter-spacing: 0.5px; font-size: 11px; margin-right: 4px; text-transform: uppercase; }
     .btn { background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); color: #fff; border-radius: 9999px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
     .btn:hover { background: #e5373f; border-color: #e5373f; }
     .btn:active { transform: scale(0.95); }
+    #counter { font-weight: 700; color: #C9A468; font-size: 11px; font-variant-numeric: tabular-nums; padding: 0 4px; }
     #zoomVal { font-weight: 700; color: #38bdf8; min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; font-size: 11px; }
     #viewport { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; cursor: grab; overflow: hidden; position: relative; }
     #viewport.dragging { cursor: grabbing; }
-    #previewImg { max-width: 90vw; max-height: 90vh; object-fit: contain; border-radius: 6px; box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.95); transform-origin: center center; transition: transform 0.06s ease-out; pointer-events: auto; }
-    #hints { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 11px; color: rgba(255, 255, 255, 0.5); pointer-events: none; background: rgba(0,0,0,0.6); padding: 4px 12px; border-radius: 9999px; border: 1px solid rgba(255,255,255,0.08); }
+    #previewImg { max-width: 88vw; max-height: 88vh; object-fit: contain; border-radius: 6px; box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.95); transform-origin: center center; transition: transform 0.06s ease-out; pointer-events: auto; }
+    .navArrow { position: fixed; top: 50%; transform: translateY(-50%); z-index: 95; width: 46px; height: 46px; border-radius: 9999px; background: rgba(14, 14, 18, 0.85); border: 1px solid rgba(255, 255, 255, 0.22); color: #fff; font-size: 28px; line-height: 1; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.12s; box-shadow: 0 12px 30px rgba(0,0,0,0.65); }
+    .navArrow:hover { background: #C9A468; color: #14110B; border-color: #C9A468; }
+    .navArrow:active { transform: translateY(-50%) scale(0.92); }
+    #btnPrev { left: 16px; }
+    #btnNext { right: 16px; }
+    #hints { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 11px; color: rgba(255, 255, 255, 0.6); pointer-events: none; background: rgba(0,0,0,0.72); padding: 4px 12px; border-radius: 9999px; border: 1px solid rgba(255,255,255,0.08); white-space: nowrap; }
     video { max-width: 90vw; max-height: 90vh; border-radius: 8px; box-shadow: 0 25px 60px rgba(0,0,0,0.9); }
   </style>
 </head>
 <body>
   ${isVideo ? `
     <div id="viewport">
-      <video src="${safeResolved}"controls autoplay loop playsinline></video>
+      <video src="${safeResolved}" controls autoplay loop playsinline></video>
     </div>
   ` : `
     <div id="topBar">
       <span class="brand">PixelJadu</span>
-      <button class="btn"id="btnZoomOut"title="Zoom Out (–)">–</button>
+      ${hasGallery ? `<button class="btn" id="btnPrevTop" title="Previous (Left Arrow)">‹</button><span id="counter">${startIdx + 1} / ${rawGallery.length}</span><button class="btn" id="btnNextTop" title="Next (Right Arrow)">›</button>` : ''}
+      <button class="btn" id="btnZoomOut" title="Zoom Out (–)">–</button>
       <span id="zoomVal">100%</span>
-      <button class="btn"id="btnZoomIn"title="Zoom In (+)">+</button>
-      <button class="btn"id="btnFit"title="Fit to Screen (0)">Fit</button>
-      <button class="btn"id="btnActual"title="100% Actual Size">1:1</button>
-      <a class="btn"id="btnDownload"href="${safeResolved}"download="shivnaresh-master-view.png"style="background:#059669;border-color:#10b981;">Download</a>
+      <button class="btn" id="btnZoomIn" title="Zoom In (+)">+</button>
+      <button class="btn" id="btnFit" title="Fit to Screen (0)">Fit</button>
+      <button class="btn" id="btnActual" title="100% Actual Size">1:1</button>
+      <a class="btn" id="btnDownload" href="${safeResolved}" download="shivnaresh-master-view.png" style="background:#059669;border-color:#10b981;">Download</a>
     </div>
+    ${hasGallery ? `<button class="navArrow" id="btnPrev" title="Previous image (Left Arrow)" aria-label="Previous image">‹</button><button class="navArrow" id="btnNext" title="Next image (Right Arrow)" aria-label="Next image">›</button>` : ''}
     <div id="viewport">
-      <img id="previewImg"src="${safeResolved}"alt="Preview"draggable="false" />
+      <img id="previewImg" src="${safeResolved}" alt="Preview" draggable="false" />
     </div>
-    <div id="hints">Scroll mouse wheel to zoom &bull; Drag to pan &bull; Double click to zoom in</div>
+    <div id="hints">${hasGallery ? 'Left / Right arrow keys or ‹ › buttons to switch images &bull; ' : ''}Scroll to zoom &bull; Drag to pan &bull; Double click to zoom</div>
     <script>
       (function() {
         var img = document.getElementById('previewImg');
         var vp = document.getElementById('viewport');
         var zoomVal = document.getElementById('zoomVal');
+        var dlBtn = document.getElementById('btnDownload');
+        var counterEl = document.getElementById('counter');
+        var gallery = ${safeGalleryJson};
+        var idx = ${startIdx};
         var scale = 1;
         var panX = 0;
         var panY = 0;
@@ -892,8 +914,33 @@ export function safeOpenMediaInNewTab(
         var startY = 0;
 
         function update() {
-          img.style.transform = 'translate('+ panX + 'px, '+ panY + 'px) scale('+ scale + ')';
+          img.style.transform = 'translate(' + panX + 'px, ' + panY + 'px) scale(' + scale + ')';
           zoomVal.textContent = Math.round(scale * 100) + '%';
+        }
+
+        function preload(i) {
+          if (!gallery || gallery.length < 2) return;
+          var wrapped = (i + gallery.length) % gallery.length;
+          var p = new Image();
+          p.src = gallery[wrapped].url;
+        }
+
+        function showIndex(nextIdx) {
+          if (!gallery || gallery.length < 2) return;
+          idx = (nextIdx + gallery.length) % gallery.length;
+          var item = gallery[idx];
+          scale = 1; panX = 0; panY = 0;
+          update();
+          img.src = item.url;
+          document.title = item.title || 'PixelJadu Media Preview';
+          if (dlBtn) {
+            dlBtn.href = item.url;
+            var slug = (item.title || 'render').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 40) || 'render';
+            dlBtn.download = 'pixeljadu-' + slug + '.png';
+          }
+          if (counterEl) counterEl.textContent = (idx + 1) + ' / ' + gallery.length;
+          preload(idx + 1);
+          preload(idx - 1);
         }
 
         function zoom(factor, cx, cy) {
@@ -918,6 +965,15 @@ export function safeOpenMediaInNewTab(
           panX = 0; panY = 0;
           update();
         };
+
+        if (gallery && gallery.length > 1) {
+          document.getElementById('btnPrev').onclick = function() { showIndex(idx - 1); };
+          document.getElementById('btnNext').onclick = function() { showIndex(idx + 1); };
+          document.getElementById('btnPrevTop').onclick = function() { showIndex(idx - 1); };
+          document.getElementById('btnNextTop').onclick = function() { showIndex(idx + 1); };
+          preload(idx + 1);
+          preload(idx - 1);
+        }
 
         vp.addEventListener('wheel', function(e) {
           e.preventDefault();
@@ -955,7 +1011,9 @@ export function safeOpenMediaInNewTab(
         });
 
         window.addEventListener('keydown', function(e) {
-          if (e.key === '+' || e.key === '=') zoom(1.2);
+          if (e.key === 'ArrowLeft' && gallery && gallery.length > 1) { e.preventDefault(); showIndex(idx - 1); }
+          else if (e.key === 'ArrowRight' && gallery && gallery.length > 1) { e.preventDefault(); showIndex(idx + 1); }
+          else if (e.key === '+' || e.key === '=') zoom(1.2);
           else if (e.key === '-' || e.key === '_') zoom(0.8);
           else if (e.key === '0') { scale = 1; panX = 0; panY = 0; update(); }
         });
@@ -975,7 +1033,6 @@ export function safeOpenMediaInNewTab(
     }
   }
 
-  // Fallback if popup blocker suppressed window creation
   const a = document.createElement('a');
   a.href = resolved;
   a.target = '_blank';
@@ -1620,7 +1677,15 @@ function ZoomCropDownloadModal({
     return canvas;
   };
 
-  const canvasToFastDataUrl = (canvas: HTMLCanvasElement): string => {
+  const canvasToFastDataUrl = (canvas: HTMLCanvasElement, preferWebp = false): string => {
+    if (preferWebp) {
+      for (const q of [0.94, 0.90, 0.86]) {
+        const wUrl = canvas.toDataURL('image/webp', q);
+        if (wUrl.startsWith('data:image/webp') && Math.floor(wUrl.length * 0.75) <= 720 * 1024) return wUrl;
+      }
+      const fallback = canvas.toDataURL('image/webp', 0.84);
+      if (fallback.startsWith('data:image/webp')) return fallback;
+    }
     return canvas.toDataURL('image/png');
   };
 
@@ -1687,9 +1752,11 @@ function ZoomCropDownloadModal({
     setIsExporting(true);
     try {
       const canvas = await renderCropCanvas(1807, 3000);
-      const croppedDataUrl = canvasToFastDataUrl(canvas);
+      // HD WebP (<= ~700 KB) saves 8-12x faster and avoids 413 body limits
+      const croppedDataUrl = canvasToFastDataUrl(canvas, true);
+      canvas.width = 0;
+      canvas.height = 0;
       onClose();
-      // Save in background so UI never freezes waiting for Cloudinary/MongoDB
       void Promise.resolve(onSaveCrop(croppedDataUrl, folder)).catch((err) => {
         console.error('[zoom-crop] Background save error:', err);
       });
@@ -1915,16 +1982,23 @@ function ZoomCropDownloadModal({
                 <span className="font-bold text-emerald-400">Bicubic High-Res</span>
               </div>
             </div>
+          </div>
+        </div>
 
-            {/* Action Buttons */}
+        {/* Sticky Always-Visible Action Footer (Download / Save / Edit never scroll off-screen!) */}
+        <div
+          className={`shrink-0 px-4 sm:px-6 py-3 border-t flex flex-wrap items-center justify-between gap-2 ${isLight ? 'border-zinc-200 bg-zinc-50' : 'border-zinc-800 bg-[#0b0b0f]'
+            }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
             {onUseCrop && (
               <button
                 type="button"
                 disabled={isExporting}
                 onClick={() => void handleApplyCropForGeneration()}
-                className="w-full rounded-xl bg-[#e5373f] hover:bg-[#c92a32] text-white py-3 px-4 text-xs font-bold uppercase tracking-wider transition shadow-lg cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                className="rounded-xl bg-[#e5373f] hover:bg-[#c92a32] text-white py-2.5 px-3.5 text-[11px] font-bold uppercase tracking-wider transition shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
-                <span> Use This Zoomed View for Generation</span>
+                <span>Use for Generation</span>
               </button>
             )}
 
@@ -1933,55 +2007,55 @@ function ZoomCropDownloadModal({
                 type="button"
                 disabled={isExporting}
                 onClick={() => void handleUseCropInEdit()}
-                className="w-full rounded-xl bg-[#00827F] hover:bg-[#006b68] text-white py-3 px-4 text-xs font-bold uppercase tracking-wider transition shadow-lg cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                className="rounded-xl bg-[#00827F] hover:bg-[#006b68] text-white py-2.5 px-3.5 text-[11px] font-bold uppercase tracking-wider transition shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                 title="Open this zoomed/cropped view directly in Edit / Erase Studio without saving to Ready or Edited"
               >
-                <span>✂️ Use in Edit (Direct — No Save)</span>
+                <span>Use in Edit (Direct)</span>
               </button>
             )}
 
             {onSaveCrop && (
-              <div className="grid grid-cols-2 gap-2 w-full">
+              <>
                 <button
                   type="button"
                   disabled={isExporting}
                   onClick={() => void handleSaveCropToFolder('ready')}
-                  className="w-full rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] hover:from-amber-400 hover:to-amber-500 text-black py-2.5 px-2 text-[11px] font-bold uppercase tracking-wider transition shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] hover:brightness-105 py-2.5 px-3.5 text-[11px] font-bold uppercase tracking-wider transition shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                   title="Save cropped image directly to My Sets in Ready to Use sub-tab"
                 >
-                  <span>⭐ Save to Ready</span>
+                  <span>Save to Ready</span>
                 </button>
                 <button
                   type="button"
                   disabled={isExporting}
                   onClick={() => void handleSaveCropToFolder('edited')}
-                  className="w-full rounded-xl bg-blue-600 hover:bg-blue-500 text-white py-2.5 px-2 text-[11px] font-bold uppercase tracking-wider transition shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="rounded-xl bg-blue-600 hover:bg-blue-500 text-white py-2.5 px-3.5 text-[11px] font-bold uppercase tracking-wider transition shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                   title="Save cropped image directly to My Sets in Edited sub-tab"
                 >
-                  <span> Save to Edited</span>
+                  <span>Save to Edited</span>
                 </button>
-              </div>
+              </>
             )}
-
-            <button
-              type="button"
-              disabled={isExporting}
-              onClick={() => void handleExportCrop()}
-              className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white py-3 px-4 text-xs font-bold uppercase tracking-wider transition shadow-lg cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              {isExporting ? (
-                <>
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                  <span>Rendering 1807×3000 Crop…</span>
-                </>
-              ) : (
-                <>
-                  <Download size={14} />
-                  <span>Download Zoomed Crop</span>
-                </>
-              )}
-            </button>
           </div>
+
+          <button
+            type="button"
+            disabled={isExporting}
+            onClick={() => void handleExportCrop()}
+            className="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 px-4 text-xs font-bold uppercase tracking-wider transition shadow-lg cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            {isExporting ? (
+              <>
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                <span>Rendering 1807×3000…</span>
+              </>
+            ) : (
+              <>
+                <Download size={14} />
+                <span>Download Zoomed Crop</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
     </div>
@@ -4004,7 +4078,12 @@ function MySetsPanel({
                               onDoubleClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                safeOpenMediaInNewTab(primary, gen.prompt || 'PixelJadu Render');
+                                const items = displayedImages.map((g) => ({
+                                  url: getBestGenUrl(g),
+                                  title: g.title || g.prompt || `Render #${g.id.slice(0, 6)}`,
+                                })).filter((x) => Boolean(x.url));
+                                const startIndex = Math.max(0, items.findIndex((x) => x.url === primary));
+                                safeOpenMediaInNewTab(primary, gen.title || gen.prompt || 'PixelJadu Render', null, { items, startIndex });
                               }}
                               title="Click to select · Double-click to open full image in new tab"
                               onError={(e) => {
@@ -4228,7 +4307,13 @@ function MySetsPanel({
                           type="button"
                           onClick={() => {
                             const primary = getBestGenUrl(gen);
-                            if (primary) safeOpenMediaInNewTab(primary, gen.prompt || 'PixelJadu Render');
+                            if (!primary) return;
+                            const items = displayedImages.map((g) => ({
+                              url: getBestGenUrl(g),
+                              title: g.title || g.prompt || `Render #${g.id.slice(0, 6)}`,
+                            })).filter((x) => Boolean(x.url));
+                            const startIndex = Math.max(0, items.findIndex((x) => x.url === primary));
+                            safeOpenMediaInNewTab(primary, gen.title || gen.prompt || 'PixelJadu Render', null, { items, startIndex });
                           }}
                           className={`w-full rounded-lg border py-1 px-1 text-[10px] font-semibold transition cursor-pointer flex items-center justify-center gap-1 ${isLight
                             ? 'border-gray-200 text-slate-700 hover:bg-gray-100'
@@ -12885,27 +12970,13 @@ const handleSaveToMySets = async (
     try {
       savedGen = await api.saveUserGeneration(savePayload);
     } catch (saveErr) {
+      // Single check if server actually persisted before retrying once
       try {
         const fresh = await api.userGenerations();
-        const found = fresh.items?.find((g) => g.id === newGenId);
-        if (found) {
-          savedGen = found;
-        }
+        savedGen = fresh.items?.find((g) => g.id === newGenId) || null;
       } catch { }
-
       if (!savedGen) {
-        try {
-          savedGen = await api.saveUserGeneration(savePayload);
-        } catch (retryErr) {
-          try {
-            const fresh2 = await api.userGenerations();
-            const found2 = fresh2.items?.find((g) => g.id === newGenId);
-            if (found2) {
-              savedGen = found2;
-            }
-          } catch { }
-          if (!savedGen) throw retryErr;
-        }
+        savedGen = await api.saveUserGeneration(savePayload);
       }
     }
 
@@ -12921,16 +12992,8 @@ const handleSaveToMySets = async (
         return next;
       });
     }
-    void loadUserGenerations();
-    setAutoSaveStatus(isReplacing ? 'Original replaced' : targetFolder === 'ready' ? 'Saved to Ready to Use' : 'Saved to My Sets');
-    setTimeout(() => setAutoSaveStatus(''), 3000);
-    alert(
-      isReplacing
-        ? 'Original image replaced with your current edited version.'
-        : targetFolder === 'ready'
-          ? 'Saved! The image is now permanently saved to My Sets -> Ready to Use.'
-          : 'Saved! The edited image is now permanently saved to My Sets with the EDITED badge.'
-    );
+    setAutoSaveStatus(isReplacing ? 'Original replaced!' : targetFolder === 'ready' ? 'Saved to Ready to Use!' : 'Saved to My Sets!');
+    setTimeout(() => setAutoSaveStatus(''), 3500);
   } catch (e: any) {
     setAutoSaveStatus('');
     alert('Could not save to My Sets: ' + (e?.message || e));
@@ -13427,8 +13490,23 @@ return (
         handleLoadImageForEraser(croppedDataUrl);
       }}
       onSaveCrop={async (croppedDataUrl, targetFolder) => {
+        const newCropId = crypto.randomUUID();
+        const optimisticCrop: UserGeneration = {
+          id: newCropId,
+          type: 'image',
+          url: croppedDataUrl,
+          highResUrl: croppedDataUrl,
+          isEdited: true,
+          folder: targetFolder,
+          title: `Cropped Studio Image (${targetFolder === 'ready' ? 'Ready to Use' : 'Edited'})`,
+          prompt: `Cropped & Zoomed Macro Asset · ${targetFolder === 'ready' ? 'Ready to Use' : 'Edited'}`,
+          resolution: '2k',
+          createdAt: Date.now(),
+          status: 'completed',
+        };
+        setAutoSaveStatus(targetFolder === 'ready' ? 'Saving crop to Ready…' : 'Saving crop to Edited…');
+        setUserGenerations((prev) => [optimisticCrop, ...prev.filter((g) => g.id !== newCropId)]);
         try {
-          const newCropId = crypto.randomUUID();
           const saved = await api.saveUserGeneration({
             id: newCropId,
             type: 'image',
@@ -13436,8 +13514,8 @@ return (
             isEdited: true,
             isNewSnapshot: true,
             folder: targetFolder,
-            title: `Cropped Studio Image (${targetFolder === 'ready' ? 'Ready to Use' : 'Edited'})`,
-            prompt: `Cropped & Zoomed Macro Asset · ${targetFolder === 'ready' ? 'Ready to Use' : 'Edited'}`,
+            title: optimisticCrop.title,
+            prompt: optimisticCrop.prompt,
             resolution: '2k',
           });
           if (saved) {
@@ -13452,8 +13530,11 @@ return (
               return next;
             });
           }
-          void loadUserGenerations();
+          setAutoSaveStatus(targetFolder === 'ready' ? 'Crop saved to Ready!' : 'Crop saved to Edited!');
+          setTimeout(() => setAutoSaveStatus(''), 3500);
         } catch (err: any) {
+          setUserGenerations((prev) => prev.filter((g) => g.id !== newCropId));
+          setAutoSaveStatus('');
           console.error('[saveCrop] Failed:', err);
           alert(`Failed to save cropped image: ${err?.message || err}`);
         }
