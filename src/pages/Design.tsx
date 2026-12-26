@@ -2888,6 +2888,14 @@ function MySetsPanel({
   }, [mySetsUploadProgress, onUploadProgressChange]);
   const [batchMovingFolder, setBatchMovingFolder] = useState<string>('');
   const [folderActionNotice, setFolderActionNotice] = useState<string>('');
+  const [matchedGenIds, setMatchedGenIds] = useState<string[]>([]);
+  const [duplicateUploadBanner, setDuplicateUploadBanner] = useState<{
+    folderLabel: string;
+    names: string[];
+    files: File[];
+    count: number;
+  } | null>(null);
+  const gridTopRef = useRef<HTMLDivElement>(null);
   const [editingGenId, setEditingGenId] = useState<string>('');
   const [editTitleText, setEditTitleText] = useState<string>('');
   const [showBatchRenameModal, setShowBatchRenameModal] = useState<boolean>(false);
@@ -2935,66 +2943,102 @@ function MySetsPanel({
     }
   }
 
-  const uploadFilesToMySets = async (fileArr: File[]) => {
+  const uploadFilesToMySets = async (fileArr: File[], forceUpload = false) => {
     if (!fileArr || fileArr.length === 0) return;
 
+    const allowedFolders = (['ready', 'edited', 'generated'] as const).filter(isTabAllowed);
     const targetUploadFolder: 'ready' | 'edited' | 'generated' =
-      filter === 'ready' || filter === 'edited' ? filter : 'generated';
+      filter === 'ready' || filter === 'edited' || filter === 'generated'
+        ? (isTabAllowed(filter) ? filter : (allowedFolders[0] || 'ready'))
+        : (isTabAllowed('generated') ? 'generated' : (allowedFolders[0] || 'ready'));
     const folderLabel = (f: string) =>
-      f === 'ready' ? 'Ready to Use' : f === 'edited' ? 'Edited' : 'Generated';
+      f === 'ready' ? 'Ready to Use' : f === 'edited' ? 'Edited' : f === 'all' ? 'All Archive' : 'Generated';
 
-    // Only treat an image as existing if it is genuinely visible (not deleted, has valid URL, not broken)
+    // Only treat an image as existing if it is genuinely visible (not deleted, has valid URL)
     const visibleExisting = generations.filter(
       (g) =>
         g.type !== 'video' &&
         !(g as any).deletedAt &&
         !g.deleted &&
         !(g as any).isDeleted &&
-        Boolean(getBestGenUrl(g)) &&
-        !brokenImgIds[g.id]
+        Boolean(getBestGenUrl(g))
     );
-    const existingByNameInFolder = new Map<string, UserGeneration>();
-    const existingByNameAny = new Map<string, UserGeneration>();
+    const existingByNameInFolder = new Map<string, UserGeneration[]>();
+    const existingByNameAny = new Map<string, UserGeneration[]>();
     for (const g of visibleExisting) {
       const key = String(g.title || '').trim().toLowerCase();
       if (!key) continue;
-      if (!existingByNameAny.has(key)) existingByNameAny.set(key, g);
-      if (getGenFolder(g) === targetUploadFolder && !existingByNameInFolder.has(key)) {
-        existingByNameInFolder.set(key, g);
+      const anyList = existingByNameAny.get(key) || [];
+      anyList.push(g);
+      existingByNameAny.set(key, anyList);
+      if (getGenFolder(g) === targetUploadFolder) {
+        const folderList = existingByNameInFolder.get(key) || [];
+        folderList.push(g);
+        existingByNameInFolder.set(key, folderList);
       }
     }
 
-    // Deduplicate identical files inside the same batch AND skip only truly visible duplicates in the SAME target folder
+    // Deduplicate identical files inside the same batch; skip filename matches only unless user clicked "Upload Anyway"
     const seenBatch = new Set<string>();
-    let firstExistingMatch: UserGeneration | null = null;
+    const matchedItems: UserGeneration[] = [];
+    const matchedNames: string[] = [];
+    const seenMatchedIds = new Set<string>();
     const uniqueFiles = fileArr.filter((f) => {
       const batchKey = `${f.name.toLowerCase()}::${f.size}`;
       const clean = f.name.replace(/\.[^/.]+$/, '').trim().toLowerCase();
       if (seenBatch.has(batchKey)) return false;
-      const inSameFolder = existingByNameInFolder.get(clean);
-      if (inSameFolder) {
-        if (!firstExistingMatch) firstExistingMatch = inSameFolder;
-        return false;
-      }
-      // Remember across folders only to help show a helpful hint if skipped
-      if (!firstExistingMatch && existingByNameAny.has(clean)) {
-        firstExistingMatch = existingByNameAny.get(clean) || null;
+      if (!forceUpload) {
+        const inSameFolder = existingByNameInFolder.get(clean);
+        if (inSameFolder && inSameFolder.length > 0) {
+          matchedNames.push(f.name);
+          for (const item of inSameFolder) {
+            if (!seenMatchedIds.has(item.id)) {
+              seenMatchedIds.add(item.id);
+              matchedItems.push(item);
+            }
+          }
+          return false;
+        }
       }
       seenBatch.add(batchKey);
       return true;
     });
 
     if (uniqueFiles.length === 0) {
-      const match = firstExistingMatch as UserGeneration | null;
-      const matchFolder = match ? getGenFolder(match) : targetUploadFolder;
-      setFilter(matchFolder);
-      setVisibleImageCount((c) => Math.max(c, 500));
+      const firstMatch = matchedItems[0] || null;
+      const rawFolder = firstMatch ? getGenFolder(firstMatch) : targetUploadFolder;
+      // Never get bounced away if Admin disabled the matching sub-tab — fall back to 'all' (always allowed)
+      const destTab: 'ready' | 'edited' | 'generated' | 'all' = isTabAllowed(rawFolder) ? rawFolder : 'all';
+      const ids = matchedItems.map((m) => m.id);
+      if (ids.length > 0) {
+        setBrokenImgIds((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          for (const id of ids) {
+            if (next[id]) { delete next[id]; changed = true; }
+          }
+          return changed ? next : prev;
+        });
+      }
+      setMatchedGenIds(ids);
+      setFilter(destTab);
+      setVisibleImageCount((c) => Math.max(c, generations.length + 120));
+      setDuplicateUploadBanner({
+        folderLabel: folderLabel(destTab),
+        names: Array.from(new Set(matchedNames)).slice(0, 5),
+        files: fileArr,
+        count: fileArr.length,
+      });
       setFolderActionNotice(
-        `Already exists in ${folderLabel(matchFolder)} — showing it now (nothing hidden).`
+        `Found ${ids.length || fileArr.length} matching image${(ids.length || fileArr.length) > 1 ? 's' : ''} in ${folderLabel(destTab)} — pinned at top.`
       );
       setTimeout(() => setFolderActionNotice(''), 5000);
+      setTimeout(() => gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
       return;
     }
+
+    setDuplicateUploadBanner(null);
+    setMatchedGenIds([]);
 
     setMySetsUploading(true);
     setMySetsUploadProgress({ current: 0, total: uniqueFiles.length, pct: 2 });
@@ -3078,11 +3122,12 @@ function MySetsPanel({
       await Promise.allSettled(workers);
       const uploadedGens = uploadedByIndex.filter((g): g is UserGeneration => Boolean(g));
       if (uploadedGens.length > 0) {
-        setFilter(targetUploadFolder);
-        setVisibleImageCount((c) => Math.max(c, 120 + uploadedGens.length));
+        const destTab: 'ready' | 'edited' | 'generated' | 'all' = isTabAllowed(targetUploadFolder) ? targetUploadFolder : 'all';
+        setFilter(destTab);
+        setVisibleImageCount((c) => Math.max(c, generations.length + uploadedGens.length + 120));
         const skippedCount = fileArr.length - uniqueFiles.length;
         setFolderActionNotice(
-          `✓ Uploaded ${uploadedGens.length}/${uniqueFiles.length} image${uploadedGens.length > 1 ? 's' : ''} to ${folderLabel(targetUploadFolder)}${skippedCount > 0 ? ` (${skippedCount} already in ${folderLabel(targetUploadFolder)})` : ''}${failedCount > 0 ? ` · ${failedCount} failed` : ''}`
+          `✓ Uploaded ${uploadedGens.length}/${uniqueFiles.length} image${uploadedGens.length > 1 ? 's' : ''} to ${folderLabel(destTab)}${skippedCount > 0 ? ` (${skippedCount} already in ${folderLabel(destTab)})` : ''}${failedCount > 0 ? ` · ${failedCount} failed` : ''}`
         );
       } else {
         refreshGenerations();
@@ -3380,6 +3425,7 @@ function MySetsPanel({
   const customOrderMap = new Map<string, number>();
   customGenOrder.forEach((id, idx) => customOrderMap.set(id, idx));
 
+  const matchedIdSet = new Set(matchedGenIds);
   const displayedImages = (
     filter === 'ready'
       ? readyGenerations
@@ -3389,6 +3435,9 @@ function MySetsPanel({
           ? generatedGenerations
           : imageGenerations
   ).slice().sort((a, b) => {
+    const aPin = matchedIdSet.has(a.id) ? 0 : 1;
+    const bPin = matchedIdSet.has(b.id) ? 0 : 1;
+    if (aPin !== bPin) return aPin - bPin;
     const aOrder = a.sortOrder ?? customOrderMap.get(a.id) ?? -getLatestItemTimestamp(a as any);
     const bOrder = b.sortOrder ?? customOrderMap.get(b.id) ?? -getLatestItemTimestamp(b as any);
     if (aOrder !== bOrder) return aOrder - bOrder;
@@ -3714,6 +3763,9 @@ function MySetsPanel({
           { id: 'ready', label: `1. Ready to Use (${readyGenerations.length})` },
           { id: 'generated', label: `2. Generated (${generatedGenerations.length})` },
           { id: 'edited', label: `3. Edited (${editedGenerations.length})` },
+          ...(filter === 'all' || !isTabAllowed('ready') || !isTabAllowed('generated') || !isTabAllowed('edited')
+            ? ([{ id: 'all', label: `All (${imageGenerations.length})` }] as const)
+            : []),
           { id: 'sets', label: `Saved Sets (${uploadSets.length})` },
           { id: 'tempUploads', label: `Temporary Uploads (${uploads.length})` },
           { id: 'bin', label: binGenerations.length > 0 ? `Recycle Bin (${binGenerations.length})` : 'Recycle Bin' },
@@ -3727,6 +3779,8 @@ function MySetsPanel({
                 setFilter(tab.id);
                 setSelectedGenIds([]);
                 setSelectedUploadIds([]);
+                setMatchedGenIds([]);
+                setDuplicateUploadBanner(null);
                 setVisibleImageCount(120);
               }}
               className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors ${filter === tab.id
@@ -3831,7 +3885,49 @@ function MySetsPanel({
         </div>
       )}
 
+      {/* Duplicate Filename Banner with Pin + Force Upload */}
+      {duplicateUploadBanner && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs">
+          <div className="min-w-0">
+            <p className="font-bold text-emerald-300">
+              {duplicateUploadBanner.count} file{duplicateUploadBanner.count > 1 ? 's' : ''} matched existing title{duplicateUploadBanner.count > 1 ? 's' : ''} in {duplicateUploadBanner.folderLabel} — pinned at top.
+            </p>
+            {duplicateUploadBanner.names.length > 0 && (
+              <p className="mt-0.5 text-[11px] opacity-80 truncate">
+                {duplicateUploadBanner.names.join(', ')}{duplicateUploadBanner.count > duplicateUploadBanner.names.length ? '…' : ''}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={mySetsUploading}
+              onClick={() => {
+                const files = duplicateUploadBanner.files;
+                setDuplicateUploadBanner(null);
+                setMatchedGenIds([]);
+                void uploadFilesToMySets(files, true);
+              }}
+              className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+            >
+              Upload Anyway
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDuplicateUploadBanner(null);
+                setMatchedGenIds([]);
+              }}
+              className="rounded-lg border border-white/15 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-white/10 transition cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Grid */}
+      <div ref={gridTopRef} />
       {(loadingSets || loadingGenerations) && uploadSets.length === 0 && generations.length === 0 ? (
         <div className="py-24 text-center text-sm opacity-50 flex flex-col items-center justify-center gap-3">
           <RefreshCw className="h-6 w-6 animate-spin text-[#e5373f]" />
@@ -4059,6 +4155,7 @@ function MySetsPanel({
               <div className="grid gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                 {displayedImages.slice(0, visibleImageCount).map((gen) => {
                   const isSelected = selectedGenIds.includes(gen.id);
+                  const isMatched = matchedIdSet.has(gen.id);
                   const isDropTarget = dragOverGenId === gen.id && draggedGenId !== gen.id;
                   return (
                   <div
@@ -4111,7 +4208,7 @@ function MySetsPanel({
                       setDraggedGenId(null);
                     }}
                     title="Drag to reorder · Ctrl+Click to multi-select"
-                    className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm transition-shadow cursor-grab active:cursor-grabbing ${draggedGenId === gen.id ? 'opacity-45 ring-2 ring-[#C9A468]' : isDropTarget ? 'ring-2 ring-emerald-400 border-emerald-400' : isSelected ? 'ring-2 ring-[#e5373f]' : ''
+                    className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm transition-shadow cursor-grab active:cursor-grabbing ${draggedGenId === gen.id ? 'opacity-45 ring-2 ring-[#C9A468]' : isDropTarget || isMatched ? 'ring-2 ring-emerald-400 border-emerald-400' : isSelected ? 'ring-2 ring-[#e5373f]' : ''
                       } ${isLight ? 'border-[#C9A468]/35 bg-[#5E4F45] text-[#f5f0e7]' : 'edge-light border-[var(--line-1)] bg-[var(--ink-1)]'
                       }`}
                   >
@@ -4185,6 +4282,12 @@ function MySetsPanel({
                             />
                           );
                         })()}
+                        {/* MATCHED Badge */}
+                        {isMatched && (
+                          <span className="absolute bottom-2 left-2 rounded-md bg-emerald-500 text-black px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider shadow-md z-10">
+                            MATCHED
+                          </span>
+                        )}
                         {/* EDITED Badge Sticker */}
                         {Boolean(gen.isEdited || gen.type === 'edit' || (gen.prompt && /\b(edit|edited|option b)\b/i.test(gen.prompt))) && (
                           <span className="absolute top-2 right-2 rounded-md bg-amber-400 text-black px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider shadow-md z-10 border border-amber-300">
