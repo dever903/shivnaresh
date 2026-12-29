@@ -2855,6 +2855,39 @@ function MySetsPanel({
   };
   const [visibleImageCount, setVisibleImageCount] = useState(120);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
+  const [recoverState, setRecoverState] = useState<Record<string, { status: 'checking' | 'missing'; failedUrl?: string }>>({});
+  const recoverAttemptedRef = useRef<Set<string>>(new Set());
+
+  const attemptRecoverGen = useCallback(async (genId: string, force = false) => {
+    if (!genId) return;
+    if (!force && recoverAttemptedRef.current.has(genId)) return;
+    recoverAttemptedRef.current.add(genId);
+    setRecoverState((prev) => ({ ...prev, [genId]: { status: 'checking' } }));
+    try {
+      const res = await api.recoverUserGeneration(genId);
+      if (res?.recovered && res.item) {
+        onAddGenerations?.([normalizeGen(res.item)]);
+        setBrokenImgIds((prev) => {
+          if (!prev[genId]) return prev;
+          const next = { ...prev };
+          delete next[genId];
+          return next;
+        });
+        setRecoverState((prev) => {
+          if (!prev[genId]) return prev;
+          const next = { ...prev };
+          delete next[genId];
+          return next;
+        });
+        setFolderActionNotice('✓ Recovered expired image from backup');
+        setTimeout(() => setFolderActionNotice(''), 3500);
+        return;
+      }
+      setRecoverState((prev) => ({ ...prev, [genId]: { status: 'missing', failedUrl: res?.failedUrl || '' } }));
+    } catch {
+      setRecoverState((prev) => ({ ...prev, [genId]: { status: 'missing' } }));
+    }
+  }, [onAddGenerations]);
   const [binGenerations, setBinGenerations] = useState<UserGeneration[]>([]);
   const [loadingBin, setLoadingBin] = useState(false);
   const [restoringBinId, setRestoringBinId] = useState('');
@@ -3714,6 +3747,8 @@ function MySetsPanel({
             type="button"
             onClick={() => {
               setBrokenImgIds({});
+              setRecoverState({});
+              recoverAttemptedRef.current.clear();
               refreshSets();
               refreshGenerations();
               if (filter === 'bin') void loadBinGenerations();
@@ -4221,10 +4256,41 @@ function MySetsPanel({
                           const primary = getBestGenUrl(gen);
                           if (!primary) return null;
                           if (brokenImgIds[gen.id]) {
+                            const rec = recoverState[gen.id];
+                            const rawFail = rec?.failedUrl || primary;
+                            let failHint = '';
+                            try {
+                              if (/^https?:\/\//i.test(rawFail)) {
+                                failHint = new URL(rawFail).hostname;
+                              } else if (rawFail.startsWith('/')) {
+                                failHint = rawFail.split('/').slice(0, 3).join('/');
+                              }
+                            } catch { }
                             return (
-                              <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-zinc-900/90 text-zinc-400 select-none">
-                                <span className="text-xs font-semibold text-zinc-200">Image Expired or Incomplete</span>
-                                <span className="text-[10px] text-zinc-400 mt-1">Click trash icon below to move to Recycle Bin</span>
+                              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-4 text-center bg-zinc-900 text-zinc-300 select-none border border-white/10">
+                                <span className="text-xs font-semibold text-zinc-100">
+                                  {rec?.status === 'checking' ? 'Checking backup…' : 'Image file missing'}
+                                </span>
+                                {rec?.status !== 'checking' && failHint && (
+                                  <span className="text-[10px] font-mono text-zinc-400 break-all">{failHint}</span>
+                                )}
+                                {rec?.status !== 'checking' && (
+                                  <span className="text-[10px] text-zinc-400">
+                                    Backup not found — retry or move to bin
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={rec?.status === 'checking'}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    void attemptRecoverGen(gen.id, true);
+                                  }}
+                                  className="mt-1 rounded-md border border-white/20 bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20 active:scale-[0.98] transition cursor-pointer disabled:opacity-50"
+                                >
+                                  {rec?.status === 'checking' ? 'Checking…' : 'Retry'}
+                                </button>
                               </div>
                             );
                           }
@@ -4278,6 +4344,7 @@ function MySetsPanel({
                                   }
                                 }
                                 setBrokenImgIds((prev) => ({ ...prev, [gen.id]: true }));
+                                void attemptRecoverGen(gen.id);
                               }}
                             />
                           );

@@ -1891,18 +1891,36 @@ app.use('/hosted', async (req, res, next) => {
       return res.sendFile(candidate2);
     }
 
-    // Fallback: lookup persistent MongoDB hosted_assets
+    // Fallback: lookup persistent MongoDB hosted_assets (then generations/user_uploads dataUrl)
     try {
       const db = await getMongoDb();
       if (db && filename) {
-        const doc = await db.collection('hosted_assets').findOne({
+        const safeFileRe = filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const pathCandidates = [`/hosted/${subfolder}/${filename}`, `/hosted/${filename}`];
+        let doc = await db.collection('hosted_assets').findOne({
           $or: [
             { id: filename },
-            { url: `/hosted/${subfolder}/${filename}` },
-            { url: `/hosted/${filename}` },
-            { url: { $regex: filename, $options: 'i' } }
-          ]
+            { url: { $in: pathCandidates } },
+            { url: { $regex: `${safeFileRe}$`, $options: 'i' } },
+          ],
         });
+        if (!doc?.dataUrl) {
+          doc = await db.collection('generations').findOne({
+            dataUrl: { $regex: '^data:image/' },
+            $or: [
+              { url: { $in: pathCandidates } },
+              { highResUrl: { $in: pathCandidates } },
+              { remoteUrl: { $in: pathCandidates } },
+              { outputUrl: { $in: pathCandidates } },
+            ],
+          });
+        }
+        if (!doc?.dataUrl) {
+          doc = await db.collection('user_uploads').findOne({
+            dataUrl: { $regex: '^data:image/' },
+            $or: [{ id: filename }, { url: { $in: pathCandidates } }],
+          });
+        }
         if (doc && doc.dataUrl) {
           const m = /^data:(image\/[a-z0-9+.-]+);base64,(.+)$/i.exec(doc.dataUrl);
           if (m) {
@@ -7576,6 +7594,212 @@ const handleUpdateUserGeneration = async (req, res) => {
 };
 app.patch('/api/user/generations/:id', auth.requireUser, handleUpdateUserGeneration);
 app.post('/api/user/generations/:id/update', auth.requireUser, handleUpdateUserGeneration);
+
+/* POST /api/user/generations/:id/recover: Recover ONLY one expired/broken generation from surviving backups */
+app.post('/api/user/generations/:id/recover', auth.requireUser, async (req, res) => {
+  try {
+    const db = await getMongoDb();
+    const idFilter = buildGenerationIdFilter(req.params.id);
+    let doc = db ? await db.collection('generations').findOne(idFilter).catch(() => null) : null;
+    if (!doc) {
+      const list = await readGenerations();
+      doc = list.find((g) => g.id === req.params.id || g.jobId === req.params.id) || null;
+    }
+    if (!doc) {
+      return res.status(404).json({ ok: false, recovered: false, reason: 'not_found' });
+    }
+    if (!isGenerationOwner(doc, req.user)) {
+      return res.status(403).json({ ok: false, recovered: false, reason: 'forbidden' });
+    }
+
+    const escRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const urlList = [
+      doc.remoteUrl,
+      doc.highResUrl,
+      doc.outputUrl,
+      doc.url,
+      Array.isArray(doc.output) ? doc.output[0] : '',
+    ].filter((u) => typeof u === 'string' && u.trim().length > 0);
+    const failedUrl = urlList[0] || '';
+
+    const probeHttpImage = async (rawUrl) => {
+      try {
+        const parsed = new URL(rawUrl);
+        if (!['http:', 'https:'].includes(parsed.protocol) || isBlockedSsrfHost(parsed.hostname)) return null;
+        const headers = { 'User-Agent': 'Mozilla/5.0' };
+        if (/ibb\.co|imgbb\.com/i.test(parsed.hostname)) headers.Referer = 'https://ibb.co/';
+        const r = await fetch(rawUrl, { redirect: 'manual', headers, signal: AbortSignal.timeout(8000) });
+        if (!r.ok) return null;
+        const ct = String(r.headers.get('content-type') || '').toLowerCase();
+        if (!ct.startsWith('image/')) return null;
+        const buf = Buffer.from(await r.arrayBuffer());
+        // Skip tiny ImgBB "image deleted" placeholders
+        if (buf.byteLength < 1024 || (/ibb\.co|imgbb\.com/i.test(parsed.hostname) && buf.byteLength <= 20000)) {
+          return null;
+        }
+        return { url: rawUrl, dataUrl: `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`, host: parsed.hostname };
+      } catch {
+        return null;
+      }
+    };
+
+    const persistRecovered = async (finalUrl, source, thumbUrl = '') => {
+      const now = Date.now();
+      const setFields = {
+        url: finalUrl,
+        highResUrl: finalUrl,
+        remoteUrl: /^https?:\/\//i.test(finalUrl) ? finalUrl : (doc.remoteUrl || ''),
+        status: 'completed',
+        updatedAt: now,
+      };
+      if (thumbUrl) setFields.thumbUrl = thumbUrl;
+      const updateOp = thumbUrl ? { $set: setFields } : { $set: setFields, $unset: { thumbUrl: '' } };
+      if (db) {
+        await db.collection('generations').updateOne(idFilter, updateOp).catch(() => {});
+      }
+      cachedGenerations = { items: null, time: 0 };
+      const { _id, dataUrl: _drop, ...clean } = doc;
+      const merged = { ...clean, ...setFields };
+      if (!thumbUrl) delete merged.thumbUrl;
+      return res.json({ ok: true, recovered: true, source, item: merged });
+    };
+
+    const promoteDataUrl = async (dataUrl, source) => {
+      if (!dataUrl || !/^data:image\//i.test(dataUrl)) return null;
+      const cdn = await uploadToCloudinary(dataUrl, String(req.user?._id || 'recovered'), `rec-${Date.now().toString(36)}`).catch(() => null);
+      const permUrl = cdn?.secure_url || cdn?.url || '';
+      if (permUrl && (/^https?:\/\//i.test(permUrl) || permUrl.startsWith('/hosted/'))) {
+        return persistRecovered(permUrl, source);
+      }
+      return null;
+    };
+
+    // 1. Inline dataUrl still stored on this exact MongoDB generations doc
+    if (typeof doc.dataUrl === 'string' && doc.dataUrl.startsWith('data:image/')) {
+      const promoted = await promoteDataUrl(doc.dataUrl, 'generations_dataUrl');
+      if (promoted) return promoted;
+    }
+
+    // 2. Alternate live HTTP URLs already on this doc
+    for (const u of [...new Set(urlList)]) {
+      if (!/^https?:\/\//i.test(u)) continue;
+      const hit = await probeHttpImage(u);
+      if (!hit) continue;
+      if (hit.host.includes('res.cloudinary.com')) {
+        return persistRecovered(hit.url, 'cloudinary_alt');
+      }
+      const promoted = await promoteDataUrl(hit.dataUrl, 'remote_migrated');
+      if (promoted) return promoted;
+      return persistRecovered(hit.url, 'remote_live');
+    }
+
+    // 3. Extract filename hints (from URLs + "Manual Upload · <name>" prompt) for exact-match backup lookup
+    const pathCandidates = new Set();
+    const fileNames = new Set();
+    for (const u of urlList) {
+      if (u.startsWith('/')) pathCandidates.add(u.split(/[?#]/)[0]);
+      const base = path.basename(u.split(/[?#]/)[0]);
+      if (base && base.length > 4 && base.includes('.')) fileNames.add(base);
+    }
+    const promptMatch = /Manual Upload\s*[·-]\s*(.+)$/i.exec(String(doc.prompt || '').trim());
+    if (promptMatch?.[1]) {
+      const pname = promptMatch[1].trim();
+      if (pname.length > 2) fileNames.add(pname);
+    }
+
+    // 4. Surviving hosted_assets record (if any)
+    if (db && (pathCandidates.size > 0 || fileNames.size > 0)) {
+      const hOr = [];
+      for (const p of pathCandidates) hOr.push({ url: p });
+      for (const f of fileNames) {
+        hOr.push({ id: f });
+        hOr.push({ url: { $regex: `${escRe(f)}$`, $options: 'i' } });
+      }
+      const hDoc = await db.collection('hosted_assets').findOne({ $or: hOr }).catch(() => null);
+      if (hDoc?.dataUrl) {
+        const promoted = await promoteDataUrl(hDoc.dataUrl, 'hosted_assets');
+        if (promoted) return promoted;
+      }
+    }
+
+    // 5. Same-owner user_uploads backup (exact filename or URL match)
+    if (db && (pathCandidates.size > 0 || fileNames.size > 0)) {
+      const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const uOr = [];
+      for (const p of pathCandidates) uOr.push({ url: p });
+      for (const f of fileNames) {
+        uOr.push({ id: f });
+        uOr.push({ name: { $regex: `^${escRe(f)}$`, $options: 'i' } });
+      }
+      const uQuery = ownerFilter ? { $and: [{ $or: uOr }, ownerFilter] } : { $or: uOr };
+      const uDoc = await db.collection('user_uploads').findOne(uQuery).catch(() => null);
+      if (uDoc?.dataUrl && uDoc.dataUrl.startsWith('data:image/')) {
+        const promoted = await promoteDataUrl(uDoc.dataUrl, 'user_uploads_dataUrl');
+        if (promoted) return promoted;
+      }
+      const uUrl = [uDoc?.remoteUrl, uDoc?.url].find((x) => typeof x === 'string' && /^https?:\/\//i.test(x));
+      if (uUrl) {
+        const hit = await probeHttpImage(uUrl);
+        if (hit) {
+          if (hit.host.includes('res.cloudinary.com')) {
+            return persistRecovered(hit.url, 'user_uploads_cloudinary', uDoc?.thumbUrl || '');
+          }
+          const promoted = await promoteDataUrl(hit.dataUrl, 'user_uploads_migrated');
+          if (promoted) return promoted;
+        }
+      }
+    }
+
+    // 6. Local disk fallback (for non-serverless deployments)
+    for (const f of fileNames) {
+      const safeBase = path.basename(f);
+      const diskPaths = [
+        path.join(UPLOADS, safeBase),
+        path.join(GENERATED, safeBase),
+        path.join(PUBLIC_DIR, 'hosted', 'sets', safeBase),
+        path.join(PUBLIC_DIR, 'hosted', 'uploads', safeBase),
+      ];
+      for (const dp of diskPaths) {
+        if (fsSync.existsSync(dp) && fsSync.statSync(dp).isFile()) {
+          const buf = await fs.readFile(dp);
+          const ext = path.extname(dp).toLowerCase();
+          const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
+          const promoted = await promoteDataUrl(`data:${mime};base64,${buf.toString('base64')}`, 'local_disk');
+          if (promoted) return promoted;
+        }
+      }
+    }
+
+    // 7. Live Fashn API fallback (only for non-manual jobs with a valid jobId)
+    if (!doc.isManualUpload) {
+      const state = await readState().catch(() => ({}));
+      const apiKey = state.apiKey || process.env.FASHN_API_KEY;
+      const lookupId = doc.jobId || doc.id;
+      if (apiKey && lookupId && String(lookupId).length > 8) {
+        const fr = await fetch(`${FASHN}/status/${lookupId}`, {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => null);
+        if (fr?.ok) {
+          const fd = await fr.json().catch(() => ({}));
+          const outUrl = fd?.status === 'completed' && Array.isArray(fd.output) ? fd.output[0] : '';
+          if (outUrl && /^https?:\/\//i.test(outUrl)) {
+            const hit = await probeHttpImage(outUrl);
+            if (hit) {
+              const promoted = await promoteDataUrl(hit.dataUrl, 'fashn_status');
+              if (promoted) return promoted;
+              return persistRecovered(outUrl, 'fashn_status');
+            }
+          }
+        }
+      }
+    }
+
+    return res.json({ ok: true, recovered: false, reason: 'missing_everywhere', failedUrl });
+  } catch (error) {
+    res.status(500).json({ ok: false, recovered: false, reason: error.message || 'recover_failed' });
+  }
+});
 
 /* POST /api/user/generations/batch-rename: Rename multiple selected generation images at once */
 app.post('/api/user/generations/batch-rename', auth.requireUser, async (req, res) => {

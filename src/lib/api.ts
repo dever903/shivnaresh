@@ -1203,6 +1203,11 @@ export const api = {
   },
   updateUserGeneration: (id: string, body: Partial<UserGeneration>) =>
     request<{ ok: boolean; item?: UserGeneration }>(`/api/user/generations/${encodeURIComponent(id)}/update`, json(body)),
+  recoverUserGeneration: (id: string) =>
+    request<{ ok: boolean; recovered: boolean; source?: string; failedUrl?: string; reason?: string; item?: UserGeneration }>(
+      `/api/user/generations/${encodeURIComponent(id)}/recover`,
+      { method: 'POST' }
+    ),
   batchRenameUserGenerations: (ids: string[], title: string) =>
     request<{ ok: boolean; count: number; title: string }>('/api/user/generations/batch-rename', json({ ids, title })),
   deleteUserGeneration: (id: string, refund = false) =>
