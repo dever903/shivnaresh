@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <rect width="240" height="240" fill="#f3f4f6"/>
+  <!-- Tapered jogger navy track pant legs -->
+  <path d="M58 18 L112 18 L104 158 Q78 164 56 158 Z" fill="#1b2640" stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M128 18 L182 18 L184 158 Q162 164 136 158 Z" fill="#1b2640" stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Subtle side stripes -->
+  <path d="M64 18 L61 156" stroke="#cbd5e1" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M176 18 L179 156" stroke="#cbd5e1" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- Gathered elastic rubber ankle cuff (ribbed) -->
+  <rect x="61" y="156" width="38" height="22" rx="5" fill="#111827" stroke="#0f172a" stroke-width="2"/>
+  <path d="M68 157 V177 M75 157 V177 M82 157 V177 M89 157 V177 M94 157 V177" stroke="#475569" stroke-width="1.6"/>
+  <rect x="141" y="156" width="38" height="22" rx="5" fill="#111827" stroke="#0f172a" stroke-width="2"/>
+  <path d="M148 157 V177 M155 157 V177 M162 157 V177 M169 157 V177 M174 157 V177" stroke="#475569" stroke-width="1.6"/>
+  <!-- Tight cuff indicator ticks -->
+  <path d="M46 167 H58 M102 167 H114" stroke="#c9a468" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M126 167 H138 M182 167 H194" stroke="#c9a468" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Sneakers visible below cuff -->
+  <path d="M58 178 Q80 176 98 202 H54 Q52 190 58 178 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <path d="M182 178 Q160 176 142 202 H186 Q188 190 182 178 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <text x="120" y="227" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="700" fill="#1e293b">ELASTIC RUBBER CUFF</text>
+</svg>

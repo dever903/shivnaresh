@@ -76,6 +76,7 @@ import {
 } from '../lib/api';
 import { renderRealisticLogoSlot, renderBrandTextLayers, rasterizeBrandTextLayer, warpTextCanvasPreview, type BrandTextLayer, type LogoCutStroke, type LogoPrintFinish } from '../lib/logoFabricBlend';
 import { BrandComposer } from '../components/BrandComposer';
+import { InstallAppButton } from '../components/InstallAppButton';
 import {
   GarmentOptionsPanel,
   composeGarmentOptionsPrompt,
@@ -10170,6 +10171,7 @@ const toggleTarget = (t: LogoTarget, forceState?: boolean) => {
 };
 
 const isAnyLogoActive = showHdLogoOverlay || showPantLogo || showBackLogo || showExtraLogo;
+const hasActiveBrandText = brandTextLayers.some((l) => Boolean(l && l.enabled !== false && l.text && l.text.trim().length > 0));
 
 const applyPoseContour = (preset: 'front' | 'angled-left' | 'angled-right') => {
   setIsOptionBDirty(true);
@@ -10547,9 +10549,19 @@ const handleLoadImageForEraser = (imageUrl: string) => {
   setIsEraseMode(true);
   setEraseBox(null);
   setEraseBoxes([]);
+  setRubStrokes([]);
+  rubStrokesRef.current = [];
+  currentStrokeRef.current = [];
+  setEraseUndoStack([]);
+  setEraseRedoStack([]);
+  setEraseCanvasZoom(1.0);
+  setLogoCutStrokes([]);
+  setIsLogoCutMode(false);
   setActiveRenderOption('a');
   setShowHdLogoOverlay(false);
   setShowPantLogo(false);
+  setShowBackLogo(false);
+  setShowExtraLogo(false);
   setIsOptionBDirty(false);
 };
 
@@ -10930,6 +10942,7 @@ const activeModelAnchorKey = getModelAnchorKey(model);
 const hasSavedModelAnchor = Boolean(activeModelAnchorKey && modelAnchors[activeModelAnchorKey]);
 
 useEffect(() => {
+  if (embeddedEraseMode) return;
   let cancelled = false;
   api
     .getBrandPresets('angle')
@@ -11440,6 +11453,7 @@ const visibleStudioTabs = useMemo(() => {
 }, [allStudioTabs, user?.allowedTabs, globalAllowedTabs, user?.role, user?.isAdmin]);
 
 useEffect(() => {
+  if (embeddedEraseMode) return;
   api.getTabVisibility().then((res) => {
     if (Array.isArray(res?.allowedTabs) && res.allowedTabs.length > 0) {
       setGlobalAllowedTabs(res.allowedTabs);
@@ -11777,7 +11791,7 @@ useEffect(() => {
               ...(nextItem.sourceModel?.url ? { sourceModel: nextItem.sourceModel.url, source: nextItem.sourceModel.url } : {}),
               ...(nextItem.targetModel?.url ? { targetModel: nextItem.targetModel.url, model: nextItem.targetModel.url } : {}),
             };
-            const nextPoseOptPrompt = composeGarmentOptionsPrompt(nextItem.garmentOptions);
+            const nextPoseOptPrompt = composeGarmentOptionsPrompt(nextItem.garmentOptions, tryOnTarget || 'both');
             if (nextItem.garmentOptions) {
               nextPayload.garmentOptions = nextItem.garmentOptions;
             }
@@ -13163,7 +13177,7 @@ const handleSaveToMySets = async (
     let promptLabel = 'Studio Sportswear';
     const wasEdited = Boolean(eraseUndoStack.length > 0 || isOptionBDirty || activeRenderOption === 'b');
 
-    if (activeRenderOption === 'b' && isAnyLogoActive) {
+    if (isAnyLogoActive || hasActiveBrandText) {
       const baseToUse = cleanResultBackup || result;
       try {
         finalImg = await stampHdLogoOntoImage(baseToUse);
@@ -13488,7 +13502,7 @@ async function runActualGeneration() {
         ...(firstItem.sourceModel?.url ? { sourceModel: firstItem.sourceModel.url, source: firstItem.sourceModel.url } : {}),
         ...(firstItem.targetModel?.url ? { targetModel: firstItem.targetModel.url, model: firstItem.targetModel.url } : {}),
       };
-      const firstPoseOptPrompt = composeGarmentOptionsPrompt(firstItem.garmentOptions);
+      const firstPoseOptPrompt = composeGarmentOptionsPrompt(firstItem.garmentOptions, tryOnTarget || 'both');
       if (firstItem.garmentOptions) {
         firstPayload.garmentOptions = firstItem.garmentOptions;
       }
@@ -13531,7 +13545,7 @@ async function runActualGeneration() {
       if (singlePoseOpts) {
         singlePayload.garmentOptions = singlePoseOpts;
       }
-      const singleOptPrompt = composeGarmentOptionsPrompt(singlePoseOpts);
+      const singleOptPrompt = composeGarmentOptionsPrompt(singlePoseOpts, tryOnTarget || 'both');
       singlePayload.prompt = [effectivePrompt, singleOptPrompt].filter(Boolean).join('. ').trim();
 
       if (mode === 'swap') {
@@ -13934,7 +13948,9 @@ return (
           </span>
         </div>
 
-        <div className="flex items-center gap-3 sm:gap-4 text-xs">
+        <div className="flex items-center gap-2 sm:gap-3 text-xs flex-wrap justify-end">
+          {/* Mobile & Desktop PWA Install Button (Android + iOS) */}
+          <InstallAppButton compact />
           {/* User Cursor Mode Toggle (Bird / Normal) */}
           <button
             type="button"
@@ -14820,7 +14836,6 @@ return (
                           setShowBackLogo(false);
                           setShowExtraLogo(false);
                           setActiveLogoTarget('chest');
-                          updateChestX(43.5); updateChestY(20.5); updateChestScale(44);
                         },
                       },
                       {
@@ -14832,7 +14847,6 @@ return (
                           setShowBackLogo(false);
                           setShowExtraLogo(false);
                           setActiveLogoTarget('pant');
-                          updatePantX(63); updatePantY(61); updatePantScale(36);
                         },
                       },
                       {
@@ -14844,7 +14858,6 @@ return (
                           setShowBackLogo(true);
                           setShowExtraLogo(false);
                           setActiveLogoTarget('back');
-                          updateBackX(50); updateBackY(26); updateBackScale(56);
                         },
                       },
                       {
@@ -14856,8 +14869,6 @@ return (
                           setShowBackLogo(true);
                           setShowExtraLogo(false);
                           setActiveLogoTarget('chest');
-                          updateChestX(43.5); updateChestY(20.5); updateChestScale(44);
-                          updateBackX(50); updateBackY(26); updateBackScale(56);
                         },
                       },
                       {
@@ -14869,9 +14880,6 @@ return (
                           setShowBackLogo(true);
                           setShowExtraLogo(false);
                           setActiveLogoTarget('chest');
-                          updateChestX(43.5); updateChestY(20.5); updateChestScale(44);
-                          updatePantX(63); updatePantY(61); updatePantScale(36);
-                          updateBackX(50); updateBackY(26); updateBackScale(56);
                         },
                       },
                       {
@@ -15653,6 +15661,9 @@ return (
                         layers={brandTextLayers}
                         onChange={(next) => {
                           setBrandTextLayers(next);
+                          if (next.some((l) => l && l.enabled !== false && l.text.trim())) {
+                            setActiveRenderOption('b');
+                          }
                           setIsOptionBDirty(true);
                         }}
                         printFinish={hdLogoPrintFinish}
@@ -17805,6 +17816,7 @@ return (
                 }))}
                 poseOptionsMap={poseOptionsMap}
                 onChangePoseOptionsMap={setPoseOptionsMap}
+                tryOnTarget={tryOnTarget || 'both'}
                 isLight={isLight}
               />
             </div>
@@ -17848,9 +17860,9 @@ return (
                       return;
                     }
                     if (effectiveModels.length > 0) {
-                      const missing = effectiveModels.slice(0, 10).filter((m, idx) => !isGarmentOptionsComplete(poseOptionsMap[getPoseOptionsKey(m, idx)]));
+                      const missing = effectiveModels.slice(0, 10).filter((m, idx) => !isGarmentOptionsComplete(poseOptionsMap[getPoseOptionsKey(m, idx)], tryOnTarget || 'both'));
                       if (missing.length > 0) {
-                        setError(`⚠️ Mandatory Garment Style Options missing for ${missing.length} pose${missing.length > 1 ? 's' : ''}. Please select Sleeve, Lower, Ankle (if Full), Logo, Text, Zip & Cap Type.`);
+                        setError(`⚠️ Mandatory Garment Style Options missing for ${missing.length} pose${missing.length > 1 ? 's' : ''}. Please pick each option or click Skip.`);
                         const el = document.getElementById('garment-options-panel');
                         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                         return;
@@ -18353,7 +18365,7 @@ return (
                           height: `${pxRadius * 2}px`,
                           transform: 'translate(-50%, -50%)',
                         }}
-                        className="pointer-events-none absolute z-30 rounded-full border-2 border-emerald-400 bg-emerald-400/15 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
+                        className="pointer-events-none absolute z-30 rounded-full border border-white bg-white/10 shadow-[0_0_0_1px_rgba(0,0,0,0.85)]"
                       />
                     );
                   })()}
@@ -18398,9 +18410,9 @@ return (
                         touchAction: 'none',
                         zIndex: activeLogoTarget === 'chest' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && activeLogoTarget === 'chest'
-                          ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
-                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/70'
+                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && logoCutStrokes.length === 0 && activeLogoTarget === 'chest'
+                          ? 'ring-1 ring-white/80 shadow-md'
+                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/50'
                         }`}
                       title="Click and drag to position Chest Logo"
                     >
@@ -18412,8 +18424,8 @@ return (
                         curvatureDepth={hdLogoCurvature}
                         curveDirection={hdLogoCurveDirection}
                       />
-                      {!isLogoCutMode && (
-                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'chest' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                      {!isLogoCutMode && logoCutStrokes.length === 0 && (
+                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-black/85 border border-white/20 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${draggingLogo === 'chest' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
                           Chest · {chestLogoStyle}
                         </div>
                       )}
@@ -18435,9 +18447,9 @@ return (
                         touchAction: 'none',
                         zIndex: activeLogoTarget === 'pant' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && activeLogoTarget === 'pant'
-                          ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
-                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/70'
+                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && logoCutStrokes.length === 0 && activeLogoTarget === 'pant'
+                          ? 'ring-1 ring-white/80 shadow-md'
+                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/50'
                         }`}
                       title="Click and drag to position Lower / Pant Logo"
                     >
@@ -18449,8 +18461,8 @@ return (
                         curvatureDepth={10}
                         curveDirection="standard"
                       />
-                      {!isLogoCutMode && (
-                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'pant' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                      {!isLogoCutMode && logoCutStrokes.length === 0 && (
+                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-black/85 border border-white/20 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${draggingLogo === 'pant' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
                           Lower · {pantLogoStyle}
                         </div>
                       )}
@@ -18472,9 +18484,9 @@ return (
                         touchAction: 'none',
                         zIndex: activeLogoTarget === 'back' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && activeLogoTarget === 'back'
-                          ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
-                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/70'
+                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && logoCutStrokes.length === 0 && activeLogoTarget === 'back'
+                          ? 'ring-1 ring-white/80 shadow-md'
+                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/50'
                         }`}
                       title="Click and drag to position Back Logo"
                     >
@@ -18486,8 +18498,8 @@ return (
                         curvatureDepth={12}
                         curveDirection="standard"
                       />
-                      {!isLogoCutMode && (
-                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'back' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                      {!isLogoCutMode && logoCutStrokes.length === 0 && (
+                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-black/85 border border-white/20 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${draggingLogo === 'back' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
                           Back · {backLogoStyle}
                         </div>
                       )}
@@ -18509,9 +18521,9 @@ return (
                         touchAction: 'none',
                         zIndex: activeLogoTarget === 'extra' ? 25 : 20,
                       }}
-                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && activeLogoTarget === 'extra'
-                          ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-black/50 shadow-lg'
-                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/70'
+                      className={`group rounded p-0 transition-shadow select-none ${!isLogoCutMode && logoCutStrokes.length === 0 && activeLogoTarget === 'extra'
+                          ? 'ring-1 ring-white/80 shadow-md'
+                          : isLogoCutMode ? 'pointer-events-none' : 'hover:ring-1 hover:ring-white/50'
                         }`}
                       title="Click and drag to position Extra Logo"
                     >
@@ -18523,8 +18535,8 @@ return (
                         curvatureDepth={8}
                         curveDirection="standard"
                       />
-                      {!isLogoCutMode && (
-                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-emerald-600 text-white text-[8px] font-bold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${activeLogoTarget === 'extra' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 bg-black/90 border border-white/20'}`}>
+                      {!isLogoCutMode && logoCutStrokes.length === 0 && (
+                        <div className={`absolute -top-5 left-1/2 -translate-x-1/2 transition-opacity bg-black/85 border border-white/20 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap shadow-md ${draggingLogo === 'extra' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
                           Extra · {extraLogoStyle}
                         </div>
                       )}
@@ -19170,7 +19182,7 @@ return (
             )}
 
             {/* HD Logo Stamp Controls Strip */}
-            {result && (activeRenderOption === 'b' || isAnyLogoActive) && (
+            {result && (activeRenderOption === 'b' || isAnyLogoActive || hasActiveBrandText) && (
               <div className={`border-t px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs ${isLight ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950' : 'bg-emerald-950/30 border-emerald-500/20 text-emerald-200'}`}>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-[11px] text-emerald-600 uppercase tracking-wider">✨ Branding:</span>

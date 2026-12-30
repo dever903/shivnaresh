@@ -436,7 +436,7 @@ function decontaminateEdgePixels(ctx: CanvasRenderingContext2D, w: number, h: nu
       const i = (rowOff + x) * 4;
       const a = d[i + 3];
       if (a === 0 || a >= 245) continue;
-      if (a < 14) {
+      if (a < 36) {
         d[i + 3] = 0;
         continue;
       }
@@ -514,16 +514,16 @@ function paintGroundedStudioBackdrop(
   const footY = realMaxY > Math.floor(mH * 0.5) ? ((realMaxY + 0.5) / mH) * h : h * 0.92;
   const horizonY = Math.max(h * 0.60, Math.min(h * 0.90, footY - h * 0.07));
 
-  // 1. Studio cyclorama wall-to-floor vertical gradient (strictly monotonic stops)
+  // 1. Studio cyclorama wall-to-floor vertical gradient — floor smoothly darkens across sole plane (no bright halo making shoes float!)
   const s1 = Math.max(0.08, Math.min(0.75, horizonY / h - 0.14));
   const s2 = Math.max(s1 + 0.02, Math.min(0.90, horizonY / h + 0.01));
   const s3 = Math.max(s2 + 0.02, Math.min(0.98, footY / h));
   const sweep = ctx.createLinearGradient(0, 0, 0, h);
   sweep.addColorStop(0, adjustHex(baseHex, 0.80));
-  sweep.addColorStop(s1, adjustHex(baseHex, 1.09));
-  sweep.addColorStop(s2, adjustHex(baseHex, 0.91));
-  sweep.addColorStop(s3, adjustHex(baseHex, 1.05));
-  sweep.addColorStop(1, adjustHex(baseHex, 0.83));
+  sweep.addColorStop(s1, adjustHex(baseHex, 1.07));
+  sweep.addColorStop(s2, adjustHex(baseHex, 0.92));
+  sweep.addColorStop(s3, adjustHex(baseHex, 0.89));
+  sweep.addColorStop(1, adjustHex(baseHex, 0.80));
   ctx.fillStyle = sweep;
   ctx.fillRect(0, 0, w, h);
 
@@ -539,20 +539,20 @@ function paintGroundedStudioBackdrop(
 
   if (realMaxY <= Math.floor(mH * 0.5)) return;
 
-  // 3. Find EACH grounded shoe's exact horizontal span & tight rubber-on-floor contact span
-  const bandStart = Math.max(0, realMaxY - Math.max(8, Math.round(mH * 0.045)));
+  // 3. Find EACH shoe's exact horizontal span across bottom 11% (catches slightly staggered walking/3-quarter stances too)
+  const bandStart = Math.max(0, realMaxY - Math.max(12, Math.round(mH * 0.11)));
   const colMaxY = new Int32Array(mW).fill(-1);
   for (let x = bounds.mainMinX; x <= bounds.mainMaxX; x++) {
     for (let y = realMaxY; y >= bandStart; y--) {
-      if (alphaBuf[y * mW + x] > 200) {
+      if (alphaBuf[y * mW + x] > 215) {
         colMaxY[x] = y;
         break;
       }
     }
   }
 
-  const contactTol = Math.max(2, Math.round(mH * 0.008));
-  const feet: Array<{ x0: number; x1: number; c0: number; c1: number; maxY: number }> = [];
+  const contactTol = Math.max(3, Math.round(mH * 0.01));
+  const rawFeet: Array<{ x0: number; x1: number; c0: number; c1: number; maxY: number }> = [];
   let inSpan = false;
   let s0 = 0;
   let spanMaxY = 0;
@@ -567,7 +567,7 @@ function paintGroundedStudioBackdrop(
       }
     }
     if (c1 - c0 < 3) { c0 = x0; c1 = x1; }
-    feet.push({ x0, x1, c0, c1, maxY });
+    rawFeet.push({ x0, x1, c0, c1, maxY });
   };
   for (let x = bounds.mainMinX; x <= bounds.mainMaxX; x++) {
     if (colMaxY[x] >= 0) {
@@ -579,24 +579,27 @@ function paintGroundedStudioBackdrop(
     }
   }
   if (inSpan) pushFoot(s0, bounds.mainMaxX + 1, spanMaxY);
+  // Keep only truly floor-grounded feet (within 4% of lowest sole) — lifted running shoes stay shadow-free
+  const groundedLimit = realMaxY - Math.max(6, Math.round(mH * 0.04));
+  const feet = rawFeet.filter((f) => f.maxY >= groundedLimit);
   if (feet.length === 0) return;
 
   const scaleX = w / mW;
   const scaleY = h / mH;
 
-  // Wide soft directional floor shadow anchored strictly to the GROUNDED feet (never smears under raised legs)
+  // Wide soft ambient ground shadow anchored strictly to the GROUNDED feet (zero floating bright gap!)
   const groundedMinX = Math.min(...feet.map((f) => f.x0));
   const groundedMaxX = Math.max(...feet.map((f) => f.x1));
   const groundedW = Math.max(1, (groundedMaxX - groundedMinX) * scaleX);
-  const floorCx = ((groundedMinX + groundedMaxX) / 2) * scaleX + Math.min(w * 0.014, groundedW * 0.14);
-  const floorRx = Math.max(w * 0.075, groundedW * 0.94);
-  const floorRy = Math.max(8, h * 0.015);
+  const floorCx = ((groundedMinX + groundedMaxX) / 2) * scaleX + Math.min(w * 0.012, groundedW * 0.12);
+  const floorRx = Math.max(w * 0.095, groundedW * 1.05);
+  const floorRy = Math.max(14, h * 0.024);
   ctx.save();
-  ctx.translate(floorCx, footY - floorRy * 0.25);
+  ctx.translate(floorCx, footY + floorRy * 0.08);
   ctx.scale(1, floorRy / floorRx);
-  const floorGrad = ctx.createRadialGradient(0, 0, floorRx * 0.05, 0, 0, floorRx);
-  floorGrad.addColorStop(0, 'rgba(0, 0, 0, 0.20)');
-  floorGrad.addColorStop(0.50, 'rgba(0, 0, 0, 0.09)');
+  const floorGrad = ctx.createRadialGradient(0, 0, floorRx * 0.04, 0, 0, floorRx);
+  floorGrad.addColorStop(0, 'rgba(0, 0, 0, 0.30)');
+  floorGrad.addColorStop(0.45, 'rgba(0, 0, 0, 0.14)');
   floorGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = floorGrad;
   ctx.beginPath();
@@ -604,20 +607,20 @@ function paintGroundedStudioBackdrop(
   ctx.fill();
   ctx.restore();
 
-  // Per-foot mid wrap shadow + crisp tight sole-touching occlusion core
+  // Per-foot mid wrap shadow + tight dark sole-hugging contact occlusion (zero gap beneath rubber sole)
   for (const f of feet) {
     const fW = Math.max(1, (f.x1 - f.x0) * scaleX);
     const fCx = ((f.x0 + f.x1) / 2) * scaleX;
     const fSoleY = (f.maxY + 0.5) * scaleY;
 
-    const midRx = Math.max(12, fW * 0.62);
-    const midRy = Math.max(4, h * 0.008);
+    const midRx = Math.max(16, fW * 0.72);
+    const midRy = Math.max(7, h * 0.012);
     ctx.save();
-    ctx.translate(fCx + Math.min(w * 0.004, fW * 0.04), fSoleY - midRy * 0.30);
+    ctx.translate(fCx + Math.min(w * 0.004, fW * 0.04), fSoleY + midRy * 0.05);
     ctx.scale(1, midRy / midRx);
     const midGrad = ctx.createRadialGradient(0, 0, midRx * 0.06, 0, 0, midRx);
-    midGrad.addColorStop(0, 'rgba(0, 0, 0, 0.38)');
-    midGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.15)');
+    midGrad.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
+    midGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.22)');
     midGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = midGrad;
     ctx.beginPath();
@@ -627,14 +630,14 @@ function paintGroundedStudioBackdrop(
 
     const cW = Math.max(1, (f.c1 - f.c0) * scaleX);
     const cCx = ((f.c0 + f.c1) / 2) * scaleX;
-    const coreRx = Math.max(8, cW * 0.56);
-    const coreRy = Math.max(2, h * 0.0036);
+    const coreRx = Math.max(10, cW * 0.62);
+    const coreRy = Math.max(4, h * 0.0062);
     ctx.save();
-    ctx.translate(cCx, fSoleY - coreRy * 0.25);
+    ctx.translate(cCx, fSoleY - coreRy * 0.08);
     ctx.scale(1, coreRy / coreRx);
     const coreGrad = ctx.createRadialGradient(0, 0, coreRx * 0.08, 0, 0, coreRx);
-    coreGrad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-    coreGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.34)');
+    coreGrad.addColorStop(0, 'rgba(0, 0, 0, 0.86)');
+    coreGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.44)');
     coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = coreGrad;
     ctx.beginPath();

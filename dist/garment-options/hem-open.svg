@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <rect width="240" height="240" fill="#f3f4f6"/>
+  <!-- Straight loose open-hem navy track pant legs -->
+  <path d="M58 18 L112 18 L108 186 L46 186 Z" fill="#1b2640" stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M128 18 L182 18 L194 186 L132 186 Z" fill="#1b2640" stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Subtle side stripes -->
+  <path d="M64 18 L52 186" stroke="#cbd5e1" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M176 18 L188 186" stroke="#cbd5e1" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- Straight wide open hem fold line (NO elastic band) -->
+  <path d="M47 174 L108 174" stroke="#334155" stroke-width="2" stroke-dasharray="4 3"/>
+  <path d="M132 174 L193 174" stroke="#334155" stroke-width="2" stroke-dasharray="4 3"/>
+  <!-- Clean arrow showing wide straight open leg -->
+  <path d="M42 198 L112 198" stroke="#c9a468" stroke-width="2.5"/>
+  <path d="M42 198 L50 193 M42 198 L50 203 M112 198 L104 193 M112 198 L104 203" stroke="#c9a468" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M128 198 L198 198" stroke="#c9a468" stroke-width="2.5"/>
+  <path d="M128 198 L136 193 M128 198 L136 203 M198 198 L190 193 M198 198 L190 203" stroke="#c9a468" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Sneaker tops peeking underneath -->
+  <path d="M52 186 Q76 186 98 206 L52 206 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <path d="M188 186 Q164 186 142 206 L188 206 Z" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/>
+  <text x="120" y="227" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="700" fill="#1e293b">STRAIGHT OPEN HEM</text>
+</svg>

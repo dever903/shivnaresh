@@ -9,6 +9,7 @@ const Terms = lazy(() => import('./pages/Terms'));
 const ShareView = lazy(() => import('./pages/ShareView'));
 const BulkStudio = lazy(() => import('./pages/BulkStudio'));
 import SiteFooter from './components/SiteFooter';
+import { InstallAppButton } from './components/InstallAppButton';
 import { useTheme, ThemeToggle } from './lib/theme';
 import { api, getThumbnailUrl } from './lib/api';
 
@@ -159,7 +160,8 @@ function NavBar() {
               Start design
             </a>
           )}
-          <div className="ml-2">
+          <div className="ml-1 flex items-center gap-1.5">
+            <InstallAppButton compact />
             <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
           </div>
         </div>
@@ -169,20 +171,23 @@ function NavBar() {
           <Brand size="sm" />
         </a>
 
-        {/* Mobile: toggle pill (6.15 Icon morph) */}
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-label={open ? 'Close menu' : 'Open menu'}
-          aria-expanded={open}
-          className="lg:hidden flex items-center justify-center bg-black/60 backdrop-blur-md rounded-full p-2.5 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
-        >
-          <span className={`icon-morph-bars ${open ? 'is-open' : ''}`} aria-hidden="true">
-            <span className="icon-morph-bar" />
-            <span className="icon-morph-bar" />
-            <span className="icon-morph-bar" />
-          </span>
-        </button>
+        {/* Mobile: Install App + toggle pill */}
+        <div className="lg:hidden flex items-center gap-1.5">
+          <InstallAppButton compact />
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-label={open ? 'Close menu' : 'Open menu'}
+            aria-expanded={open}
+            className="flex items-center justify-center bg-black/60 backdrop-blur-md rounded-full p-2.5 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]"
+          >
+            <span className={`icon-morph-bars ${open ? 'is-open' : ''}`} aria-hidden="true">
+              <span className="icon-morph-bar" />
+              <span className="icon-morph-bar" />
+              <span className="icon-morph-bar" />
+            </span>
+          </button>
+        </div>
       </nav>
 
       {open && (

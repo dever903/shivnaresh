@@ -27,6 +27,7 @@ import {
 } from '../lib/bulkIdb';
 import { removeGeminiWatermarkInBrowser } from '../lib/geminiWatermark';
 import { replaceBackgroundWithAI, type BgAiQuality } from '../lib/aiBgRemove';
+import { InstallAppButton } from '../components/InstallAppButton';
 
 const Design = lazy(() => import('./Design'));
 
@@ -502,6 +503,10 @@ export default function BulkStudio() {
   };
 
   const permanentDelete = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (!window.confirm(`Permanently delete ${ids.length} selected local image${ids.length > 1 ? 's' : ''} from this device? This cannot be undone.`)) {
+      return;
+    }
     const idSet = new Set(ids);
     try {
       await idbDeleteItems(ids);
@@ -515,6 +520,7 @@ export default function BulkStudio() {
         return prev.filter((it) => !idSet.has(it.id));
       });
       setSelectedIds([]);
+      flash(`Permanently deleted ${ids.length} image${ids.length > 1 ? 's' : ''} from local storage.`);
     } catch (err: any) {
       setError(`Could not delete items from local storage: ${err?.message || 'delete failed'}`);
     }
@@ -675,7 +681,7 @@ export default function BulkStudio() {
           outW = browserGwr.width;
           outH = browserGwr.height;
           wasApplied = browserGwr.applied;
-          usedEngine = wasApplied ? 'gwr Local' : 'No WM';
+          usedEngine = wasApplied ? `gwr (${browserGwr.passes}p)` : 'No WM';
         }
 
         if (wasApplied) cleanedCount++;
@@ -974,7 +980,7 @@ export default function BulkStudio() {
 
   return (
     <div
-      className="min-h-screen bg-[#0E0F11] text-[#F5F2EC] relative"
+      className="min-h-screen overflow-x-hidden bg-[#0E0F11] text-[#F5F2EC] relative"
       onDragEnter={(e) => {
         if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
         e.preventDefault();
@@ -1030,6 +1036,7 @@ export default function BulkStudio() {
           </div>
 
           <div className="flex items-center gap-2 text-xs flex-wrap">
+            <InstallAppButton compact />
             <button
               type="button"
               disabled={busy}
@@ -1041,7 +1048,7 @@ export default function BulkStudio() {
               Add Images
             </button>
             <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-white/75 tabular-nums">
-              {nonBinItems.length} files stored locally
+              {nonBinItems.length} files stored locally (0 cloud credits)
             </span>
             <a
               href="/design"
@@ -1504,9 +1511,10 @@ export default function BulkStudio() {
                       disabled={busy || selectedIds.length === 0}
                       onClick={() => void handleSendToMainSite()}
                       className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 px-3 py-1.5 font-bold text-white cursor-pointer"
+                      title="Manual only — uploads selected images to live Cloudinary/My Sets (uses cloud credits only when clicked)"
                     >
                       <Send className="h-3.5 w-3.5" />
-                      Send Live ({selectedIds.length})
+                      Push to Cloud ({selectedIds.length})
                     </button>
                   </div>
                 )}

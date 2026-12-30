@@ -1,7 +1,7 @@
 /**
  * Exact @pilio/gemini-watermark-remover engine running 100% locally in the user's own browser.
- * Same embedded alpha maps, adaptive detector, and multi-pass removal as `E:\clean_zip.ps1` (`gwr remove`),
- * with zero server CPU/RAM usage and zero dependency on whether a local Node backend is running.
+ * Runs up to 2 adaptive passes automatically when a residual watermark remains so Bulk Studio
+ * cleans stubborn corner marks in ONE click without altering clean images.
  */
 
 function loadBlobAsImage(blob: Blob): Promise<HTMLImageElement> {
@@ -31,7 +31,7 @@ function loadGwrModule() {
 
 export async function removeGeminiWatermarkInBrowser(
   sourceBlob: Blob
-): Promise<{ blob: Blob; width: number; height: number; engine: 'gwr-browser'; applied: boolean; skipReason: string | null }> {
+): Promise<{ blob: Blob; width: number; height: number; engine: 'gwr-browser'; applied: boolean; passes: number; skipReason: string | null }> {
   const [img, gwr] = await Promise.all([loadBlobAsImage(sourceBlob), loadGwrModule()]);
   const w = img.naturalWidth || img.width;
   const h = img.naturalHeight || img.height;
@@ -42,16 +42,36 @@ export async function removeGeminiWatermarkInBrowser(
   if (!ctx) throw new Error('Canvas context unavailable');
   ctx.drawImage(img, 0, 0, w, h);
 
-  const imgData = ctx.getImageData(0, 0, w, h);
-  const result = gwr.removeWatermarkFromImageDataSync(imgData);
-  const outImageData = result?.imageData || imgData;
-  ctx.putImageData(outImageData, 0, 0);
+  let current = ctx.getImageData(0, 0, w, h);
+  let applied = false;
+  let passes = 0;
+  let skipReason: string | null = null;
+
+  // Run pass 1; if applied, run a light verification pass 2 to catch any residual corner sparkle layer
+  for (let pass = 0; pass < 2; pass++) {
+    const result = gwr.removeWatermarkFromImageDataSync(current, {
+      ...(pass > 0 ? { maxPasses: 2 } : {}),
+    });
+    if (result?.meta?.applied) {
+      current = result.imageData || current;
+      applied = true;
+      passes++;
+      skipReason = null;
+    } else {
+      if (pass === 0 && typeof result?.meta?.skipReason === 'string') {
+        skipReason = result.meta.skipReason;
+      }
+      break;
+    }
+  }
+
+  ctx.putImageData(current, 0, 0);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png');
   });
+  canvas.width = 0;
+  canvas.height = 0;
 
-  const applied = Boolean(result?.meta?.applied);
-  const skipReason = typeof result?.meta?.skipReason === 'string' ? result.meta.skipReason : null;
-  return { blob, width: w, height: h, engine: 'gwr-browser', applied, skipReason };
+  return { blob, width: w, height: h, engine: 'gwr-browser', applied, passes, skipReason };
 }

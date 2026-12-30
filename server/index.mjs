@@ -1136,14 +1136,25 @@ async function uploadToCloudinary(dataUrl, userId, kind, opts = {}) {
   return { url: localUrl, secure_url: localUrl, publicId: `local-${kind}-${Date.now()}` };
 }
 
-/** Best-effort Cloudinary asset destruction from a remoteUrl */
+/** Best-effort Cloudinary asset destruction from a raw or transformed remoteUrl */
 async function destroyCloudinaryByUrl(url) {
   if (!url || typeof url !== 'string' || !url.includes('res.cloudinary.com')) return;
   try {
-    const match = /res\.cloudinary\.com\/[^/]+\/(image|video)\/upload\/(?:v\d+\/)?(.+?)\.[a-z0-9]+(?:[?#].*)?$/i.exec(url);
-    if (!match) return;
-    const resourceType = match[1] || 'image';
-    const publicId = decodeURIComponent(match[2]);
+    // Strip any transformation segments (e.g. f_webp,q_auto:good,w_720,c_limit/) before version/public_id
+    const uploadIdx = url.indexOf('/upload/');
+    const resourceType = url.includes('/video/upload/') ? 'video' : 'image';
+    if (uploadIdx < 0) return;
+    let rest = url.slice(uploadIdx + '/upload/'.length).split(/[?#]/)[0];
+    const parts = rest.split('/').filter(Boolean);
+    while (parts.length > 1 && /^[a-z]{1,3}_[^/]+(?:,[a-z]{1,3}_[^/]+)*$/i.test(parts[0]) && !/^v\d+$/i.test(parts[0])) {
+      parts.shift();
+    }
+    if (parts.length > 1 && /^v\d+$/i.test(parts[0])) {
+      parts.shift();
+    }
+    const joined = parts.join('/').replace(/\.[a-z0-9]+$/i, '');
+    if (!joined) return;
+    const publicId = decodeURIComponent(joined);
     const s = await readState().catch(() => ({}));
     const cloudName = String(s.cloudinaryCloudName || process.env.CLOUDINARY_CLOUD_NAME || '').trim();
     const apiKey = String(s.cloudinaryApiKey || process.env.CLOUDINARY_API_KEY || '').trim();
@@ -6003,62 +6014,93 @@ async function deductUserCredits(user, creditsNeeded, dailyModels = 0) {
   return { ok: true, remainingCredits, modelsGenerated: nextModelsGenerated, dailyModelsUsed: nextDailyModels };
 }
 
-const composeGarmentOptionsServerPrompt = (opts) => {
+const composeGarmentOptionsServerPrompt = (opts, target = 'both') => {
   if (!opts || typeof opts !== 'object') {
     return { promptText: '', negativeAdditions: [], allowHood: false, removeLogo: false, removeText: false };
   }
+  const t = target === 'upper' || target === 'lower' ? target : 'both';
+  const show = (k) => {
+    if (t === 'upper') return k === 'sleeve' || k === 'logo' || k === 'text' || k === 'zip' || k === 'capType';
+    if (t === 'lower') return k === 'lowerLength' || k === 'lowerHem' || k === 'logo' || k === 'text';
+    return true;
+  };
   const parts = [];
   const negs = [];
   let allowHood = false;
   let removeLogo = false;
   let removeText = false;
 
-  if (opts.sleeve === 'half') parts.push('SLEEVE LENGTH (MANDATORY): half sleeves / short sleeves ending near bicep or elbow');
-  else if (opts.sleeve === 'full') parts.push('SLEEVE LENGTH (MANDATORY): full-length long sleeves reaching all the way to the wrists');
+  if (show('sleeve')) {
+    if (opts.sleeve === 'half') parts.push('SLEEVE LENGTH (MANDATORY): half sleeves / short sleeves ending near bicep or elbow');
+    else if (opts.sleeve === 'full') parts.push('SLEEVE LENGTH (MANDATORY): full-length long sleeves reaching all the way to the wrists');
+    else if (opts.sleeve === 'same_as_model') parts.push('SLEEVE LENGTH: follow exact sleeve length shown on reference model/garment');
+  }
 
-  if (opts.lowerLength === 'half') {
-    parts.push('LOWER LENGTH (MANDATORY): half-length athletic shorts ending above or at the knee');
-  } else if (opts.lowerLength === 'full') {
-    if (opts.lowerHem === 'rubber') {
-      parts.push('LOWER LENGTH & HEM (MANDATORY): full-length athletic track pants with elastic rubber cuffed/jogger ankles gathered neatly above sneakers');
-    } else if (opts.lowerHem === 'open') {
-      parts.push('LOWER LENGTH & HEM (MANDATORY): full-length athletic track pants with straight open-hem leg openings falling freely over sneakers (no elastic ankle cuff)');
-      negs.push('no jogger cuff', 'no elastic ankle cuff');
-    } else {
+  if (show('lowerLength')) {
+    if (opts.lowerLength === 'half') {
+      parts.push('LOWER LENGTH (MANDATORY): half-length athletic shorts ending above or at the knee');
+    } else if (opts.lowerLength === 'full') {
       parts.push('LOWER LENGTH (MANDATORY): full-length athletic track pants reaching sneakers');
+    } else if (opts.lowerLength === 'same_as_model') {
+      parts.push('LOWER LENGTH: follow exact lower length shown on reference model/garment');
     }
   }
 
-  if (opts.logo === 'with') {
-    parts.push('LOGO (MANDATORY): keep authentic brand logo visible on the garment (no duplicate logos)');
-  } else if (opts.logo === 'none') {
-    removeLogo = true;
-    parts.push('LOGO (MANDATORY): remove all brand logos and emblems completely — render unbranded clean matching fabric');
-    negs.push('no logo', 'no brand emblem', 'no manufacturer logo');
+  if (show('lowerHem') && opts.lowerLength !== 'half') {
+    if (opts.lowerHem === 'rubber') {
+      parts.push('LOWER BOTTOM HEM (MANDATORY): elastic rubber cuffed/jogger ankles gathered snugly above sneakers');
+    } else if (opts.lowerHem === 'open') {
+      parts.push('LOWER BOTTOM HEM (MANDATORY): straight open-hem leg openings falling freely over sneakers (no elastic ankle cuff)');
+      negs.push('no jogger cuff', 'no elastic ankle cuff');
+    } else if (opts.lowerHem === 'same_as_model') {
+      parts.push('LOWER BOTTOM HEM: keep exact bottom ankle hem style shown on reference model/garment');
+    }
   }
 
-  if (opts.text === 'with') {
-    parts.push('TEXT (MANDATORY): preserve authentic printed/embroidered text graphics on the garment accurately');
-  } else if (opts.text === 'none') {
-    removeText = true;
-    parts.push('TEXT (MANDATORY): remove all printed/embroidered text, wordmarks, and lettering completely — clean matching fabric only');
-    negs.push('no text on garment', 'no lettering', 'no wordmark', 'no printed slogan');
+  if (show('logo')) {
+    if (opts.logo === 'with') {
+      parts.push('LOGO (MANDATORY): keep authentic brand logo visible on the garment (no duplicate logos)');
+    } else if (opts.logo === 'none') {
+      removeLogo = true;
+      parts.push('LOGO (MANDATORY): remove all brand logos and emblems completely — render unbranded clean matching fabric');
+      negs.push('no logo', 'no brand emblem', 'no manufacturer logo');
+    } else if (opts.logo === 'same_as_model') {
+      parts.push('LOGO: match exact logo presence and placement shown on reference garment/model');
+    }
   }
 
-  if (opts.zip === 'open') {
-    parts.push('ZIP (MANDATORY): jacket/top zipper must be OPEN showing the neckline/inner layer naturally');
-  } else if (opts.zip === 'close') {
-    parts.push('ZIP (MANDATORY): jacket/top zipper must be fully CLOSED neatly up to the collar');
+  if (show('text')) {
+    if (opts.text === 'with') {
+      parts.push('TEXT (MANDATORY): preserve authentic printed/embroidered text graphics on the garment accurately');
+    } else if (opts.text === 'none') {
+      removeText = true;
+      parts.push('TEXT (MANDATORY): remove all printed/embroidered text, wordmarks, and lettering completely — clean matching fabric only');
+      negs.push('no text on garment', 'no lettering', 'no wordmark', 'no printed slogan');
+    } else if (opts.text === 'same_as_model') {
+      parts.push('TEXT: match exact text graphics shown on reference garment/model');
+    }
   }
 
-  if (opts.capType === 'wear_on_model') {
-    allowHood = true;
-    parts.push('HOODIE CAP (MANDATORY): attached hoodie cap worn UP over the model’s head naturally');
-  } else if (opts.capType === 'on_back') {
-    allowHood = true;
-    parts.push('HOODIE CAP (MANDATORY): attached hoodie cap resting DOWN neatly on the model’s upper back and shoulders');
-  } else if (opts.capType === 'same_as_model') {
-    parts.push('HOODIE CAP / COLLAR (MANDATORY): keep the exact hood/collar style matching the reference garment and model');
+  if (show('zip')) {
+    if (opts.zip === 'open') {
+      parts.push('ZIP (MANDATORY): jacket/top zipper must be OPEN showing the neckline/inner layer naturally');
+    } else if (opts.zip === 'close') {
+      parts.push('ZIP (MANDATORY): jacket/top zipper must be fully CLOSED neatly up to the collar');
+    } else if (opts.zip === 'same_as_model') {
+      parts.push('ZIP: follow exact zipper open/close state shown on reference model/garment');
+    }
+  }
+
+  if (show('capType')) {
+    if (opts.capType === 'wear_on_model') {
+      allowHood = true;
+      parts.push('HOODIE CAP (MANDATORY): attached hoodie cap worn UP over the model’s head naturally');
+    } else if (opts.capType === 'on_back') {
+      allowHood = true;
+      parts.push('HOODIE CAP (MANDATORY): attached hoodie cap resting DOWN neatly on the model’s upper back and shoulders');
+    } else if (opts.capType === 'same_as_model') {
+      parts.push('HOODIE CAP / COLLAR: keep the exact hood/collar style matching the reference garment and model');
+    }
   }
 
   return { promptText: parts.join('. '), negativeAdditions: negs, allowHood, removeLogo, removeText };
@@ -6385,7 +6427,8 @@ app.post('/api/generate', auth.requireUser, async (req, res) => {
       }
 
       const userPrompt = (body.prompt || '').trim();
-      const garmentOptInfo = composeGarmentOptionsServerPrompt(body.garmentOptions);
+      const effectiveTarget = body.tryOnTarget || (body.category === 'bottoms' ? 'lower' : body.category === 'one-pieces' ? 'both' : 'upper');
+      const garmentOptInfo = composeGarmentOptionsServerPrompt(body.garmentOptions, effectiveTarget);
       const userWantsRemoveShivNaresh = /remove.*(?:company.*logo|company.*text|shiv-naresh|shiv naresh)|without.*(?:shiv-naresh|shiv naresh)/i.test(userPrompt);
       const userWantsRemoveAllLogo = garmentOptInfo.removeLogo || /remove.*(?:all\s+logos?|every\s+logo|all\s+branding|unbranded)/i.test(userPrompt);
       const userWantsRemoveLogo = userWantsRemoveShivNaresh || userWantsRemoveAllLogo || /remove.*(?:logo|brand)/i.test(userPrompt);
@@ -7114,6 +7157,7 @@ async function cleanupGenerationMedia(gen, db) {
     gen.url,
     gen.outputUrl,
     gen.highResUrl,
+    gen.thumbUrl,
     ...(Array.isArray(gen.output) ? gen.output : []),
   ].filter((u) => typeof u === 'string' && u.trim().length > 0);
   const uniqueUrls = [...new Set(rawUrls.map((u) => u.trim()))];
@@ -7155,8 +7199,30 @@ async function cleanupGenerationMedia(gen, db) {
     ...[...generatedFiles].map((f) => fs.unlink(path.join(GENERATED, f)).catch(() => {})),
   ]);
 
-  if (db && hostedAssetIds.size > 0) {
-    await db.collection('hosted_assets').deleteMany({ id: { $in: [...hostedAssetIds] } }).catch(() => {});
+  if (db) {
+    if (hostedAssetIds.size > 0) {
+      await db.collection('hosted_assets').deleteMany({ id: { $in: [...hostedAssetIds] } }).catch(() => {});
+    }
+    // Remove orphaned user_uploads & share_links referencing this exact permanently-deleted image
+    const ownerOr = [];
+    if (gen.userId) ownerOr.push({ userId: String(gen.userId) });
+    if (gen.userEmail) ownerOr.push({ userEmail: String(gen.userEmail).toLowerCase().trim() });
+    const urlClauses = uniqueUrls.flatMap((u) => [{ url: u }, { remoteUrl: u }]);
+    const idClauses = [...uploadFiles].map((id) => ({ id }));
+    if ((urlClauses.length > 0 || idClauses.length > 0) && ownerOr.length > 0) {
+      await db.collection('user_uploads').deleteMany({
+        $and: [{ $or: [...urlClauses, ...idClauses] }, { $or: ownerOr }],
+      }).catch(() => {});
+    }
+    if (safeId || uniqueUrls.length > 0) {
+      const linkOr = [
+        ...(safeId ? [{ 'items.id': safeId }] : []),
+        ...(uniqueUrls.length > 0 ? [{ 'items.url': { $in: uniqueUrls } }] : []),
+      ];
+      if (linkOr.length > 0) {
+        await db.collection('share_links').deleteMany({ $or: linkOr }).catch(() => {});
+      }
+    }
   }
 
   try {
