@@ -6020,7 +6020,7 @@ const composeGarmentOptionsServerPrompt = (opts, target = 'both') => {
   }
   const t = target === 'upper' || target === 'lower' ? target : 'both';
   const show = (k) => {
-    if (t === 'upper') return k === 'sleeve' || k === 'logo' || k === 'text' || k === 'zip' || k === 'capType';
+    if (t === 'upper') return k === 'sleeve' || k === 'collarType' || k === 'logo' || k === 'text' || k === 'zip' || k === 'capType';
     if (t === 'lower') return k === 'lowerLength' || k === 'lowerHem' || k === 'logo' || k === 'text';
     return true;
   };
@@ -6100,6 +6100,39 @@ const composeGarmentOptionsServerPrompt = (opts, target = 'both') => {
       parts.push('HOODIE CAP (MANDATORY): attached hoodie cap resting DOWN neatly on the model’s upper back and shoulders');
     } else if (opts.capType === 'same_as_model') {
       parts.push('HOODIE CAP / COLLAR: keep the exact hood/collar style matching the reference garment and model');
+    }
+  }
+
+  if (show('collarType') && opts.collarType && opts.collarType !== 'skip') {
+    if (opts.collarType === 'same_as_model') {
+      parts.push('COLLAR / NECKLINE TYPE: keep exact collar/neckline style shown on reference model/garment');
+    } else {
+      // Allowlist collar IDs so untrusted client input cannot inject arbitrary prompt text
+      const COLLAR_PROMPT_MAP = {
+        'round-neck': 'Round Neck (classic round circular neckline)',
+        'crew-neck': 'Crew Neck (close-fitting crew neck ribbed round neckline)',
+        'scoop-neck': 'Scoop Neck (wider and deeper scoop round neckline)',
+        'v-neck': 'V-Neck (V-shaped V-neck collar)',
+        'deep-v-neck': 'Deep V-Neck (pronounced deep V-neck collar)',
+        'double-v-neck': 'Double V-Neck (double-layered striped V-neck collar)',
+        'funnel-neck': 'Funnel Neck (high snug funnel neck collar)',
+        'turtleneck': 'Turtleneck (high folded turtleneck collar covering the neck)',
+        'mock-neck': 'Mock Neck (short stand-up mock neck collar)',
+        'stand-collar': 'Stand Collar (neat upright mandarin/stand collar without folds)',
+        'hooded-neck': 'Hooded Neck (attached hooded neckline with hoodie cap)',
+        'cowl-neck': 'Cowl Neck (loose draped cowl neckline)',
+        'polo-collar': 'Polo Collar (sporty folded polo collar with button placket)',
+        'shirt-collar': 'Shirt Collar (classic pointed shirt collar)',
+        'henley-neck': 'Henley Neck (round henley neckline with front button placket)',
+        'spread-collar': 'Spread Collar (wide spread collar)',
+      };
+      const collarDesc = typeof opts.collarType === 'string' && Object.prototype.hasOwnProperty.call(COLLAR_PROMPT_MAP, opts.collarType)
+        ? COLLAR_PROMPT_MAP[opts.collarType]
+        : '';
+      if (collarDesc) {
+        if (opts.collarType === 'hooded-neck') allowHood = true;
+        parts.push(`COLLAR / NECKLINE TYPE (MANDATORY): ${collarDesc}`);
+      }
     }
   }
 

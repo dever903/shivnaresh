@@ -8,6 +8,26 @@ export type LowerHemOption = 'rubber' | 'open' | 'same_as_model' | 'skip' | '';
 export type BinaryToggleOption = 'with' | 'none' | 'same_as_model' | 'skip' | '';
 export type ZipOption = 'open' | 'close' | 'same_as_model' | 'skip' | '';
 export type CapTypeOption = 'wear_on_model' | 'on_back' | 'same_as_model' | 'skip' | '';
+export type CollarTypeOption = string;
+
+export const COLLAR_OPTIONS: ReadonlyArray<{ id: string; label: string; img: string; promptText: string }> = [
+  { id: 'round-neck', label: 'Round Neck', img: '/garment-options/collar/round-neck.jpg', promptText: 'classic round circular neckline' },
+  { id: 'crew-neck', label: 'Crew Neck', img: '/garment-options/collar/crew-neck.jpg', promptText: 'close-fitting crew neck ribbed round neckline' },
+  { id: 'scoop-neck', label: 'Scoop Neck', img: '/garment-options/collar/scoop-neck.jpg', promptText: 'wider and deeper scoop round neckline' },
+  { id: 'v-neck', label: 'V-Neck', img: '/garment-options/collar/v-neck.jpg', promptText: 'V-shaped V-neck collar' },
+  { id: 'deep-v-neck', label: 'Deep V-Neck', img: '/garment-options/collar/deep-v-neck.jpg', promptText: 'pronounced deep V-neck collar' },
+  { id: 'double-v-neck', label: 'Double V-Neck', img: '/garment-options/collar/double-v-neck.jpg', promptText: 'double-layered striped V-neck collar' },
+  { id: 'funnel-neck', label: 'Funnel Neck', img: '/garment-options/collar/funnel-neck.jpg', promptText: 'high snug funnel neck collar' },
+  { id: 'turtleneck', label: 'Turtleneck', img: '/garment-options/collar/turtleneck.jpg', promptText: 'high folded turtleneck collar covering the neck' },
+  { id: 'mock-neck', label: 'Mock Neck', img: '/garment-options/collar/mock-neck.jpg', promptText: 'short stand-up mock neck collar' },
+  { id: 'stand-collar', label: 'Stand Collar', img: '/garment-options/collar/stand-collar.jpg', promptText: 'neat upright mandarin/stand collar without folds' },
+  { id: 'hooded-neck', label: 'Hooded Neck', img: '/garment-options/collar/hooded-neck.jpg', promptText: 'attached hooded neckline with hoodie cap' },
+  { id: 'cowl-neck', label: 'Cowl Neck', img: '/garment-options/collar/cowl-neck.jpg', promptText: 'loose draped cowl neckline' },
+  { id: 'polo-collar', label: 'Polo Collar', img: '/garment-options/collar/polo-collar.jpg', promptText: 'sporty folded polo collar with button placket' },
+  { id: 'shirt-collar', label: 'Shirt Collar', img: '/garment-options/collar/shirt-collar.jpg', promptText: 'classic pointed shirt collar' },
+  { id: 'henley-neck', label: 'Henley Neck', img: '/garment-options/collar/henley-neck.jpg', promptText: 'round henley neckline with front button placket' },
+  { id: 'spread-collar', label: 'Spread Collar', img: '/garment-options/collar/spread-collar.jpg', promptText: 'wide spread collar' },
+];
 
 export interface GarmentOptions {
   sleeve: SleeveOption;
@@ -17,6 +37,7 @@ export interface GarmentOptions {
   text: BinaryToggleOption;
   zip: ZipOption;
   capType: CapTypeOption;
+  collarType: CollarTypeOption;
 }
 
 export const EMPTY_GARMENT_OPTIONS: GarmentOptions = {
@@ -27,12 +48,13 @@ export const EMPTY_GARMENT_OPTIONS: GarmentOptions = {
   text: '',
   zip: '',
   capType: '',
+  collarType: '',
 };
 
 export function getVisibleGarmentFields(target: TryOnTargetKind): Array<keyof GarmentOptions> {
-  if (target === 'upper') return ['sleeve', 'logo', 'text', 'zip', 'capType'];
+  if (target === 'upper') return ['sleeve', 'collarType', 'logo', 'text', 'zip', 'capType'];
   if (target === 'lower') return ['lowerLength', 'lowerHem', 'logo', 'text'];
-  return ['sleeve', 'lowerLength', 'lowerHem', 'logo', 'text', 'zip', 'capType'];
+  return ['sleeve', 'collarType', 'lowerLength', 'lowerHem', 'logo', 'text', 'zip', 'capType'];
 }
 
 export function isGarmentOptionsComplete(opts?: GarmentOptions | null, target: TryOnTargetKind = 'both'): boolean {
@@ -99,6 +121,16 @@ export function composeGarmentOptionsPrompt(opts?: GarmentOptions | null, target
     if (opts.capType === 'wear_on_model') parts.push('HOODIE CAP: attached hoodie cap worn UP over the model’s head naturally');
     else if (opts.capType === 'on_back') parts.push('HOODIE CAP: attached hoodie cap resting DOWN neatly on the model’s upper back/shoulders');
     else if (opts.capType === 'same_as_model') parts.push('HOODIE CAP / COLLAR: follow the exact hood/collar style shown on the garment/model reference');
+  }
+
+  if (visible.has('collarType') && opts.collarType && opts.collarType !== 'skip') {
+    if (opts.collarType === 'same_as_model') {
+      parts.push('COLLAR / NECKLINE TYPE: keep the exact collar/neckline style shown on the reference model/garment');
+    } else {
+      const found = COLLAR_OPTIONS.find((c) => c.id === opts.collarType);
+      const collarDesc = found ? `${found.label} (${found.promptText})` : opts.collarType;
+      parts.push(`COLLAR / NECKLINE TYPE: ${collarDesc}`);
+    }
   }
 
   return parts.join('. ');
@@ -250,6 +282,7 @@ export function GarmentOptionsPanel({
 }: GarmentOptionsPanelProps) {
   const [scope, setScope] = useState<'all' | 'selective'>('all');
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [collarPickerOpen, setCollarPickerOpen] = useState(false);
   const [draft, setDraft] = useState<GarmentOptions>(() => {
     const first = poses[0] ? poseOptionsMap[poses[0].key] : undefined;
     return first ? { ...EMPTY_GARMENT_OPTIONS, ...first } : { ...EMPTY_GARMENT_OPTIONS };
@@ -295,6 +328,7 @@ export function GarmentOptionsPanel({
       ...(visibleFields.has('text') ? { text: 'skip' } : {}),
       ...(visibleFields.has('zip') ? { zip: 'skip' } : {}),
       ...(visibleFields.has('capType') ? { capType: 'skip' } : {}),
+      ...(visibleFields.has('collarType') ? { collarType: 'skip' } : {}),
     };
     setDraft(skipped);
     const nextMap: Record<string, GarmentOptions> = { ...poseOptionsMap };
@@ -323,7 +357,7 @@ export function GarmentOptionsPanel({
             ? 'border-emerald-300 bg-emerald-50/40'
             : 'border-emerald-500/35 bg-emerald-950/20'
           : isLight
-            ? 'border-amber-300 bg-amber-50/50'
+            ? 'border-[#93b4e0] bg-[#dbe6f6]/80'
             : 'border-amber-500/40 bg-amber-950/15'
       }`}
     >
@@ -548,6 +582,149 @@ export function GarmentOptionsPanel({
             isLight={isLight}
           />
         )}
+
+        {visibleFields.has('collarType') && (() => {
+          const pickedCollar = COLLAR_OPTIONS.find((c) => c.id === draft.collarType);
+          const isSkipped = draft.collarType === 'skip';
+          const isSame = draft.collarType === 'same_as_model';
+          return (
+            <div
+              className={`md:col-span-2 rounded-xl border p-2.5 space-y-2 transition-colors ${
+                isSkipped
+                  ? isLight
+                    ? 'border-gray-200 bg-gray-100/60 opacity-75'
+                    : 'border-white/10 bg-black/20 opacity-75'
+                  : isLight
+                    ? 'border-gray-200 bg-white'
+                    : 'border-white/10 bg-black/25'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span className={`font-semibold uppercase tracking-wide ${isLight ? 'text-slate-800' : 'text-white/85'}`}>
+                  Collar / Neckline Type {!isSkipped && <span className="text-red-400">*</span>}
+                </span>
+                {isSkipped ? (
+                  <span className={`text-[9px] font-semibold ${isLight ? 'text-gray-600' : 'text-white/55'}`}>Skipped (no prompt text)</span>
+                ) : !draft.collarType ? (
+                  <span className={`text-[9px] font-semibold ${isLight ? 'text-[#102347]' : 'text-amber-400'}`}>Required</span>
+                ) : (
+                  <span className={`text-[9px] font-semibold inline-flex items-center gap-0.5 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                    <Check className="h-2.5 w-2.5" /> {pickedCollar ? pickedCollar.label : 'Same as Model'}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCollarPickerOpen((v) => !v)}
+                  className={`flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-[11px] font-semibold transition active:scale-[0.98] cursor-pointer ${
+                    pickedCollar
+                      ? isLight
+                        ? 'border-[#C9A468] bg-[#C9A468]/20 text-[#1A1408]'
+                        : 'border-[#C9A468] bg-[#C9A468]/15 text-[#f5f0e7]'
+                      : isLight
+                        ? 'border-[#93b4e0] bg-[#dbe6f6] text-[#102347] hover:bg-[#cddcf2]'
+                        : 'border-white/20 bg-white/5 text-white/90 hover:bg-white/10'
+                  }`}
+                >
+                  {pickedCollar && (
+                    <img
+                      src={pickedCollar.img}
+                      alt={pickedCollar.label}
+                      className="h-6 w-8 rounded object-cover border border-white/20 shrink-0"
+                    />
+                  )}
+                  <span>
+                    {collarPickerOpen
+                      ? 'Hide 16 Collar Types'
+                      : pickedCollar
+                        ? `Collar: ${pickedCollar.label} (Change)`
+                        : 'Select Collar Type (16 Styles)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => { updateDraft({ collarType: 'same_as_model' }); setCollarPickerOpen(false); }}
+                  className={`rounded-lg border px-3 py-2 text-[10px] font-semibold transition cursor-pointer ${
+                    isSame
+                      ? 'border-[#C9A468] bg-[#C9A468] text-[#1A1408]'
+                      : isLight
+                        ? 'border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100'
+                        : 'border-white/15 bg-black/30 text-white/75 hover:bg-white/10'
+                  }`}
+                >
+                  Same as Model
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => { updateDraft({ collarType: 'skip' }); setCollarPickerOpen(false); }}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-3 py-2 text-[10px] font-semibold transition cursor-pointer ${
+                    isSkipped
+                      ? isLight
+                        ? 'border-gray-400 bg-gray-200 text-gray-900'
+                        : 'border-white/40 bg-white/20 text-white'
+                      : isLight
+                        ? 'border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100'
+                        : 'border-white/15 bg-black/30 text-white/75 hover:bg-white/10'
+                  }`}
+                >
+                  <SkipForward className="h-3 w-3 shrink-0" />
+                  <span>Skip</span>
+                </button>
+              </div>
+
+              {collarPickerOpen && (
+                <div className={`grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t ${isLight ? 'border-gray-200' : 'border-white/10'}`}>
+                  {COLLAR_OPTIONS.map((c) => {
+                    const active = draft.collarType === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          updateDraft({ collarType: c.id });
+                          setCollarPickerOpen(false);
+                        }}
+                        className={`overflow-hidden rounded-lg border text-left transition active:scale-[0.98] cursor-pointer ${
+                          active
+                            ? 'border-[#C9A468] ring-2 ring-[#C9A468] bg-[#C9A468]/10'
+                            : isLight
+                              ? 'border-gray-200 bg-gray-50 hover:border-[#93b4e0]'
+                              : 'border-white/15 bg-black/40 hover:border-white/35'
+                        }`}
+                      >
+                        <div className="aspect-[16/10] w-full overflow-hidden bg-[#eceef1]">
+                          <img
+                            src={c.img}
+                            alt={c.label}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                        <div
+                          className={`px-2 py-1 text-[10px] font-semibold flex items-center justify-between gap-1 ${
+                            active
+                              ? 'bg-[#C9A468] text-[#1A1408]'
+                              : isLight
+                                ? 'bg-white text-gray-900'
+                                : 'bg-[#14161A] text-white/90'
+                          }`}
+                        >
+                          <span className="truncate">{c.label}</span>
+                          {active && <Check className="h-2.5 w-2.5 shrink-0" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {poses.length > 1 && scope === 'selective' && (

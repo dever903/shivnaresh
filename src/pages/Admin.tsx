@@ -2261,7 +2261,7 @@ ${log.stack || 'None'}
 
             {/* Live Fashn.ai Credit Badge */}
             {access?.admin && (
-              <div className={`hidden sm:flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${isLight ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              <div className={`hidden sm:flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${isLight ? 'border-[#93b4e0] bg-[#dbe6f6] text-[#102347]' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
                 }`}>
                 <span>Fashn.ai: {fashnCredits?.configured === false ? 'Key Not Set' : (fashnCredits?.total ?? '—')} credits</span>
                 <button
@@ -2498,7 +2498,7 @@ ${log.stack || 'None'}
             </p>
             {/* Live Fashn.ai Credit Badge */}
             {access?.admin && (
-              <div className={`hidden sm:flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${isLight ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              <div className={`hidden sm:flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${isLight ? 'border-[#93b4e0] bg-[#dbe6f6] text-[#102347]' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
                 }`}>
                 <span>Fashn.ai: {fashnCredits?.configured === false ? 'Key Not Set' : (fashnCredits?.total ?? '—')} credits</span>
                 <button
@@ -3758,7 +3758,7 @@ ${log.stack || 'None'}
                     <button
                       type="button"
                       onClick={() => dispatchZipInputRef.current?.click()}
-                      className={`p-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${isLight ? 'border-amber-200 bg-amber-50/70 hover:bg-amber-100 text-amber-900' : 'border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300'
+                      className={`p-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${isLight ? 'border-[#93b4e0] bg-[#dbe6f6]/80 hover:bg-[#cddcf2] text-[#102347]' : 'border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300'
                         }`}
                     >
                       <FileArchive className="w-4 h-4 text-amber-400" />
@@ -9684,7 +9684,7 @@ ${log.stack || 'None'}
                     <label
                       key={item.id}
                       className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer transition ${checked
-                        ? isLight ? 'border-amber-500 bg-amber-50/50' : 'border-amber-500/60 bg-amber-500/10'
+                        ? isLight ? 'border-[#93b4e0] bg-[#dbe6f6]/80' : 'border-amber-500/60 bg-amber-500/10'
                         : isLight ? 'border-gray-200 bg-white hover:bg-gray-50' : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
                         }`}
                     >

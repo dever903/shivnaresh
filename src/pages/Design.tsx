@@ -1358,7 +1358,7 @@ function GarmentPhotoTourModal({
                 {/* Technical Reason Callout */}
                 <div
                   className={`rounded-xl border p-3 min-h-[52px] ${isLight
-                    ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+                    ? 'border-[#93b4e0] bg-[#dbe6f6]/80 text-[#102347]'
                     : 'border-amber-500/20 bg-amber-950/30 text-amber-200/90'
                     }`}
                 >
@@ -4513,7 +4513,7 @@ function MySetsPanel({
                             type="button"
                             onClick={() => onSendToDescription([gen])}
                             className={`w-full rounded-lg border py-1.5 px-1 text-[10px] font-bold transition cursor-pointer flex items-center justify-center gap-1 shadow-xs ${isLight
-                              ? 'bg-amber-50 hover:bg-amber-500 border-amber-200 text-amber-800 hover:text-black'
+                              ? 'bg-[#dbe6f6] hover:bg-amber-500 border-[#93b4e0] text-[#102347] hover:text-black'
                               : 'bg-amber-500/10 hover:bg-amber-500 text-amber-300 hover:text-black border-amber-500/30'
                               }`}
                             title="Send this image directly to AI Description Studio for product titles & description"
@@ -6938,7 +6938,7 @@ function CustomRequestsPanel({
                                 {zips.map((zip, zIdx) => (
                                   <div
                                     key={zIdx}
-                                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${isLight ? 'bg-amber-50/60 border-amber-200' : 'bg-amber-500/10 border-amber-500/25'
+                                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${isLight ? 'bg-[#dbe6f6]/80 border-[#93b4e0] text-[#102347]' : 'bg-amber-500/10 border-amber-500/25'
                                       }`}
                                   >
                                     <div className="flex items-center gap-3 truncate">
@@ -13693,7 +13693,7 @@ return (
             <p>
               Are you sure you want to change render quality from <strong className={isLight ? 'text-gray-900' : 'text-white'}>1K Standard</strong> to <strong className="text-purple-400">2K Ultra HD</strong>?
             </p>
-            <div className={`rounded-lg p-2.5 flex items-start gap-2 text-xs border ${isLight ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-amber-500/10 border-amber-500/20 text-amber-300'
+            <div className={`rounded-lg p-2.5 flex items-start gap-2 text-xs border ${isLight ? 'bg-[#dbe6f6] border-[#93b4e0] text-[#102347]' : 'bg-amber-500/10 border-amber-500/20 text-amber-300'
               }`}>
               <span className="font-bold">⚡ Notice:</span>
               <span>2K Ultra HD consumes <strong className="underline">3 credits</strong> per generation photoshoot instead of 1 credit.</span>
@@ -13936,19 +13936,19 @@ return (
     {!embeddedEraseMode && (
     <header className={`sticky top-0 z-40 border-b transition-colors ${isLight ? 'border-[#C9A468]/30 bg-[#5E4F45]' : 'border-white/10 bg-[#08080a]/95'
       }`}>
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5 sm:px-8">
-        <div className="flex items-center gap-3">
-          <a href="/" className={`flex items-center gap-2 text-xs font-semibold tracking-[0.2em] ${isLight ? 'text-[#f5f0e7]' : 'text-white'}`}>
-            <img src="/pixeljadu-logo.png" alt="PixelJadu" className="h-7 w-auto object-contain rounded-sm" />
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-6">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <a href="/" className={`flex shrink-0 items-center gap-2 text-xs font-semibold tracking-[0.18em] whitespace-nowrap ${isLight ? 'text-[#f5f0e7]' : 'text-white'}`}>
+            <img src="/pixeljadu-logo.png" alt="PixelJadu" className="h-6 w-auto object-contain rounded-sm" />
             PixelJadu
           </a>
-          <span className={`hidden sm:inline-block rounded-full px-2.5 py-0.5 text-[9px] font-semibold uppercase tracking-widest ${isLight ? 'bg-[#263B32] text-[#E7CFA4] border border-[#C9A468]/30' : 'bg-white/5 text-white/50'
+          <span className={`hidden xl:inline-block rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest ${isLight ? 'bg-[#263B32] text-[#E7CFA4] border border-[#C9A468]/30' : 'bg-white/5 text-white/50'
             }`}>
             STUDIO
           </span>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 text-xs flex-wrap justify-end">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 text-[11px] flex-wrap lg:flex-nowrap justify-end">
           {/* Mobile & Desktop PWA Install Button (Android + iOS) */}
           <InstallAppButton compact />
           {/* User Cursor Mode Toggle (Bird / Normal) */}
@@ -13962,14 +13962,16 @@ return (
                 setUserCursorMode(isNorm ? 'bird' : 'normal');
               } catch { }
             }}
-            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${isLight ? 'border-[#C9A468]/40 bg-[#4e4139] text-white hover:bg-[#3f342d]' : 'border-white/15 bg-white/5 text-white/85 hover:bg-white/15'}`}
+            className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${isLight ? 'border-[#C9A468]/40 bg-[#4e4139] text-white hover:bg-[#3f342d]' : 'border-white/15 bg-white/5 text-white/85 hover:bg-white/15'}`}
             title="Switch between Bird Cursor and Normal Cursor"
           >
-            {userCursorMode === 'normal' ? '🖱️ Normal Cursor' : '🐦 Bird Cursor'}
+            {userCursorMode === 'normal' ? 'Cursor' : 'Bird'}
           </button>
 
           {/* Theme Toggle */}
-          <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
+          <div className="shrink-0">
+            <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
+          </div>
 
           {/* Photoshoot Quota Counter Pill */}
           {user && (() => {
@@ -13978,13 +13980,13 @@ return (
             const leftCount = Math.max(0, totalQuota - doneCount);
             return (
               <span
-                className={`hidden sm:inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${isLight ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#f5f0e7]' : 'border-white/10 bg-white/5 text-slate-200'
+                className={`hidden sm:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${isLight ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#f5f0e7]' : 'border-white/10 bg-white/5 text-slate-200'
                   }`}
                 title={`Photoshoots: ${doneCount}/${totalQuota} used (${leftCount} left)`}
               >
-                <Camera className="w-3.5 h-3.5 text-[#e5373f]" />
+                <Camera className="w-3 h-3 text-[#e5373f]" />
                 <span>
-                  📸 {doneCount}/{totalQuota} ({leftCount} Left)
+                  {doneCount}/{totalQuota} ({leftCount})
                 </span>
               </span>
             );
@@ -13993,22 +13995,22 @@ return (
           {/* Top Right Credit Status Pill — Visible Across ALL Tabs */}
           <a
             href="/pricing"
-            className="flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 text-xs font-semibold text-amber-500 hover:border-amber-400 hover:bg-amber-500/20 transition-colors shadow-sm"
+            className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-500 hover:border-amber-400 hover:bg-amber-500/20 transition-colors shadow-sm"
             title={user?.tier === 'ultra' ? 'Ultra Active Plan' : 'Click to view pricing & upgrade credits'}
           >
-            <span>{user ? `${user.credits} credits` : '...'}</span>
+            <span>{user ? `${user.credits} cr` : '...'}</span>
             {user?.tier && (
               <span className={`text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-full ${user.tier === 'ultra' || user.tier === 'enterprise'
-                ? 'bg-purple-500/30 text-purple-400'
+                ? 'bg-amber-400/25 text-amber-200'
                 : user.tier === 'pro'
-                  ? 'bg-blue-500/30 text-blue-400'
-                  : isLight ? 'bg-[#B1A38E] text-[#1A1408] font-bold border border-[#1A1408]/15' : 'bg-[#B1A38E] text-[#1A1408] font-bold'
+                  ? 'bg-sky-500/25 text-sky-300'
+                  : 'bg-[#B1A38E] text-[#1A1408] font-bold border border-[#1A1408]/15'
                 }`}>
                 {user.tier}
               </span>
             )}
             {user?.tier !== 'ultra' && (
-              <span className="text-[10px] font-semibold uppercase text-[#facc15] bg-black/40 px-1.5 py-0.5 rounded-full ml-1">
+              <span className="text-[9px] font-semibold uppercase text-[#facc15] bg-black/40 px-1.5 py-0.5 rounded-full">
                 + Upgrade
               </span>
             )}
@@ -14019,11 +14021,11 @@ return (
             <button
               type="button"
               onClick={() => setShowProfileModal(true)}
-              className={`flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${isLight
+              className={`flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] font-semibold transition-colors ${isLight
                 ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#f5f0e7] hover:bg-[#3f342d] hover:border-[#C9A468] shadow-sm'
                 : 'border-white/15 bg-white/5 text-white hover:bg-white/10 hover:border-white/30'
                 }`}
-              title="View & Edit Profile"
+              title={`${user.name || 'Profile'} — View & Edit Profile`}
             >
               {user.avatar ? (
                 <img src={user.avatar} alt="Profile" className="h-5 w-5 rounded-full object-cover ring-1 ring-[#e5373f]" />
@@ -14032,15 +14034,9 @@ return (
                   {user.name ? user.name[0].toUpperCase() : <UserIcon className="h-3 w-3 text-white" />}
                 </span>
               )}
-              <span className="hidden md:inline-block max-w-[100px] truncate">{user.name || 'Profile'}</span>
+              <span className="hidden xl:inline-block max-w-[92px] truncate pr-0.5">{user.name || 'Profile'}</span>
             </button>
           )}
-
-          <div className={`h-4 w-px hidden sm:block ${isLight ? 'bg-[#C9A468]/30' : 'bg-white/10'}`} />
-
-          <a href="/pricing" className={`hidden sm:inline-block transition-colors ${isLight ? 'text-[#E2DDD4] hover:text-[#f5f0e7]' : 'text-white/50 hover:text-white'}`}>
-            Pricing
-          </a>
 
           {user ? (
             <button
@@ -14050,7 +14046,7 @@ return (
                 try { localStorage.removeItem('cached_current_user'); } catch { }
                 window.location.replace('/login');
               }}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-wider transition-colors duration-200 shadow-sm ${isLight
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider transition-colors duration-200 shadow-sm ${isLight
                 ? 'border-red-300/40 bg-red-950/40 text-red-200 hover:border-red-400 hover:bg-red-900/60 hover:text-white'
                 : 'border-red-500/30 bg-red-500/10 text-red-400 hover:border-red-500/60 hover:bg-red-500/20 hover:text-red-300'
                 }`}
@@ -14066,7 +14062,7 @@ return (
           ) : (
             <a
               href="/login?next=%2Fdesign"
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#C9A468] px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-[#1A1408] shadow-sm transition hover:brightness-105"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full bg-[#C9A468] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#1A1408] shadow-sm transition hover:brightness-105"
             >
               Sign in
             </a>
@@ -14076,7 +14072,7 @@ return (
 
       {/* Studio Sub-Navigation Tabs */}
       <div className={`border-t border-b transition-colors ${isLight ? 'border-[#C9A468]/30 bg-[#263B32]' : 'border-white/[0.08] bg-black/40'}`}>
-        <div className="mx-auto flex max-w-6xl px-5 sm:px-8 py-2 gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="mx-auto flex max-w-7xl px-4 sm:px-6 py-1.5 gap-1.5 overflow-x-auto no-scrollbar">
           {visibleStudioTabs.map((v) => (
             <button
               key={v.id}
@@ -17472,7 +17468,7 @@ return (
 
                 {/* Athlete Sports Equipment & Prop Preservation Notice */}
                 {effectiveModels.length > 0 && (
-                  <div className={`mt-3 rounded-xl border p-2.5 text-[11px] leading-relaxed flex items-start gap-2 ${isLight ? 'border-amber-200 bg-amber-50/80 text-amber-950' : 'border-amber-500/20 bg-amber-500/10 text-amber-200'
+                  <div className={`mt-3 rounded-xl border p-2.5 text-[11px] leading-relaxed flex items-start gap-2 ${isLight ? 'border-[#93b4e0] bg-[#dbe6f6]/80 text-[#102347]' : 'border-amber-500/20 bg-amber-500/10 text-amber-200'
                     }`}>
                     <span className="text-sm shrink-0">🏀</span>
                     <div>
@@ -18600,7 +18596,7 @@ return (
             {isEraseMode && result && (
               <div
                 className={`p-3 sm:p-4 border-t border-b flex flex-col gap-3 transition-all ${isLight
-                    ? 'bg-amber-50 border-amber-300 text-slate-950 shadow-inner'
+                    ? 'bg-[#dbe6f6] border-[#93b4e0] text-[#102347] shadow-inner'
                     : 'bg-zinc-900 border-amber-400/50 text-white shadow-xl'
                   }`}
               >
