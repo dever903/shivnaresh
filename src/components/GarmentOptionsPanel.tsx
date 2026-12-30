@@ -357,7 +357,7 @@ export function GarmentOptionsPanel({
             ? 'border-emerald-300 bg-emerald-50/40'
             : 'border-emerald-500/35 bg-emerald-950/20'
           : isLight
-            ? 'border-[#93b4e0] bg-[#dbe6f6]/80'
+            ? 'border-[#264173] bg-[#0f1f3d] text-[#eef4ff]'
             : 'border-amber-500/40 bg-amber-950/15'
       }`}
     >
@@ -606,7 +606,7 @@ export function GarmentOptionsPanel({
                 {isSkipped ? (
                   <span className={`text-[9px] font-semibold ${isLight ? 'text-gray-600' : 'text-white/55'}`}>Skipped (no prompt text)</span>
                 ) : !draft.collarType ? (
-                  <span className={`text-[9px] font-semibold ${isLight ? 'text-[#102347]' : 'text-amber-400'}`}>Required</span>
+                  <span className={`text-[9px] font-semibold ${isLight ? 'text-[#0f1f3d]' : 'text-amber-400'}`}>Required</span>
                 ) : (
                   <span className={`text-[9px] font-semibold inline-flex items-center gap-0.5 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                     <Check className="h-2.5 w-2.5" /> {pickedCollar ? pickedCollar.label : 'Same as Model'}
@@ -624,7 +624,7 @@ export function GarmentOptionsPanel({
                         ? 'border-[#C9A468] bg-[#C9A468]/20 text-[#1A1408]'
                         : 'border-[#C9A468] bg-[#C9A468]/15 text-[#f5f0e7]'
                       : isLight
-                        ? 'border-[#93b4e0] bg-[#dbe6f6] text-[#102347] hover:bg-[#cddcf2]'
+                        ? 'border-[#264173] bg-[#0f1f3d] text-[#eef4ff] hover:bg-[#162d57]'
                         : 'border-white/20 bg-white/5 text-white/90 hover:bg-white/10'
                   }`}
                 >
@@ -692,7 +692,7 @@ export function GarmentOptionsPanel({
                           active
                             ? 'border-[#C9A468] ring-2 ring-[#C9A468] bg-[#C9A468]/10'
                             : isLight
-                              ? 'border-gray-200 bg-gray-50 hover:border-[#93b4e0]'
+                              ? 'border-gray-200 bg-gray-50 hover:border-[#264173]'
                               : 'border-white/15 bg-black/40 hover:border-white/35'
                         }`}
                       >

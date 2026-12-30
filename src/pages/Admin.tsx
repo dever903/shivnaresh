@@ -30,6 +30,7 @@ import {
   downloadDirectFile,
 } from '../lib/api';
 import { useTheme, ThemeToggle } from '../lib/theme';
+import { AdminLiveHelpTab } from '../components/AdminLiveHelpTab';
 import {
   AlertTriangle,
   BarChart3,
@@ -121,6 +122,7 @@ const DEFAULT_FEATURE_CONTROLS: FeatureControls = {
     dropLink: true,
     colorSwap: true,
     angleMemory: true,
+    liveHelp: true,
   },
 };
 
@@ -150,7 +152,7 @@ export default function Admin() {
 
   /* Tab Navigation */
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'requests' | 'user-sets' | 'photoshoots' | 'users' | 'generations' | 'gateway' | 'storage' | 'features' | 'cursor' | 'settings' | 'models' | 'problems'
+    'overview' | 'requests' | 'user-sets' | 'photoshoots' | 'users' | 'generations' | 'gateway' | 'storage' | 'features' | 'cursor' | 'live-help' | 'settings' | 'models' | 'problems'
   >('overview');
 
   /* Photoshoot Quota Offer & Query State */
@@ -2261,7 +2263,7 @@ ${log.stack || 'None'}
 
             {/* Live Fashn.ai Credit Badge */}
             {access?.admin && (
-              <div className={`hidden sm:flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${isLight ? 'border-[#93b4e0] bg-[#dbe6f6] text-[#102347]' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              <div className={`hidden sm:flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${isLight ? 'border-[#264173] bg-[#0f1f3d] text-[#eef4ff]' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
                 }`}>
                 <span>Fashn.ai: {fashnCredits?.configured === false ? 'Key Not Set' : (fashnCredits?.total ?? '—')} credits</span>
                 <button
@@ -2363,6 +2365,7 @@ ${log.stack || 'None'}
                   badge: binCount > 0 ? binCount : undefined,
                 },
                 { id: 'features', label: 'Feature Control', icon: SlidersHorizontal },
+                { id: 'live-help', label: 'Live Help', icon: Users },
                 { id: 'cursor', label: 'Cursor Settings', icon: Sparkles },
                 {
                   id: 'problems',
@@ -2498,7 +2501,7 @@ ${log.stack || 'None'}
             </p>
             {/* Live Fashn.ai Credit Badge */}
             {access?.admin && (
-              <div className={`hidden sm:flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${isLight ? 'border-[#93b4e0] bg-[#dbe6f6] text-[#102347]' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              <div className={`hidden sm:flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${isLight ? 'border-[#264173] bg-[#0f1f3d] text-[#eef4ff]' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
                 }`}>
                 <span>Fashn.ai: {fashnCredits?.configured === false ? 'Key Not Set' : (fashnCredits?.total ?? '—')} credits</span>
                 <button
@@ -3758,7 +3761,7 @@ ${log.stack || 'None'}
                     <button
                       type="button"
                       onClick={() => dispatchZipInputRef.current?.click()}
-                      className={`p-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${isLight ? 'border-[#93b4e0] bg-[#dbe6f6]/80 hover:bg-[#cddcf2] text-[#102347]' : 'border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300'
+                      className={`p-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${isLight ? 'border-[#264173] bg-[#0f1f3d] hover:bg-[#162d57] text-[#eef4ff]' : 'border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300'
                         }`}
                     >
                       <FileArchive className="w-4 h-4 text-amber-400" />
@@ -5700,7 +5703,7 @@ ${log.stack || 'None'}
           </div>
 
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">Studio Features (7)</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider opacity-55 mb-2.5">Studio Features (8)</p>
             <div className="space-y-2">
               {([
                 { key: 'hdLogo', label: 'HD Logo Studio' },
@@ -5710,6 +5713,7 @@ ${log.stack || 'None'}
                 { key: 'dropLink', label: 'Public Drop Link' },
                 { key: 'colorSwap', label: 'Color Swap' },
                 { key: 'angleMemory', label: 'Angle Memory Presets' },
+                { key: 'liveHelp', label: 'Live Help (Co-Browse)' },
               ] as const).map((item) => {
                 const enabled = featureControls.features[item.key] !== false;
                 return (
@@ -9684,7 +9688,7 @@ ${log.stack || 'None'}
                     <label
                       key={item.id}
                       className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer transition ${checked
-                        ? isLight ? 'border-[#93b4e0] bg-[#dbe6f6]/80' : 'border-amber-500/60 bg-amber-500/10'
+                        ? isLight ? 'border-[#264173] bg-[#0f1f3d] text-[#eef4ff]' : 'border-amber-500/60 bg-amber-500/10'
                         : isLight ? 'border-gray-200 bg-white hover:bg-gray-50' : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
                         }`}
                     >
@@ -9750,6 +9754,7 @@ ${log.stack || 'None'}
       {activeTab === 'generations' && renderGenerations()}
       {activeTab === 'storage' && renderStorage()}
       {activeTab === 'features' && renderFeatureControls()}
+      {activeTab === 'live-help' && <AdminLiveHelpTab isLight={isLight} />}
       {activeTab === 'cursor' && renderCursorSettings()}
       {activeTab === 'settings' && renderSettings()}
       {activeTab === 'models' && renderModels()}

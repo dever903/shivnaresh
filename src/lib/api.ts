@@ -28,6 +28,7 @@ export type FeatureControls = {
     dropLink: boolean;
     colorSwap: boolean;
     angleMemory: boolean;
+    liveHelp?: boolean;
   };
 };
 

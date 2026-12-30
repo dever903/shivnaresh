@@ -29,6 +29,7 @@ import {
   isB2Url,
   safeB2Key,
 } from './b2Storage.mjs';
+import { registerLiveHelpRoutes } from './liveHelp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -303,6 +304,7 @@ const DEFAULTS = {
       dropLink: true,
       colorSwap: true,
       angleMemory: true,
+      liveHelp: true,
     },
   },
 };
@@ -2646,6 +2648,7 @@ const DEFAULT_FEATURE_CONTROLS = {
     dropLink: true,
     colorSwap: true,
     angleMemory: true,
+    liveHelp: true,
   },
 };
 
@@ -11972,6 +11975,9 @@ app.post('/api/admin/b2/sync', requireAdmin, async (_req, res) => {
   void syncAllReadyAndModelsToB2();
   res.json({ ok: true, started: true, message: 'Background sync started for Ready to Use images and Models.' });
 });
+
+/* ------------------------------------------- Real-Time Website-Only Live Help (Co-Browse) */
+registerLiveHelpRoutes(app, { auth, requireAdmin, readState });
 
 // Start HTTP server in persistent environments (Local / Docker / Render). In serverless (Vercel) or tests, export app directly.
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && process.env.NODE_ENV !== 'test') {

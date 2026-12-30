@@ -10,6 +10,7 @@ const ShareView = lazy(() => import('./pages/ShareView'));
 const BulkStudio = lazy(() => import('./pages/BulkStudio'));
 import SiteFooter from './components/SiteFooter';
 import { InstallAppButton } from './components/InstallAppButton';
+import { LiveHelpWidget } from './components/LiveHelpWidget';
 import { useTheme, ThemeToggle } from './lib/theme';
 import { api, getThumbnailUrl } from './lib/api';
 
@@ -116,12 +117,12 @@ function NavBar() {
     <>
       <nav className="nav-drop fixed top-0 left-0 right-0 z-50 flex items-center justify-between lg:justify-center p-4 sm:p-5">
         {/* Desktop: one centered pill */}
-        <div className="hidden lg:flex items-center gap-1 bg-black/60 backdrop-blur-md rounded-full pl-3 pr-2 py-2">
-          <a href="/" className="flex items-center rounded-full pr-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+        <div className="hidden lg:flex items-center gap-0.5 xl:gap-1 bg-black/70 backdrop-blur-md border border-white/10 rounded-full pl-3 pr-2 py-1.5 max-w-[calc(100vw-2rem)]">
+          <a href="/" className="flex shrink-0 items-center rounded-full pr-2.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
             <Brand />
           </a>
-          <span className="mr-1 h-4 w-px bg-white/20" aria-hidden="true" />
-          <div ref={navGroupRef} className="relative flex items-center gap-1">
+          <span className="mr-1 h-4 w-px shrink-0 bg-white/20" aria-hidden="true" />
+          <div ref={navGroupRef} className="relative flex shrink-0 items-center gap-0.5">
             {indicator && (
               <span
                 aria-hidden="true"
@@ -139,8 +140,8 @@ function NavBar() {
                   aria-current={isCurrent ? 'page' : undefined}
                   className={
                     isCurrent
-                      ? 'relative z-10 text-[#f5f0e7] text-sm font-semibold px-3 py-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]'
-                      : 'relative z-10 text-[#f5f0e7]/85 text-sm font-medium px-3 py-1.5 rounded-full hover:bg-white/10 hover:text-[#E7CFA4] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]'
+                      ? 'relative z-10 shrink-0 whitespace-nowrap text-[#f5f0e7] text-xs xl:text-sm font-semibold px-2.5 xl:px-3 py-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]'
+                      : 'relative z-10 shrink-0 whitespace-nowrap text-[#f5f0e7]/85 text-xs xl:text-sm font-medium px-2.5 xl:px-3 py-1.5 rounded-full hover:bg-white/10 hover:text-[#E7CFA4] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)]'
                   }
                 >
                   <span className="text-swap">
@@ -154,13 +155,13 @@ function NavBar() {
           {showStartDesign && (
             <a
               href="/design"
-              className={`btn-fill-swipe text-sm font-semibold px-5 py-1.5 rounded-full ml-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${theme === 'light' ? 'bg-[#f5f0e7] text-[#1A1408]' : 'bg-[var(--text-hi,#F5F2EC)] text-[var(--ink-0,#0C0C0E)]'
+              className={`btn-fill-swipe shrink-0 whitespace-nowrap text-xs xl:text-sm font-semibold px-4 xl:px-5 py-1.5 rounded-full ml-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#C9A468)] ${theme === 'light' ? 'bg-[#f5f0e7] text-[#1A1408]' : 'bg-[var(--text-hi,#F5F2EC)] text-[var(--ink-0,#0C0C0E)]'
                 }`}
             >
               Start design
             </a>
           )}
-          <div className="ml-1 flex items-center gap-1.5">
+          <div className="ml-1 flex shrink-0 items-center gap-1.5">
             <InstallAppButton compact />
             <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
           </div>
@@ -191,7 +192,7 @@ function NavBar() {
       </nav>
 
       {open && (
-        <div className={`nav-drop fixed top-0 left-0 right-0 z-40 w-full pt-16 pb-6 px-5 shadow-lg md:hidden ${theme === 'light' ? 'bg-[#263B32] text-[#f5f0e7] border-b border-[#C9A468]/30' : 'edge-light bg-[var(--ink-1,#141418)] text-[var(--text-hi,#F5F2EC)] border-b border-white/10'
+        <div className={`nav-drop fixed top-0 left-0 right-0 z-40 w-full pt-20 pb-6 px-5 shadow-lg lg:hidden ${theme === 'light' ? 'bg-[#0f1f3d] text-[#eef4ff] border-b border-[#264173]' : 'edge-light bg-[var(--ink-1,#141418)] text-[var(--text-hi,#F5F2EC)] border-b border-white/10'
           }`}>
           {visibleNavLinks.map((link) => (
             <a
@@ -200,7 +201,7 @@ function NavBar() {
               aria-current={active === (link.href === '/' ? '/' : link.href) ? 'page' : undefined}
               onClick={() => setOpen(false)}
               className={`block w-full text-left py-3 border-b transition-colors focus-visible:outline-none focus-visible:ring-2 ${theme === 'light'
-                ? 'text-slate-900 border-slate-900/15 hover:text-black focus-visible:ring-slate-900'
+                ? 'text-[#eef4ff] border-white/15 hover:text-white focus-visible:ring-white/70'
                 : 'text-white/90 border-white/10 hover:text-white focus-visible:ring-white/70'
                 }`}
             >
@@ -946,6 +947,7 @@ export default function App() {
       <Suspense fallback={<div className="min-h-screen bg-[#0C0C0E]" />}>
         {renderPage()}
       </Suspense>
+      {!path.startsWith('/admin') && <LiveHelpWidget />}
     </>
   );
 }

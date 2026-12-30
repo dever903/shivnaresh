@@ -1358,7 +1358,7 @@ function GarmentPhotoTourModal({
                 {/* Technical Reason Callout */}
                 <div
                   className={`rounded-xl border p-3 min-h-[52px] ${isLight
-                    ? 'border-[#93b4e0] bg-[#dbe6f6]/80 text-[#102347]'
+                    ? 'border-[#264173] bg-[#0f1f3d] text-[#eef4ff]'
                     : 'border-amber-500/20 bg-amber-950/30 text-amber-200/90'
                     }`}
                 >
@@ -4515,7 +4515,7 @@ function MySetsPanel({
                             type="button"
                             onClick={() => onSendToDescription([gen])}
                             className={`w-full rounded-lg border py-1.5 px-1 text-[10px] font-bold transition cursor-pointer flex items-center justify-center gap-1 shadow-xs ${isLight
-                              ? 'bg-[#dbe6f6] hover:bg-amber-500 border-[#93b4e0] text-[#102347] hover:text-black'
+                              ? 'bg-[#0f1f3d] hover:bg-amber-500 border-[#264173] text-[#eef4ff] hover:text-black'
                               : 'bg-amber-500/10 hover:bg-amber-500 text-amber-300 hover:text-black border-amber-500/30'
                               }`}
                             title="Send this image directly to AI Description Studio for product titles & description"
@@ -6940,7 +6940,7 @@ function CustomRequestsPanel({
                                 {zips.map((zip, zIdx) => (
                                   <div
                                     key={zIdx}
-                                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${isLight ? 'bg-[#dbe6f6]/80 border-[#93b4e0] text-[#102347]' : 'bg-amber-500/10 border-amber-500/25'
+                                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${isLight ? 'bg-[#0f1f3d] border-[#264173] text-[#eef4ff]' : 'bg-amber-500/10 border-amber-500/25'
                                       }`}
                                   >
                                     <div className="flex items-center gap-3 truncate">
@@ -13710,7 +13710,7 @@ return (
             <p>
               Are you sure you want to change render quality from <strong className={isLight ? 'text-gray-900' : 'text-white'}>1K Standard</strong> to <strong className="text-purple-400">2K Ultra HD</strong>?
             </p>
-            <div className={`rounded-lg p-2.5 flex items-start gap-2 text-xs border ${isLight ? 'bg-[#dbe6f6] border-[#93b4e0] text-[#102347]' : 'bg-amber-500/10 border-amber-500/20 text-amber-300'
+            <div className={`rounded-lg p-2.5 flex items-start gap-2 text-xs border ${isLight ? 'bg-[#0f1f3d] border-[#264173] text-[#eef4ff]' : 'bg-amber-500/10 border-amber-500/20 text-amber-300'
               }`}>
               <span className="font-bold">⚡ Notice:</span>
               <span>2K Ultra HD consumes <strong className="underline">3 credits</strong> per generation photoshoot instead of 1 credit.</span>
@@ -13965,7 +13965,7 @@ return (
           </span>
         </div>
 
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 text-[11px] flex-wrap lg:flex-nowrap justify-end">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] overflow-x-auto no-scrollbar lg:flex-nowrap justify-end">
           {/* Mobile & Desktop PWA Install Button (Android + iOS) */}
           <InstallAppButton compact />
           {/* User Cursor Mode Toggle (Bird / Normal) */}
@@ -13997,7 +13997,7 @@ return (
             const leftCount = Math.max(0, totalQuota - doneCount);
             return (
               <span
-                className={`hidden sm:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${isLight ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#f5f0e7]' : 'border-white/10 bg-white/5 text-slate-200'
+                className={`hidden md:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-2.5 h-7 text-[11px] font-semibold ${isLight ? 'border-[#C9A468]/35 bg-[#4e4139] text-[#f5f0e7]' : 'border-white/10 bg-white/5 text-slate-200'
                   }`}
                 title={`Photoshoots: ${doneCount}/${totalQuota} used (${leftCount} left)`}
               >
@@ -17485,7 +17485,7 @@ return (
 
                 {/* Athlete Sports Equipment & Prop Preservation Notice */}
                 {effectiveModels.length > 0 && (
-                  <div className={`mt-3 rounded-xl border p-2.5 text-[11px] leading-relaxed flex items-start gap-2 ${isLight ? 'border-[#93b4e0] bg-[#dbe6f6]/80 text-[#102347]' : 'border-amber-500/20 bg-amber-500/10 text-amber-200'
+                  <div className={`mt-3 rounded-xl border p-2.5 text-[11px] leading-relaxed flex items-start gap-2 ${isLight ? 'border-[#264173] bg-[#0f1f3d] text-[#eef4ff]' : 'border-amber-500/20 bg-amber-500/10 text-amber-200'
                     }`}>
                     <span className="text-sm shrink-0">🏀</span>
                     <div>
@@ -18613,7 +18613,7 @@ return (
             {isEraseMode && result && (
               <div
                 className={`p-3 sm:p-4 border-t border-b flex flex-col gap-3 transition-all ${isLight
-                    ? 'bg-[#dbe6f6] border-[#93b4e0] text-[#102347] shadow-inner'
+                    ? 'bg-[#0f1f3d] border-[#264173] text-[#eef4ff] shadow-inner'
                     : 'bg-zinc-900 border-amber-400/50 text-white shadow-xl'
                   }`}
               >
