@@ -405,11 +405,10 @@ function buildGarmentClipMask(
   const bgRG = bgR - bgG;
   const bgGB = bgG - bgB;
 
-  // Vignette-safe RGB + strict chroma distance so neutral grey studio gradients are clipped
-  // while colored garments (olive/green/blue/red/brown) are never touched
-  const rgbThresh = 60;
-  const chromaThresh = 10;
-  const stepThresh = 14;
+  // Vignette-safe RGB + chroma distance (tightened so grey/white garments on matching backdrops never flood-fill)
+  const rgbThresh = 38;
+  const chromaThresh = 8;
+  const stepThresh = 10;
   const n = boxW * boxH;
   const bgFlag = new Uint8Array(n); // 1 = connected studio background
   const queue = new Int32Array(n);
@@ -460,9 +459,27 @@ function buildGarmentClipMask(
     if (boxW > 1) trySeed(boxW - 1, y);
   }
 
-  // Skip if logo is fully inside garment (<2% bg edge) or fully over matching-color shirt (>95% bg edge)
+  // Skip if logo is fully inside garment (<2% bg edge) or surrounded by matching-color backdrop (>70% bg edge)
   const bgRatio = borderBg / Math.max(1, borderTotal);
-  if (bgRatio < 0.02 || bgRatio > 0.95) return null;
+  if (bgRatio < 0.02 || bgRatio > 0.70) return null;
+
+  // Skip when the garment interior itself matches the studio backdrop (e.g. grey hoodie on grey wall),
+  // otherwise flood-fill wipes out both logo and text across the whole chest on export.
+  const cx0 = Math.floor(boxW * 0.25);
+  const cx1 = Math.max(cx0 + 1, Math.ceil(boxW * 0.75));
+  const cy0 = Math.floor(boxH * 0.25);
+  const cy1 = Math.max(cy0 + 1, Math.ceil(boxH * 0.75));
+  const cStepX = Math.max(1, Math.floor((cx1 - cx0) / 16));
+  const cStepY = Math.max(1, Math.floor((cy1 - cy0) / 16));
+  let centerTotal = 0;
+  let centerBg = 0;
+  for (let y = cy0; y < cy1; y += cStepY) {
+    for (let x = cx0; x < cx1; x += cStepX) {
+      centerTotal++;
+      if (isBg(y * boxW + x)) centerBg++;
+    }
+  }
+  if (centerTotal > 0 && centerBg / centerTotal >= 0.50) return null;
 
   // 4-connected BFS flood fill from backdrop border pixels, stopping at sharp garment edge
   while (qHead < qTail) {
@@ -485,6 +502,21 @@ function buildGarmentClipMask(
       const ni = idx + boxW;
       if (!bgFlag[ni] && canStep(idx, ni)) { bgFlag[ni] = 1; queue[qTail++] = ni; }
     }
+  }
+
+  // Abort clipping if flood-fill leaked into the garment interior or wiped most of the logo box
+  let totalBg = 0;
+  for (let i = 0; i < n; i++) if (bgFlag[i]) totalBg++;
+  let centerErased = 0;
+  let centerCheckTotal = 0;
+  for (let y = cy0; y < cy1; y += cStepY) {
+    for (let x = cx0; x < cx1; x += cStepX) {
+      centerCheckTotal++;
+      if (bgFlag[y * boxW + x]) centerErased++;
+    }
+  }
+  if (totalBg / Math.max(1, n) > 0.65 || (centerCheckTotal > 0 && centerErased / centerCheckTotal >= 0.50)) {
+    return null;
   }
 
   // Clean 1px edge trim so zero white halo/sliver leaks onto anti-aliased backdrop pixels

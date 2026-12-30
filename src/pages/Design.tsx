@@ -12217,7 +12217,13 @@ async function stampHdLogoOntoImage(
     let blobUrl = '';
 
     if (customLogoUrl) {
-      logoImg.src = customLogoUrl;
+      try {
+        // Load custom logo via safe CORS/proxy DataURL so it never taints the export canvas
+        const safeCustom = await loadSafeCanvasImage(customLogoUrl);
+        return { img: safeCustom, aspect: logoAspect, cleanup: () => {} };
+      } catch {
+        logoImg.src = customLogoUrl;
+      }
     } else if (style === 'dualtone') {
       const symColor = colorStr || '#111111';
       const txtColor = textColorStr || dualtoneTextColor || '#ffffff';
@@ -13179,11 +13185,20 @@ const handleSaveToMySets = async (
 
     if (isAnyLogoActive || hasActiveBrandText) {
       const baseToUse = cleanResultBackup || result;
+      let stampedOk = false;
       try {
-        finalImg = await stampHdLogoOntoImage(baseToUse);
+        const stamped = await stampHdLogoOntoImage(baseToUse);
+        if (stamped && stamped.startsWith('data:image/') && stamped !== baseToUse) {
+          finalImg = stamped;
+          stampedOk = true;
+        }
       } catch (stampErr) {
         console.warn('[handleSaveToMySets] Logo stamping fallback:', stampErr);
-        finalImg = baseToUse;
+      }
+      if (!stampedOk) {
+        setAutoSaveStatus('');
+        alert('Could not burn logo/text onto the image (image CORS or canvas error). Please retry.');
+        return;
       }
       setResult(finalImg);
       setCleanResultBackup(baseToUse);
@@ -19090,7 +19105,7 @@ return (
                             } catch { }
                           }
                           let viewTarget = baseToUse;
-                          if (activeRenderOption === 'b') {
+                          if (isAnyLogoActive || hasActiveBrandText) {
                             try {
                               viewTarget = await stampHdLogoOntoImage(baseToUse) || baseToUse;
                             } catch { viewTarget = baseToUse; }
@@ -19114,7 +19129,7 @@ return (
                       type="button"
                       onClick={async () => {
                         const baseToUse = cleanResultBackup || result;
-                        const finalUrl = activeRenderOption === 'b'
+                        const finalUrl = (isAnyLogoActive || hasActiveBrandText)
                           ? await stampHdLogoOntoImage(baseToUse)
                           : baseToUse;
                         onExportEditedToBulk(finalUrl, initialEraseImageName);
@@ -19132,7 +19147,7 @@ return (
                     onClick={async () => {
                       if (!result) return;
                       const baseToUse = cleanResultBackup || result;
-                      const downloadTarget = activeRenderOption === 'b'
+                      const downloadTarget = (isAnyLogoActive || hasActiveBrandText)
                         ? await stampHdLogoOntoImage(baseToUse)
                         : baseToUse;
                       await downloadDirectFile(
