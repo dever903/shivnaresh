@@ -592,11 +592,18 @@ function sampleBilinearRgba(
   const i10 = (y0 * w + x1) * 4;
   const i01 = (y1 * w + x0) * 4;
   const i11 = (y1 * w + x1) * 4;
+  // Alpha-weighted (premultiplied) bilinear mix prevents transparent black (0,0,0,0) from dulling tilted/turned logos
+  const a00 = data[i00 + 3] * w00;
+  const a10 = data[i10 + 3] * w10;
+  const a01 = data[i01 + 3] * w01;
+  const a11 = data[i11 + 3] * w11;
+  const aSum = a00 + a10 + a01 + a11;
+  if (aSum <= 1e-4) return [0, 0, 0, 0];
   return [
-    data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11,
-    data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11,
-    data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11,
-    data[i00 + 3] * w00 + data[i10 + 3] * w10 + data[i01 + 3] * w01 + data[i11 + 3] * w11,
+    (data[i00] * a00 + data[i10] * a10 + data[i01] * a01 + data[i11] * a11) / aSum,
+    (data[i00 + 1] * a00 + data[i10 + 1] * a10 + data[i01 + 1] * a01 + data[i11 + 1] * a11) / aSum,
+    (data[i00 + 2] * a00 + data[i10 + 2] * a10 + data[i01 + 2] * a01 + data[i11 + 2] * a11) / aSum,
+    aSum,
   ];
 }
 
@@ -947,7 +954,7 @@ export function renderRealisticLogoSlot({
         const uv = mapCanvasPointToLogoUv(boxX + x + dx, boxY + y + dy, invH, clampedWrapX, clampedWrapY, bend, clampedBulge, clampedWave);
         if (!uv) continue;
         const [sr, sg, sb, rawA] = sampleBilinearRgba(srcData, srcW, srcH, uv.u * (srcW - 1), uv.v * (srcH - 1));
-        alpha = (rawA / 255) * 0.96;
+        alpha = rawA / 255;
         if (activeStrokes.length > 0) alpha *= evalCutAlpha(x, y);
         if (garmentClipMask) alpha *= garmentClipMask[idx];
         if (skinAlpha) alpha *= skinAlpha[idx];
@@ -958,7 +965,7 @@ export function renderRealisticLogoSlot({
       } else if (lData) {
         if (sat) {
           const [sr, sg, sb, rawA] = sampleBilinearRgba(lData, boxW, boxH, x + dx, y + dy);
-          alpha = (rawA / 255) * 0.96;
+          alpha = rawA / 255;
           if (garmentClipMask) alpha *= garmentClipMask[idx];
           if (skinAlpha) alpha *= skinAlpha[idx];
           if (alpha <= 0.01) continue;
@@ -969,7 +976,7 @@ export function renderRealisticLogoSlot({
           const sx = Math.max(0, Math.min(boxW - 1, Math.round(x + dx)));
           const sy = Math.max(0, Math.min(boxH - 1, Math.round(y + dy)));
           const sIdx = (sy * boxW + sx) * 4;
-          alpha = (lData[sIdx + 3] / 255) * 0.96;
+          alpha = lData[sIdx + 3] / 255;
           if (garmentClipMask) alpha *= garmentClipMask[idx];
           if (skinAlpha) alpha *= skinAlpha[idx];
           if (alpha <= 0.01) continue;
@@ -984,53 +991,49 @@ export function renderRealisticLogoSlot({
       const p = idx * 4;
       if (fabricBlend) {
         const localLum = lum[idx];
-        // Luminance-only illumination ratio: preserves exact brand hex hue while following deep fold shadows
-        const illumRatio = Math.max(0.35, Math.min(1.25, localLum / meanLum));
-        const softDelta = Math.max(-0.42, Math.min(0.28, (illumRatio - 1) + crease * 0.85));
+        // Subtle luminance-only crease lighting so chosen brand hex colors stay rich & true (never muddy/dull)
+        const illumRatio = Math.max(0.75, Math.min(1.12, localLum / meanLum));
+        const softDelta = Math.max(-0.22, Math.min(0.14, (illumRatio - 1) + crease * 0.45));
         const logoLum = (0.2126 * lr + 0.7152 * lg + 0.0722 * lb) / 255;
 
         const strength =
-          printFinish === 'sublimation' ? 0.90 : printFinish === 'embroidery' ? 0.76 : 0.68;
+          printFinish === 'sublimation' ? 0.36 : printFinish === 'embroidery' ? 0.28 : 0.22;
         const minShade =
-          printFinish === 'sublimation' ? 0.46 : printFinish === 'embroidery' ? 0.52 : 0.52;
+          printFinish === 'sublimation' ? 0.82 : printFinish === 'embroidery' ? 0.85 : 0.88;
 
         if (logoLum < 0.18) {
-          // Rich black stays truly black — only subtle crease sheen on bright highlights
-          const highlightLift = Math.max(0, softDelta) * (printFinish === 'sublimation' ? 42 : 26);
+          // Keep rich black truly deep black with only minimal sheen on bright creases
+          const highlightLift = Math.max(0, softDelta) * (printFinish === 'sublimation' ? 12 : 8);
           lr = clampByte(lr + highlightLift);
           lg = clampByte(lg + highlightLift);
           lb = clampByte(lb + highlightLift);
         } else {
-          // Pull pure digital white slightly toward ambient garment lighting so it stops glowing like a sticker
-          const whiteMatte = logoLum > 0.85 ? (printFinish === 'screenprint' ? 0.91 : 0.88) : 1.0;
-          const shade = Math.max(minShade, Math.min(1.08, (1 + softDelta * strength) * whiteMatte));
+          const shade = Math.max(minShade, Math.min(1.05, 1 + softDelta * strength));
           lr = clampByte(lr * shade);
           lg = clampByte(lg * shade);
           lb = clampByte(lb * shade);
         }
 
         if (printFinish === 'embroidery') {
-          // Attenuate stitch ridges on small chest logos so they never produce harsh diagonal zebra moire
+          // Centered subtle stitch ridge so embroidery never darkens or dulls actual thread color
           const embFade = Math.min(1, Math.max(0.22, refDim / 180));
           const ridge = Math.sin((x + y * 0.55) * 1.45);
-          const stitchDelta = (logoLum > 0.5 ? ridge * 10 - 4 : ridge * 9 + 3) * embFade;
+          const stitchDelta = ridge * 6 * embFade;
           lr = clampByte(lr + stitchDelta);
           lg = clampByte(lg + stitchDelta);
           lb = clampByte(lb + stitchDelta);
         } else if (printFinish === 'sublimation') {
-          // Let delicate garment luminance weave show through dyed ink
-          const weave = (localLum - meanLum) * 38;
+          // Light garment weave without washing out brand pigments
+          const weave = (localLum - meanLum) * 10;
           lr = clampByte(lr + weave);
           lg = clampByte(lg + weave);
           lb = clampByte(lb + weave);
-          alpha *= 0.90;
+          alpha *= 0.96;
         } else {
-          // Subtle screenprint fabric-weave modulation so ink sits inside garment grain instead of floating
-          const grain = (localLum - meanLum) * 16;
+          const grain = (localLum - meanLum) * 6;
           lr = clampByte(lr + grain);
           lg = clampByte(lg + grain);
           lb = clampByte(lb + grain);
-          alpha *= 0.96;
         }
       }
 

@@ -10033,9 +10033,10 @@ const getActiveTargetColor = (): string => {
 
 const setActiveTargetColor = (c: string) => {
   const normalized = normalizeHexColor(c) || '#ffffff';
-  setHdLogoColor(normalized);
-  if (activeLogoTarget === 'chest') setChestLogoColor(normalized);
-  else if (activeLogoTarget === 'pant') setPantLogoColor(normalized);
+  if (activeLogoTarget === 'chest') {
+    setHdLogoColor(normalized);
+    setChestLogoColor(normalized);
+  } else if (activeLogoTarget === 'pant') setPantLogoColor(normalized);
   else if (activeLogoTarget === 'back') setBackLogoColor(normalized);
   else setExtraLogoColor(normalized);
   setLogoHexDraft(normalized);
@@ -11072,9 +11073,10 @@ const autoDetectContrastColor = useCallback((imgUrl?: string | null) => {
         if (count > 0) {
           const lum = 0.2126 * (rTot / count) + 0.7152 * (gTot / count) + 0.0722 * (bTot / count);
           const detected = lum > 135 ? '#111111' : '#ffffff';
-          setHdLogoColor(detected);
-          if (activeLogoTarget === 'chest') setChestLogoColor(detected);
-          else if (activeLogoTarget === 'pant') setPantLogoColor(detected);
+          if (activeLogoTarget === 'chest') {
+            setHdLogoColor(detected);
+            setChestLogoColor(detected);
+          } else if (activeLogoTarget === 'pant') setPantLogoColor(detected);
           else if (activeLogoTarget === 'back') setBackLogoColor(detected);
           else setExtraLogoColor(detected);
           setLogoHexDraft(detected);
@@ -11700,7 +11702,6 @@ useEffect(() => {
           setShowHdLogoOverlay(true);
           setShowPantLogo(true);
           setIsEraseMode(false);
-          autoDetectContrastColor(imgUrl);
           setSelectedPoseIndex(currentIdx);
           const saveBatchGen = async () => {
             const payload = {
@@ -11876,7 +11877,6 @@ useEffect(() => {
           setShowHdLogoOverlay(true);
           setShowPantLogo(true);
           setIsEraseMode(false);
-          autoDetectContrastColor(imgUrl);
           const activeSingleModel = model || effectiveModels[0];
           const currentPoseIdx = activePoseIndexRef.current >= 0 ? activePoseIndexRef.current : 0;
           activePoseIndexRef.current = -1;
@@ -14383,7 +14383,6 @@ return (
           setEraseRedoStack([]);
           setEraseCanvasZoom(1.0);
           setLogoCutStrokes([]);
-          autoDetectContrastColor(resolved);
           setPageView('studio');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
@@ -14518,7 +14517,6 @@ return (
           setLogoCutStrokes([]);
           setHdLogoScale((prev) => (prev && prev >= 6 ? prev : 48));
           setPantLogoScale((prev) => (prev && prev >= 6 ? prev : 36));
-          autoDetectContrastColor(targetUrl);
           currentEditGenIdRef.current = gen.id;
           setIsOptionBDirty(true);
           setPageView('studio');
@@ -18025,7 +18023,6 @@ return (
                               setShowHdLogoOverlay(true);
                               setShowPantLogo(true);
                               setIsEraseMode(false);
-                              autoDetectContrastColor(pose.url);
                             }
                           }}
                           className={`w-full rounded-xl p-1.5 flex flex-col items-center justify-center text-center transition-all border ${isSelected
