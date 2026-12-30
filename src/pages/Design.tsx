@@ -2595,10 +2595,12 @@ function cacheUserGenerations(_items: UserGeneration[]) {
 }
 
 export function getGenUrlCandidates(g: UserGeneration): string[] {
-  const raw = [g.highResUrl, g.remoteUrl, g.outputUrl, g.url, (g as any).dataUrl]
+  const raw = [g.b2Url, g.highResUrl, g.remoteUrl, g.outputUrl, g.url, (g as any).dataUrl]
     .filter((u): u is string => typeof u === 'string' && u.trim().length > 0);
   const deduped = Array.from(new Set(raw));
   const score = (u: string) => {
+    // Storage 2 (Backblaze B2 + Cloudflare Worker CDN) always wins for $0 egress & max HD quality
+    if (u.includes('cdn.pixeljadu.live/') || u.includes('pixeljadu-b2-cdn.') || u.includes('backblazeb2.com/file/')) return -1;
     if (u.includes('cloudinary.com')) return 0;
     if (u.startsWith('data:') || u.startsWith('blob:')) return 1;
     if (u.startsWith('/hosted/') || u.startsWith('/generated/') || u.startsWith('/uploads/') || u.includes('/hosted/') || u.includes('/generated/')) return 2;
@@ -4574,7 +4576,7 @@ function MySetsPanel({
                               ? 'border-gray-200 text-emerald-700 hover:bg-emerald-50'
                               : 'border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/15 hover:text-white'
                               }`}
-                            title="Create & copy public Drop Link (/share/<token>)"
+                            title="Create & copy public Drop Link (pixeljadu.live/<image-name>-xxxxxx)"
                           >
                             <Link2 className="h-3 w-3 shrink-0" />
                             <span className="whitespace-nowrap">{sharingGenId === gen.id ? '…' : 'Share'}</span>

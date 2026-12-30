@@ -520,6 +520,7 @@ export default function BulkStudio() {
         return prev.filter((it) => !idSet.has(it.id));
       });
       setSelectedIds([]);
+      setPreviewItem((cur) => (cur && idSet.has(cur.id) ? null : cur));
       flash(`Permanently deleted ${ids.length} image${ids.length > 1 ? 's' : ''} from local storage.`);
     } catch (err: any) {
       setError(`Could not delete items from local storage: ${err?.message || 'delete failed'}`);
@@ -890,35 +891,39 @@ export default function BulkStudio() {
     setBusy(true);
     setError('');
     setProgress({ label: `Sending to Live My Sets (${syncFolder})`, current: 0, total: targets.length });
-    let sent = 0;
+    const sentIds: string[] = [];
+    const maxBytes = syncFolder === 'ready' ? 700 * 1024 : 500 * 1024;
     try {
       for (let i = 0; i < targets.length; i++) {
         const it = targets[i];
-        const prepared = await prepareLiveUploadBlob(it.blob, 700 * 1024);
+        const prepared = await prepareLiveUploadBlob(it.blob, maxBytes);
         const uploadName = `${it.name.replace(/\.[^/.]+$/, '')}.${prepared.ext}`;
         let finalUrl = '';
         let thumbUrl = '';
 
-        // Primary: direct browser-to-Cloudinary binary upload + 720px WebP thumb (0% Render RAM!)
-        const direct = await uploadDirectToCloudinaryWithThumb(prepared.blob, 'bulk-studio');
-        if (direct?.url) {
-          finalUrl = direct.url;
-          thumbUrl = direct.thumbUrl || '';
+        if (syncFolder === 'ready') {
+          // Send Ready to Use straight to backend -> Storage 2 (B2) at max quality (0 wasted Cloudinary credits)
+          finalUrl = await blobToDataUrl(prepared.blob);
         } else {
-          // Fallback only if direct Cloudinary signature is unavailable
-          const dataUrl = await blobToDataUrl(prepared.blob);
-          const upRes = await fetch(`${apiBase}/api/upload`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ dataUrl, kind: 'cloth', name: uploadName, skipTempRecord: true, sync: true }),
-          });
-          if (!upRes.ok) continue;
-          const up = await upRes.json().catch(() => null);
-          finalUrl = up?.url || '';
+          const direct = await uploadDirectToCloudinaryWithThumb(prepared.blob, 'bulk-studio');
+          if (direct?.url) {
+            finalUrl = direct.url;
+            thumbUrl = direct.thumbUrl || '';
+          } else {
+            const dataUrl = await blobToDataUrl(prepared.blob);
+            const upRes = await fetch(`${apiBase}/api/upload`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ dataUrl, kind: 'cloth', name: uploadName, skipTempRecord: true, sync: true }),
+            });
+            if (!upRes.ok) continue;
+            const up = await upRes.json().catch(() => null);
+            finalUrl = up?.url || '';
+          }
         }
         if (!finalUrl) continue;
 
-        await fetch(`${apiBase}/api/user/generations`, {
+        const genRes = await fetch(`${apiBase}/api/user/generations`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
@@ -931,11 +936,33 @@ export default function BulkStudio() {
             isEdited: syncFolder === 'edited',
           }),
         });
-        sent++;
+        if (!genRes.ok) continue;
+        sentIds.push(it.id);
         setProgress({ label: `Sending to Live My Sets (${syncFolder})`, current: i + 1, total: targets.length });
       }
-      if (sent > 0) flash(`Sent ${sent} HD image${sent > 1 ? 's' : ''} (≤700 KB solid / PNG transparent) straight into Live My Sets → ${syncFolder}.`);
-      else setError('Could not transfer images — check login or backend connection.');
+      if (sentIds.length > 0) {
+        // Remove confirmed-sent items from local Bulk Studio storage so nothing is duplicated or wasted
+        const sentSet = new Set(sentIds);
+        await idbDeleteItems(sentIds).catch(() => {});
+        setItems((prev) => {
+          prev.forEach((it) => {
+            if (sentSet.has(it.id)) {
+              try { URL.revokeObjectURL(it.url); } catch { }
+              if (it.thumbUrl) { try { URL.revokeObjectURL(it.thumbUrl); } catch { } }
+            }
+          });
+          return prev.filter((it) => !sentSet.has(it.id));
+        });
+        setSelectedIds((prev) => prev.filter((id) => !sentSet.has(id)));
+        setPreviewItem((cur) => (cur && sentSet.has(cur.id) ? null : cur));
+        const failedCount = targets.length - sentIds.length;
+        flash(
+          `Sent ${sentIds.length} image${sentIds.length > 1 ? 's' : ''} to Live My Sets → ${syncFolder} and removed from Bulk Studio.` +
+          (failedCount > 0 ? ` (${failedCount} failed kept locally.)` : '')
+        );
+      } else {
+        setError('Could not transfer images — check login or backend connection.');
+      }
     } catch (err: any) {
       setError(err?.message || 'Transfer failed.');
     } finally {

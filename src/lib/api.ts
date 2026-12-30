@@ -291,6 +291,8 @@ export type UserGeneration = {
   url: string;
   highResUrl: string;
   remoteUrl?: string;
+  b2Url?: string;
+  cloudinaryUrl?: string;
   outputUrl?: string;
   thumbUrl?: string;
   prompt: string;
@@ -1185,18 +1187,24 @@ export const api = {
   saveUserGeneration: async (body: Partial<UserGeneration>) => {
     let payload: Partial<UserGeneration> = body;
     if (typeof body.url === 'string' && body.url.startsWith('data:')) {
-      const optimized = await optimizeSolidDataUrlForUpload(body.url, 700 * 1024);
-      const uploaded = await uploadDirectToCloudinaryWithThumb(optimized, 'edited');
-      if (uploaded?.url) {
-        payload = {
-          ...body,
-          url: uploaded.url,
-          highResUrl: uploaded.url,
-          remoteUrl: uploaded.url,
-          ...(uploaded.thumbUrl ? { thumbUrl: uploaded.thumbUrl } : {}),
-        };
-      } else {
+      const isReady = body.folder === 'ready';
+      const optimized = await optimizeSolidDataUrlForUpload(body.url, isReady ? 700 * 1024 : 500 * 1024);
+      if (isReady) {
+        // Send Ready to Use directly to backend so Storage 2 (B2) receives max quality without burning Cloudinary credits
         payload = { ...body, url: optimized };
+      } else {
+        const uploaded = await uploadDirectToCloudinaryWithThumb(optimized, 'edited');
+        if (uploaded?.url) {
+          payload = {
+            ...body,
+            url: uploaded.url,
+            highResUrl: uploaded.url,
+            remoteUrl: uploaded.url,
+            ...(uploaded.thumbUrl ? { thumbUrl: uploaded.thumbUrl } : {}),
+          };
+        } else {
+          payload = { ...body, url: optimized };
+        }
       }
     }
     return request<UserGeneration>('/api/user/generations', json(payload));

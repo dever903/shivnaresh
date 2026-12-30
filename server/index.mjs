@@ -21,6 +21,14 @@ import { ObjectId } from 'mongodb';
 import { createAuth } from './auth.mjs';
 import { createUpiGateway } from './upiGateway.mjs';
 import { getMongoDb } from './db.mjs';
+import {
+  isB2Configured,
+  getB2Config,
+  b2UploadBuffer,
+  b2DeleteFile,
+  isB2Url,
+  safeB2Key,
+} from './b2Storage.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -1064,6 +1072,305 @@ async function syncCutoffImgbbToCloudinary() {
   }
 }
 
+/* ------------------------------------------- Storage 2 (Backblaze B2) Lifecycle Helpers */
+let b2SyncRunning = false;
+let lastB2SyncSummary = null;
+
+function extFromMime(mime, fallback = 'webp') {
+  const m = String(mime || '').toLowerCase();
+  if (m.includes('png')) return 'png';
+  if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
+  if (m.includes('webp')) return 'webp';
+  if (m.includes('gif')) return 'gif';
+  if (m.includes('avif')) return 'avif';
+  return fallback;
+}
+
+function mimeFromExt(ext) {
+  const e = String(ext || '').toLowerCase().replace(/^\./, '');
+  if (e === 'png') return 'image/png';
+  if (e === 'jpg' || e === 'jpeg') return 'image/jpeg';
+  if (e === 'webp') return 'image/webp';
+  if (e === 'gif') return 'image/gif';
+  if (e === 'avif') return 'image/avif';
+  return 'application/octet-stream';
+}
+
+async function parseMediaSourceToBuffer(source) {
+  if (!source || typeof source !== 'string') return null;
+  const trimmed = source.trim();
+  if (trimmed.startsWith('data:')) {
+    const m = /^data:(image\/[a-zA-Z0-9+.-]+)(?:;[a-zA-Z0-9=._-]+)*;base64,(.*)$/is.exec(trimmed);
+    if (!m) return null;
+    const buffer = Buffer.from(m[2].replace(/\s+/g, ''), 'base64');
+    if (buffer.length === 0 || buffer.length > 25 * 1024 * 1024) return null;
+    const mime = m[1].toLowerCase();
+    return { buffer, contentType: mime, ext: extFromMime(mime) };
+  }
+
+  // Local disk asset paths (strictly confined inside known public dirs)
+  if (trimmed.startsWith('/')) {
+    const cleanRel = trimmed.split(/[?#]/)[0].replace(/^\/+/, '');
+    const roots = [
+      { prefix: 'models/', dir: MODELS_DIR },
+      { prefix: 'uploads/', dir: UPLOADS },
+      { prefix: 'generated/', dir: GENERATED },
+      { prefix: 'hosted/', dir: path.join(PUBLIC_DIR, 'hosted') },
+    ];
+    for (const r of roots) {
+      if (cleanRel.startsWith(r.prefix)) {
+        let sub;
+        try { sub = decodeURIComponent(cleanRel.slice(r.prefix.length)); } catch { return null; }
+        if (sub.includes('\0')) return null;
+        const resolved = path.resolve(r.dir, sub);
+        if (!resolved.startsWith(path.resolve(r.dir) + path.sep)) return null;
+        const buf = await fs.readFile(resolved).catch(() => null);
+        if (!buf || buf.length === 0) return null;
+        const ext = path.extname(resolved).replace(/^\./, '').toLowerCase() || 'webp';
+        return { buffer: buf, contentType: mimeFromExt(ext), ext: ext === 'jpeg' ? 'jpg' : ext };
+      }
+    }
+    return null;
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    let cur = trimmed;
+    for (let hop = 0; hop < 3; hop++) {
+      let parsed;
+      try { parsed = new URL(cur); } catch { return null; }
+      if (!['http:', 'https:'].includes(parsed.protocol) || isBlockedSsrfHost(parsed.hostname)) return null;
+      const resp = await fetch(cur, { redirect: 'manual', signal: AbortSignal.timeout(20000) });
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get('location');
+        if (!loc) return null;
+        cur = new URL(loc, cur).toString();
+        continue;
+      }
+      if (!resp.ok) return null;
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length === 0 || buf.length > 25 * 1024 * 1024) return null;
+      const ct = resp.headers.get('content-type') || '';
+      const urlExt = (parsed.pathname.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
+      const ext = extFromMime(ct, urlExt === 'jpeg' ? 'jpg' : urlExt || 'webp');
+      return { buffer: buf, contentType: ct.startsWith('image/') ? ct.split(';')[0] : mimeFromExt(ext), ext };
+    }
+  }
+  return null;
+}
+
+async function mirrorGenerationToB2(gen, db) {
+  if (!gen || !gen.id || !isB2Configured()) return null;
+  if (gen.deleted === true || gen.isDeleted === true || gen.folder !== 'ready') return null;
+  if (gen.b2Url && isB2Url(gen.b2Url)) return { url: gen.b2Url, fileId: gen.b2FileId || '', fileName: gen.b2FileName || '' };
+
+  const candidates = [gen.highResUrl, gen.remoteUrl, gen.url, gen.outputUrl]
+    .filter((u) => typeof u === 'string' && u.trim().length > 0 && !isB2Url(u));
+  const bestSrc = candidates.find((u) => u.includes('res.cloudinary.com')) || candidates[0];
+  if (!bestSrc) return null;
+
+  const media = await parseMediaSourceToBuffer(bestSrc).catch(() => null);
+  if (!media) return null;
+
+  const safeId = String(gen.id).replace(/[^a-zA-Z0-9._-]+/g, '-');
+  const uploaded = await b2UploadBuffer(media.buffer, `ready/${safeId}.${media.ext}`, media.contentType);
+  const supportCloudUrl = candidates.find((u) => u.includes('res.cloudinary.com')) || gen.cloudinaryUrl || '';
+  const patch = {
+    b2Url: uploaded.url,
+    b2FileId: uploaded.fileId,
+    b2FileName: uploaded.fileName,
+    url: uploaded.url,
+    highResUrl: uploaded.url,
+    remoteUrl: uploaded.url,
+    thumbUrl: uploaded.url,
+    ...(supportCloudUrl ? { cloudinaryUrl: supportCloudUrl } : {}),
+    updatedAt: Date.now(),
+  };
+  if (db) {
+    await db.collection('generations').updateOne({ id: gen.id }, { $set: patch }).catch(() => {});
+  }
+  Object.assign(gen, patch);
+  cachedGenerations = { items: null, time: 0 };
+  return uploaded;
+}
+
+async function removeGenerationFromB2(gen, db, { restoreSupportUrl = true } = {}) {
+  if (!gen) return false;
+  const hasB2 = Boolean(gen.b2Url || gen.b2FileId || gen.b2FileName);
+  if (!hasB2) return false;
+
+  // Never leave a generation without a working URL when moving Ready -> Edited/Generated
+  let fallbackUrl = gen.cloudinaryUrl || '';
+  if (!fallbackUrl && typeof gen.url === 'string' && gen.url.includes('res.cloudinary.com')) fallbackUrl = gen.url;
+  if (!fallbackUrl && typeof gen.remoteUrl === 'string' && gen.remoteUrl.includes('res.cloudinary.com')) fallbackUrl = gen.remoteUrl;
+  if (!fallbackUrl && typeof gen.highResUrl === 'string' && gen.highResUrl.includes('res.cloudinary.com')) fallbackUrl = gen.highResUrl;
+
+  if (restoreSupportUrl && !fallbackUrl && gen.b2Url) {
+    const media = await parseMediaSourceToBuffer(gen.b2Url).catch(() => null);
+    if (media) {
+      const dataUri = `data:${media.contentType};base64,${media.buffer.toString('base64')}`;
+      const cdn = await uploadToCloudinary(dataUri, gen.userId || 'moved', `gen-${gen.id || Date.now()}`, { bypassCutoffCheck: true }).catch(() => null);
+      if (cdn?.secure_url && cdn.secure_url.startsWith('https://')) {
+        fallbackUrl = cdn.secure_url;
+      }
+    }
+    if (!fallbackUrl) {
+      console.warn('[b2] Keeping B2 copy for', gen.id, 'because no fallback support URL could be created');
+      return false;
+    }
+  }
+
+  if (gen.b2FileId || gen.b2FileName) {
+    await b2DeleteFile({ fileId: gen.b2FileId || '', fileName: gen.b2FileName || '' }).catch((e) => {
+      console.warn('[b2] deleteGeneration error:', e?.message || e);
+    });
+  }
+  if (db && gen.id) {
+    const update = { $unset: { b2Url: '', b2FileId: '', b2FileName: '' } };
+    if (restoreSupportUrl && fallbackUrl) {
+      update.$set = {
+        url: fallbackUrl,
+        highResUrl: fallbackUrl,
+        remoteUrl: fallbackUrl,
+        thumbUrl: fallbackUrl,
+        cloudinaryUrl: fallbackUrl,
+        updatedAt: Date.now(),
+      };
+    }
+    await db.collection('generations').updateOne({ id: gen.id }, update).catch(() => {});
+  }
+  delete gen.b2Url;
+  delete gen.b2FileId;
+  delete gen.b2FileName;
+  if (restoreSupportUrl && fallbackUrl) {
+    gen.url = fallbackUrl;
+    gen.highResUrl = fallbackUrl;
+    gen.remoteUrl = fallbackUrl;
+    gen.thumbUrl = fallbackUrl;
+    gen.cloudinaryUrl = fallbackUrl;
+  }
+  cachedGenerations = { items: null, time: 0 };
+  return true;
+}
+
+async function mirrorModelToB2(modelDoc, db) {
+  if (!modelDoc || !modelDoc.id || modelDoc.deleted || !isB2Configured()) return null;
+  if (modelDoc.b2Url && isB2Url(modelDoc.b2Url)) return { url: modelDoc.b2Url };
+
+  const parts = String(modelDoc.id).split('/');
+  const cat = parts.length > 1 ? parts[0] : (modelDoc.category || 'default');
+  const fileName = parts.length > 1 ? parts.slice(1).join('-') : `${modelDoc.name || 'model'}.webp`;
+  const candidates = [
+    modelDoc.remoteUrl,
+    modelDoc.url,
+    modelDoc.dataUrl,
+    `/models/${encodeURIComponent(cat)}/${encodeURIComponent(fileName)}`,
+  ].filter((u) => typeof u === 'string' && u.trim().length > 0 && !isB2Url(u));
+  const bestSrc = candidates.find((u) => u.includes('res.cloudinary.com')) || candidates[0];
+  if (!bestSrc) return null;
+
+  const media = await parseMediaSourceToBuffer(bestSrc).catch(() => null);
+  if (!media) return null;
+  const key = safeB2Key(`models/${cat}/${fileName.replace(/\.[^.]+$/, '')}.${media.ext}`);
+  const uploaded = await b2UploadBuffer(media.buffer, key, media.contentType);
+  const supportCloudUrl = candidates.find((u) => u.includes('res.cloudinary.com')) || modelDoc.cloudinaryUrl || '';
+  if (db) {
+    const setDoc = {
+      id: modelDoc.id,
+      category: cat,
+      name: modelDoc.name || fileName.replace(/\.[^.]+$/, ''),
+      season: modelDoc.season || '',
+      b2Url: uploaded.url,
+      b2FileId: uploaded.fileId,
+      b2FileName: uploaded.fileName,
+      url: uploaded.url,
+      remoteUrl: uploaded.url,
+      ...(supportCloudUrl ? { cloudinaryUrl: supportCloudUrl } : {}),
+      deleted: false,
+      updatedAt: new Date().toISOString(),
+    };
+    await db.collection('studio_models').updateOne(
+      { id: modelDoc.id },
+      { $set: setDoc, $unset: { dataUrl: '' } },
+      { upsert: true }
+    ).catch(() => {});
+  }
+  cachedModelCategories = null;
+  cachedModelsTime = 0;
+  return uploaded;
+}
+
+async function syncAllReadyAndModelsToB2() {
+  if (b2SyncRunning || !isB2Configured()) return { skipped: true, reason: b2SyncRunning ? 'already_running' : 'not_configured' };
+  b2SyncRunning = true;
+  const startedAt = Date.now();
+  const stats = { readySynced: 0, readyFailed: 0, modelsSynced: 0, modelsFailed: 0, startedAt, finishedAt: 0 };
+  try {
+    const db = await getMongoDb().catch(() => null);
+    if (!db) return { skipped: true, reason: 'db_unavailable' };
+
+    const readyDocs = await db.collection('generations')
+      .find({
+        folder: 'ready',
+        deleted: { $ne: true },
+        isDeleted: { $ne: true },
+        $or: [{ b2Url: { $exists: false } }, { b2Url: '' }, { b2Url: null }],
+      }, { projection: { dataUrl: 0 } })
+      .sort({ createdAt: -1 })
+      .limit(2000)
+      .toArray()
+      .catch(() => []);
+
+    // Low concurrency (2) keeps Render free-tier memory flat during initial backfill
+    for (let i = 0; i < readyDocs.length; i += 2) {
+      const batch = readyDocs.slice(i, i + 2);
+      const out = await Promise.allSettled(batch.map((g) => mirrorGenerationToB2(g, db)));
+      for (const r of out) {
+        if (r.status === 'fulfilled' && r.value) stats.readySynced++;
+        else stats.readyFailed++;
+      }
+    }
+
+    const dbModels = await db.collection('studio_models')
+      .find({ deleted: { $ne: true } }, { projection: { dataUrl: 0 } })
+      .toArray()
+      .catch(() => []);
+    const modelMap = new Map(dbModels.map((m) => [m.id, m]));
+    const deletedModels = new Set(
+      (await db.collection('studio_models').find({ deleted: true }, { projection: { id: 1 } }).toArray().catch(() => []))
+        .map((m) => m.id)
+    );
+    const dirs = await fs.readdir(MODELS_DIR, { withFileTypes: true }).catch(() => []);
+    for (const d of dirs.filter((x) => x.isDirectory())) {
+      const files = (await fs.readdir(path.join(MODELS_DIR, d.name)).catch(() => []))
+        .filter((f) => /\.(webp|png|jpe?g)$/i.test(f));
+      for (const f of files) {
+        const id = `${d.name}/${f}`;
+        if (!deletedModels.has(id) && !modelMap.has(id)) {
+          modelMap.set(id, { id, category: d.name, name: f.replace(/\.[^.]+$/, ''), url: `/models/${encodeURIComponent(d.name)}/${encodeURIComponent(f)}` });
+        }
+      }
+    }
+    const pendingModels = Array.from(modelMap.values()).filter((m) => !m.b2Url || !isB2Url(m.b2Url));
+    for (let i = 0; i < pendingModels.length; i += 2) {
+      const batch = pendingModels.slice(i, i + 2);
+      const out = await Promise.allSettled(batch.map((m) => mirrorModelToB2(m, db)));
+      for (const r of out) {
+        if (r.status === 'fulfilled' && r.value) stats.modelsSynced++;
+        else stats.modelsFailed++;
+      }
+    }
+    stats.finishedAt = Date.now();
+    lastB2SyncSummary = stats;
+    console.log(`[b2-sync] Done: ready=${stats.readySynced} (fail=${stats.readyFailed}), models=${stats.modelsSynced} (fail=${stats.modelsFailed})`);
+    return stats;
+  } catch (err) {
+    console.warn('[b2-sync] error:', err?.message || err);
+    return { error: err?.message || 'sync_failed', ...stats };
+  } finally {
+    b2SyncRunning = false;
+  }
+}
+
 /** Upload an image to Cloudinary; routes to ImgBB at full quality when credits >= 23 until renewal */
 async function uploadToCloudinary(dataUrl, userId, kind, opts = {}) {
   if (!dataUrl || typeof dataUrl !== 'string') {
@@ -1390,11 +1697,13 @@ async function listModels(forceFresh = false) {
         const fileName = parts.length > 1 ? parts[1] : (m.name || 'model');
         const safeLocalUrl = `/models/${encodeURIComponent(m.category)}/${encodeURIComponent(fileName)}`;
         const fallbackAssetUrl = `/api/models/asset?id=${encodeURIComponent(m.id)}`;
+        const validB2 = m.b2Url && /^https?:\/\//i.test(m.b2Url) ? m.b2Url : null;
         const validRemote = m.remoteUrl && /^https?:\/\//i.test(m.remoteUrl) ? m.remoteUrl : null;
         const validUrl = m.url && /^https?:\/\//i.test(m.url) ? m.url : null;
         const isUploadedAtRuntime = Number(m.createdAt || 0) > 0;
         const onLocalDisk = diskModelIds.has(`${m.category}/${fileName}`);
         const resolvedUrl =
+          validB2 ||
           validRemote ||
           (onLocalDisk ? safeLocalUrl : null) ||
           (validUrl && (!isUploadedAtRuntime || !validUrl.startsWith('/models/')) ? validUrl : null) ||
@@ -1404,6 +1713,7 @@ async function listModels(forceFresh = false) {
           id: m.id,
           name: m.name || fileName.replace(/\.[^.]+$/, ''),
           url: resolvedUrl,
+          ...(validB2 ? { b2Url: validB2 } : {}),
           season: m.season || '',
           category: m.category,
           createdAt: m.createdAt || 0,
@@ -1444,6 +1754,7 @@ async function listModels(forceFresh = false) {
     if (hosted?.models) {
       for (const catItems of categoriesMap.values()) {
         for (const item of catItems.values()) {
+          if (item.b2Url) continue; // Storage 2 (B2 CDN) takes priority over legacy hosted URLs
           const remote = hosted.models[item.id];
           if (remote && !remote.includes('ibb.co') && !remote.includes('imgbb')) {
             item.url = remote;
@@ -3866,18 +4177,31 @@ app.post('/api/admin/models', requireAdmin, async (req, res) => {
 
       let publicUrl = `/api/models/asset?id=${encodeURIComponent(modelId)}`;
       let remoteUrl = null;
-      try {
-        if (item.imageData) {
-          const cdn = await uploadToCloudinary(item.imageData, 'admin-models', `${safeCat}-${fileName}`);
-          if (cdn?.url && !cdn.url.startsWith('/') && !cdn.url.includes('ibb.co')) {
-            publicUrl = cdn.url;
-            remoteUrl = cdn.url;
-            map.models[modelId] = cdn.url;
-            mapChanged = true;
-          }
+      let b2Meta = null;
+      if (isB2Configured()) {
+        try {
+          const uploaded = await b2UploadBuffer(rawBuffer, `models/${safeCat}/${fileName}`, mimeFromExt(ext));
+          publicUrl = uploaded.url;
+          remoteUrl = uploaded.url;
+          b2Meta = { b2Url: uploaded.url, b2FileId: uploaded.fileId, b2FileName: uploaded.fileName };
+        } catch (b2Err) {
+          console.warn('[admin-model] B2 upload fallback to Cloudinary:', b2Err?.message || b2Err);
         }
-      } catch (hostErr) {
-        console.warn('[admin-model] Cloudinary upload fallback to local static:', hostErr?.message || hostErr);
+      }
+      if (!b2Meta) {
+        try {
+          if (item.imageData) {
+            const cdn = await uploadToCloudinary(item.imageData, 'admin-models', `${safeCat}-${fileName}`);
+            if (cdn?.url && !cdn.url.startsWith('/') && !cdn.url.includes('ibb.co')) {
+              publicUrl = cdn.url;
+              remoteUrl = cdn.url;
+              map.models[modelId] = cdn.url;
+              mapChanged = true;
+            }
+          }
+        } catch (hostErr) {
+          console.warn('[admin-model] Cloudinary upload fallback to local static:', hostErr?.message || hostErr);
+        }
       }
 
       // Persist in MongoDB studio_models so models survive Render redeploys and container restarts
@@ -3892,6 +4216,7 @@ app.post('/api/admin/models', requireAdmin, async (req, res) => {
               name: item.name || safeName,
               url: publicUrl,
               remoteUrl,
+              ...(b2Meta || {}),
               ...(!remoteUrl && item.imageData ? { dataUrl: item.imageData } : {}),
               deleted: false,
               createdAt: Date.now(),
@@ -3973,10 +4298,18 @@ const handleDeleteModelRoute = async (req, res) => {
     const targetFile = path.join(MODELS_DIR, category, filename);
     await fs.unlink(targetFile).catch(() => { });
 
-    // 2. Mark permanently deleted in MongoDB studio_models AND delete existing active doc
+    // 2. Delete from Storage 2 (B2) & mark permanently deleted in MongoDB studio_models
     try {
       const db = await getMongoDb();
       if (db) {
+        const existingModels = await db.collection('studio_models').find({
+          $or: [{ id }, { id: `${category}/${filename}` }, { name: filename }]
+        }, { projection: { b2FileId: 1, b2FileName: 1 } }).toArray().catch(() => []);
+        await Promise.allSettled(
+          existingModels
+            .filter((m) => m.b2FileId || m.b2FileName)
+            .map((m) => b2DeleteFile({ fileId: m.b2FileId || '', fileName: m.b2FileName || '' }))
+        );
         await db.collection('studio_models').deleteMany({
           $or: [{ id }, { id: `${category}/${filename}` }, { name: filename }]
         });
@@ -4044,9 +4377,20 @@ app.delete('/api/admin/models/category/:category', requireAdmin, async (req, res
       } catch { }
     }
 
-    // 2. Delete/mark deleted in MongoDB studio_models
+    // 2. Delete B2 files & remove docs in MongoDB studio_models
     const db = await getMongoDb().catch(() => null);
     if (db) {
+      const catModels = await db.collection('studio_models').find({
+        $or: [
+          { category: safeCat },
+          { id: { $regex: `^${escapedCat}/` } },
+        ],
+      }, { projection: { b2FileId: 1, b2FileName: 1 } }).toArray().catch(() => []);
+      await Promise.allSettled(
+        catModels
+          .filter((m) => m.b2FileId || m.b2FileName)
+          .map((m) => b2DeleteFile({ fileId: m.b2FileId || '', fileName: m.b2FileName || '' }))
+      );
       const delRes = await db.collection('studio_models').deleteMany({
         $or: [
           { category: safeCat },
@@ -4731,11 +5075,54 @@ app.post('/api/uploads/batch-delete', auth.requireUser, async (req, res) => {
 });
 
 /* ---------------------------------------------------- Public Drop Link API */
+const RESERVED_SHARE_SLUGS = new Set([
+  'design', 'admin', 'login', 'register', 'pricing', 'about', 'contact', 'terms',
+  'bulk-studio', 'api', 'share', 'assets', 'logos', 'models', 'garment-options',
+  'hosted', 'generated', 'uploads', 'fonts', 'robots.txt', 'sitemap.xml',
+  'manifest.webmanifest', 'sw.js',
+]);
+const SHARE_TOKEN_RE = /^(?:[a-f0-9]{16,64}|[a-z0-9][a-z0-9-]{0,58}-[a-f0-9]{6})$/i;
+
+function buildShareSlug(title) {
+  const base = String(title || 'image')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'image';
+  const suffix = crypto.randomBytes(3).toString('hex');
+  const candidate = `${base}-${suffix}`;
+  return RESERVED_SHARE_SLUGS.has(candidate) ? `item-${candidate}` : candidate;
+}
+
+async function generateUniqueShareToken(db, title) {
+  for (let i = 0; i < 4; i++) {
+    const tok = buildShareSlug(title);
+    const exists = await db.collection('share_links').findOne({ token: tok }, { projection: { _id: 1 } }).catch(() => null);
+    if (!exists) return tok;
+  }
+  return buildShareSlug(`${title || 'image'}-${Date.now().toString(36).slice(-3)}`);
+}
+
+async function preferB2UrlForShareItem(db, item) {
+  if (!item?.id || !db) return item;
+  try {
+    const gen = await db.collection('generations').findOne({ id: item.id }, { projection: { b2Url: 1 } });
+    if (gen?.b2Url && /^https?:\/\//i.test(gen.b2Url)) {
+      return { ...item, url: gen.b2Url };
+    }
+  } catch { }
+  return item;
+}
+
 app.post('/api/share-links', auth.requireUser, async (req, res) => {
   try {
     const rawItems = req.body?.items;
     if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 50) {
       return res.status(400).json({ error: 'invalid_items', message: 'items must be an array of 1 to 50 entries.' });
+    }
+    const db = await getMongoDb();
+    if (!db) {
+      return res.status(503).json({ error: 'db_unavailable', message: 'Database unavailable.' });
     }
     const items = [];
     for (const it of rawItems) {
@@ -4746,22 +5133,19 @@ app.post('/api/share-links', auth.requireUser, async (req, res) => {
       if (!url || !(/^(https?:\/\/|\/)/i.test(url))) {
         return res.status(400).json({ error: 'invalid_url', message: 'Each item url must start with http://, https://, or /.' });
       }
-      items.push({
+      const cleanItem = {
         url,
         ...(it.title !== undefined ? { title: String(it.title).slice(0, 200) } : {}),
         ...(it.id !== undefined ? { id: String(it.id).slice(0, 120) } : {}),
-      });
+      };
+      items.push(await preferB2UrlForShareItem(db, cleanItem));
     }
-    const db = await getMongoDb();
-    if (!db) {
-      return res.status(503).json({ error: 'db_unavailable', message: 'Database unavailable.' });
-    }
-    const token = crypto.randomBytes(16).toString('hex');
+    const token = await generateUniqueShareToken(db, items[0]?.title || 'pixeljadu');
     const ownerId = String(req.user._id || req.user.id || '');
     const ownerEmail = String(req.user.email || '').toLowerCase().trim();
     const createdAt = Date.now();
     await db.collection('share_links').insertOne({ token, items, ownerId, ownerEmail, createdAt });
-    res.json({ ok: true, token, sharePath: '/share/' + token, items });
+    res.json({ ok: true, token, sharePath: '/' + token, items });
   } catch (err) {
     res.status(500).json({ error: 'share_create_failed', message: err.message });
   }
@@ -4790,14 +5174,14 @@ app.post('/api/share-links/batch', auth.requireUser, async (req, res) => {
       if (!url || !(/^(https?:\/\/|\/)/i.test(url))) {
         return res.status(400).json({ error: 'invalid_url', message: 'Each item url must start with http://, https://, or /.' });
       }
-      const cleanItem = {
+      const cleanItem = await preferB2UrlForShareItem(db, {
         url,
         ...(it.title !== undefined ? { title: String(it.title).slice(0, 200) } : {}),
         ...(it.id !== undefined ? { id: String(it.id).slice(0, 120) } : {}),
-      };
-      const token = crypto.randomBytes(16).toString('hex');
+      });
+      const token = await generateUniqueShareToken(db, cleanItem.title || 'pixeljadu');
       docs.push({ token, items: [cleanItem], ownerId, ownerEmail, createdAt });
-      links.push({ token, sharePath: '/share/' + token, item: cleanItem });
+      links.push({ token, sharePath: '/' + token, item: cleanItem });
     }
     await db.collection('share_links').insertMany(docs, { ordered: true });
     res.json({ ok: true, links });
@@ -4808,8 +5192,8 @@ app.post('/api/share-links/batch', auth.requireUser, async (req, res) => {
 
 app.get('/api/share-links/:token', async (req, res) => {
   try {
-    const token = String(req.params.token || '').trim();
-    if (!/^[a-f0-9]{16,64}$/i.test(token)) {
+    const token = String(req.params.token || '').trim().toLowerCase();
+    if (!SHARE_TOKEN_RE.test(token)) {
       return res.status(404).json({ error: 'not_found' });
     }
     const db = await getMongoDb();
@@ -4823,8 +5207,10 @@ app.get('/api/share-links/:token', async (req, res) => {
     if (!doc) {
       return res.status(404).json({ error: 'not_found' });
     }
+    // Upgrade resolved share link items to Storage 2 (B2) automatically if mirrored later
+    const hydrated = await Promise.all((doc.items || []).map((it) => preferB2UrlForShareItem(db, it)));
     res.set('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=600');
-    res.json({ token: doc.token, items: doc.items || [], createdAt: doc.createdAt });
+    res.json({ token: doc.token, items: hydrated, createdAt: doc.createdAt });
   } catch (err) {
     res.status(500).json({ error: 'share_fetch_failed', message: err.message });
   }
@@ -4832,8 +5218,8 @@ app.get('/api/share-links/:token', async (req, res) => {
 
 app.delete('/api/share-links/:token', auth.requireUser, async (req, res) => {
   try {
-    const token = String(req.params.token || '').trim();
-    if (!/^[a-f0-9]{16,64}$/i.test(token)) {
+    const token = String(req.params.token || '').trim().toLowerCase();
+    if (!SHARE_TOKEN_RE.test(token)) {
       return res.status(404).json({ error: 'not_found' });
     }
     const db = await getMongoDb();
@@ -7207,6 +7593,10 @@ async function cleanupGenerationMedia(gen, db) {
     hostedAssetIds.add(safeId);
   }
 
+  if (gen.b2FileId || gen.b2FileName) {
+    await b2DeleteFile({ fileId: gen.b2FileId || '', fileName: gen.b2FileName || '' }).catch(() => {});
+  }
+
   for (const u of uniqueUrls) {
     if (u.includes('res.cloudinary.com')) {
       await destroyCloudinaryByUrl(u);
@@ -7354,8 +7744,9 @@ app.get('/api/user/generations', auth.requireUser, async (req, res) => {
         return null;
       }
 
+      const b2Candidate = (g.b2Url && /^https?:\/\//i.test(g.b2Url) ? g.b2Url : null) || candidates.find((u) => isB2Url(u)) || null;
       const cloudinaryCandidate = candidates.find((u) => u.includes('res.cloudinary.com')) || null;
-      const cleanCandidate = cloudinaryCandidate || candidates.find((u) => !u.includes('ibb.co') && !u.includes('imgbb.com')) || null;
+      const cleanCandidate = b2Candidate || cloudinaryCandidate || candidates.find((u) => !u.includes('ibb.co') && !u.includes('imgbb.com')) || null;
       let fallbackUrl = '';
       if (!cleanCandidate && g.id && g.id.length > 5 && !g.id.startsWith('agent_')) {
         if (generatedFilesSet?.has(`${g.id}-0.png`)) {
@@ -7451,29 +7842,53 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
     let finalHighRes = highResUrl || url;
     const targetId = req.body.id || req.body.jobId || crypto.randomUUID();
 
-    // Convert raw data URLs (from canvas inpaint/stamp edits) directly to Cloudinary synchronously
-    // (or ImgBB at full quality when Cloudinary cutoff guard >= 23 credits is active)
+    // Convert raw data URLs (from canvas inpaint/stamp edits or Bulk Studio Send to Live).
+    // Ready to Use uploads go straight to Storage 2 (B2) at max quality to preserve Cloudinary credits.
     let cutoffDiverted = false;
+    let directB2Meta = null;
+    const requestedFolder = req.body.folder || (Boolean(req.body.isEdited || type === 'edit' || (prompt && /\b(edit|edited|option b)\b/i.test(prompt))) ? 'edited' : 'generated');
     if (typeof finalUrl === 'string' && finalUrl.startsWith('data:')) {
       try {
-        const cdn = await uploadToCloudinary(finalUrl, req.user._id, `gen-${Date.now()}`).catch(() => null);
-        if (cdn?.secure_url && cdn.secure_url.startsWith('https://')) {
-          finalUrl = cdn.secure_url;
-          finalHighRes = cdn.secure_url;
-          resolvedRemoteUrl = cdn.secure_url;
-          if (cdn.viaImgbbCutoff) cutoffDiverted = true;
-        } else {
-          const imgbbUrl = await uploadBufferToImgbbFallback(finalUrl, 'edited').catch(() => null);
-          if (imgbbUrl?.secure_url) {
-            finalUrl = imgbbUrl.secure_url;
-            finalHighRes = imgbbUrl.secure_url;
-            resolvedRemoteUrl = imgbbUrl.secure_url;
+        if (requestedFolder === 'ready' && isB2Configured()) {
+          const media = await parseMediaSourceToBuffer(finalUrl).catch(() => null);
+          if (media) {
+            const safeId = String(targetId).replace(/[^a-zA-Z0-9._-]+/g, '-');
+            const uploaded = await b2UploadBuffer(media.buffer, `ready/${safeId}.${media.ext}`, media.contentType).catch((e) => {
+              console.warn('[generations] B2 direct upload fallback to Cloudinary:', e?.message || e);
+              return null;
+            });
+            if (uploaded?.url) {
+              directB2Meta = {
+                b2Url: uploaded.url,
+                b2FileId: uploaded.fileId,
+                b2FileName: uploaded.fileName,
+              };
+              finalUrl = uploaded.url;
+              finalHighRes = uploaded.url;
+              resolvedRemoteUrl = uploaded.url;
+            }
+          }
+        }
+        if (!directB2Meta) {
+          const cdn = await uploadToCloudinary(finalUrl, req.user._id, `gen-${Date.now()}`).catch(() => null);
+          if (cdn?.secure_url && cdn.secure_url.startsWith('https://')) {
+            finalUrl = cdn.secure_url;
+            finalHighRes = cdn.secure_url;
+            resolvedRemoteUrl = cdn.secure_url;
+            if (cdn.viaImgbbCutoff) cutoffDiverted = true;
           } else {
-            const localUrl = await saveLocalAsset(finalUrl, 'sets', `${req.user._id}-gen`);
-            if (localUrl) {
-              finalUrl = localUrl;
-              finalHighRes = localUrl;
-              resolvedRemoteUrl = localUrl;
+            const imgbbUrl = await uploadBufferToImgbbFallback(finalUrl, 'edited').catch(() => null);
+            if (imgbbUrl?.secure_url) {
+              finalUrl = imgbbUrl.secure_url;
+              finalHighRes = imgbbUrl.secure_url;
+              resolvedRemoteUrl = imgbbUrl.secure_url;
+            } else {
+              const localUrl = await saveLocalAsset(finalUrl, 'sets', `${req.user._id}-gen`);
+              if (localUrl) {
+                finalUrl = localUrl;
+                finalHighRes = localUrl;
+                resolvedRemoteUrl = localUrl;
+              }
             }
           }
         }
@@ -7602,7 +8017,9 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       url: finalUrl,
       highResUrl: finalHighRes || resolvedRemoteUrl || finalUrl,
       remoteUrl: resolvedRemoteUrl || (typeof finalHighRes === 'string' && /^https?:/.test(finalHighRes) ? finalHighRes : ''),
-      ...(safeThumbUrl ? { thumbUrl: safeThumbUrl } : {}),
+      ...(safeThumbUrl ? { thumbUrl: directB2Meta ? directB2Meta.b2Url : safeThumbUrl } : directB2Meta ? { thumbUrl: directB2Meta.b2Url } : {}),
+      ...(directB2Meta || {}),
+      ...(finalUrl && finalUrl.includes('res.cloudinary.com') ? { cloudinaryUrl: finalUrl } : {}),
       prompt: String(prompt || '').slice(0, 600),
       color: String(color || ''),
       colorName: String(colorName || ''),
@@ -7617,10 +8034,10 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
     };
 
     // Immediately commit single-item upsert to MongoDB so GET /api/user/generations sees it instantly
+    const dbForSync = await getMongoDb().catch(() => null);
     try {
-      const db = await getMongoDb();
-      if (db) {
-        await db.collection('generations').updateOne(
+      if (dbForSync) {
+        await dbForSync.collection('generations').updateOne(
           { id: item.id },
           { $set: item },
           { upsert: true }
@@ -7628,6 +8045,11 @@ app.post('/api/user/generations', auth.requireUser, async (req, res) => {
       }
     } catch (dbErr) {
       console.warn('[generations] direct MongoDB single-item upsert warning:', dbErr.message);
+    }
+
+    // Auto-mirror Ready to Use items uploaded via Cloudinary directly into Storage 2 (B2)
+    if (item.folder === 'ready' && !item.b2Url && isB2Configured()) {
+      void mirrorGenerationToB2(item, dbForSync).catch(() => {});
     }
 
     list.unshift(item);
@@ -7658,7 +8080,9 @@ const handleUpdateUserGeneration = async (req, res) => {
     const ownerFilter = buildGenerationOwnerFilter(req.user);
     const query = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
     let matchedCount = 0;
+    let dbExistingDoc = null;
     if (db) {
+      dbExistingDoc = await db.collection('generations').findOne(query, { projection: { dataUrl: 0 } }).catch(() => null);
       const updateResult = await db.collection('generations').updateOne(query, { $set: updateFields });
       matchedCount = updateResult?.matchedCount || 0;
     }
@@ -7682,11 +8106,20 @@ const handleUpdateUserGeneration = async (req, res) => {
         return res.status(403).json({ error: 'forbidden', message: 'You do not have permission to update this item.' });
       }
     }
+    // Sync Storage 2 (B2): mirror on move TO 'ready', remove on move FROM 'ready' to 'edited'/'generated'
+    const targetDoc = dbExistingDoc ? { ...dbExistingDoc, ...updateFields } : item;
+    if (targetDoc && folder !== undefined) {
+      if (folder === 'ready' && isB2Configured()) {
+        await mirrorGenerationToB2(targetDoc, db).catch(() => {});
+      } else if (folder !== 'ready' && (targetDoc.b2Url || targetDoc.b2FileId || targetDoc.b2FileName)) {
+        await removeGenerationFromB2(targetDoc, db, { restoreSupportUrl: true }).catch(() => {});
+      }
+    }
     cachedGenerations = { items: null, time: 0 };
     if (matchedCount === 0 && !item) {
       return res.status(404).json({ error: 'not_found', message: 'Generation not found.' });
     }
-    res.json({ ok: true, matchedCount, item: item || { id: req.params.id, ...updateFields } });
+    res.json({ ok: true, matchedCount, item: targetDoc || { id: req.params.id, ...updateFields } });
   } catch (error) {
     res.status(500).json({ error: 'update_failed', message: error.message });
   }
@@ -8045,6 +8478,10 @@ const handleDeleteUserGeneration = async (req, res) => {
         return res.status(404).json({ error: 'not_found', message: 'Item not found or you do not have permission to delete it.' });
       }
     }
+    // Remove soft-deleted Ready to Use copy from Storage 2 (B2) while keeping fallback URL intact for restore
+    if (gen.b2Url || gen.b2FileId || gen.b2FileName) {
+      void removeGenerationFromB2(gen, db, { restoreSupportUrl: true }).catch(() => {});
+    }
     cachedGenerations = { items: null, time: 0 };
 
     res.json({ ok: true, deleted: req.params.id, inBin: true, refunded, refundedCredits });
@@ -8090,6 +8527,9 @@ app.post('/api/user/generations/:id/restore', auth.requireUser, async (req, res)
       delete listGen.deletedAt;
       delete listGen.deletedBy;
       await writeJson(GENERATIONS_FILE, deduplicateGenerations(list).slice(0, 25000)).catch(() => {});
+    }
+    if (gen.folder === 'ready' && isB2Configured()) {
+      void mirrorGenerationToB2({ ...gen, deleted: false, isDeleted: false }, db).catch(() => {});
     }
     cachedGenerations = { items: null, time: 0 };
 
@@ -8279,6 +8719,23 @@ app.post('/api/user/generations/batch-delete', auth.requireUser, async (req, res
     }
     cachedGenerations = { items: null, time: 0 };
 
+    // Also trigger background B2 removal for deleted Ready to Use items
+    if (db) {
+      const idFilter = buildGenerationIdFilter(ids);
+      const ownerFilter = buildGenerationOwnerFilter(req.user, { allowViewAll: true });
+      const b2Candidates = await db.collection('generations')
+        .find(ownerFilter ? { $and: [idFilter, ownerFilter, { b2Url: { $exists: true, $ne: '' } }] } : { $and: [idFilter, { b2Url: { $exists: true, $ne: '' } }] }, { projection: { dataUrl: 0 } })
+        .toArray()
+        .catch(() => []);
+      if (b2Candidates.length > 0) {
+        void (async () => {
+          for (const d of b2Candidates) {
+            await removeGenerationFromB2(d, db, { restoreSupportUrl: true }).catch(() => {});
+          }
+        })();
+      }
+    }
+
     res.json({
       ok: true,
       deletedCount: Math.max(dbDeletedCount, localDeletedCount),
@@ -8322,6 +8779,10 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
     let matchedCount = localUpdatedCount;
     if (db) {
       const ownerFilter = buildGenerationOwnerFilter(req.user);
+      const existingDocs = await db.collection('generations')
+        .find(ownerFilter ? { $and: [buildGenerationIdFilter(ids), ownerFilter] } : buildGenerationIdFilter(ids), { projection: { dataUrl: 0 } })
+        .toArray()
+        .catch(() => []);
       const bulkOps = ids.map((id) => {
         const idFilter = buildGenerationIdFilter(String(id));
         const filter = ownerFilter ? { $and: [idFilter, ownerFilter] } : idFilter;
@@ -8344,6 +8805,25 @@ app.post('/api/user/generations/batch-folder', auth.requireUser, async (req, res
           return null;
         });
         if (bulkRes) matchedCount = bulkRes.matchedCount || 0;
+      }
+      // Keep Storage 2 (B2) strictly limited to Ready to Use items
+      if (existingDocs.length > 0) {
+        if (folder === 'ready' && isB2Configured()) {
+          void (async () => {
+            for (const d of existingDocs) {
+              await mirrorGenerationToB2({ ...d, folder: 'ready' }, db).catch(() => {});
+            }
+          })();
+        } else if (folder !== 'ready') {
+          const b2Docs = existingDocs.filter((d) => d.b2Url || d.b2FileId || d.b2FileName);
+          if (b2Docs.length > 0) {
+            void (async () => {
+              for (const d of b2Docs) {
+                await removeGenerationFromB2({ ...d, folder }, db, { restoreSupportUrl: true }).catch(() => {});
+              }
+            })();
+          }
+        }
       }
     }
 
@@ -11450,6 +11930,49 @@ async function recoverStaleGenerations() {
   }
 }
 
+/* ------------------------------------------- Admin Storage 2 (Backblaze B2) Status & Manual Sync */
+app.get('/api/admin/b2/status', requireAdmin, async (_req, res) => {
+  try {
+    const cfg = getB2Config();
+    const db = await getMongoDb().catch(() => null);
+    let readyTotal = 0;
+    let readyOnB2 = 0;
+    let modelsTotal = 0;
+    let modelsOnB2 = 0;
+    if (db) {
+      readyTotal = await db.collection('generations').countDocuments({ folder: 'ready', deleted: { $ne: true }, isDeleted: { $ne: true } }).catch(() => 0);
+      readyOnB2 = await db.collection('generations').countDocuments({ folder: 'ready', deleted: { $ne: true }, isDeleted: { $ne: true }, b2Url: { $regex: '^https?://' } }).catch(() => 0);
+      modelsTotal = await db.collection('studio_models').countDocuments({ deleted: { $ne: true } }).catch(() => 0);
+      modelsOnB2 = await db.collection('studio_models').countDocuments({ deleted: { $ne: true }, b2Url: { $regex: '^https?://' } }).catch(() => 0);
+    }
+    res.json({
+      configured: cfg.configured,
+      bucketName: cfg.bucketName || '',
+      publicBaseUrl: cfg.publicBaseUrl || '',
+      missing: cfg.missing,
+      syncRunning: b2SyncRunning,
+      lastSync: lastB2SyncSummary,
+      readyTotal,
+      readyOnB2,
+      modelsTotal,
+      modelsOnB2,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'b2_status_failed', message: err.message });
+  }
+});
+
+app.post('/api/admin/b2/sync', requireAdmin, async (_req, res) => {
+  if (!isB2Configured()) {
+    return res.status(400).json({ error: 'b2_not_configured', message: 'Set B2_BUCKET_NAME, B2_KEY_ID, B2_APP_KEY, and B2_PUBLIC_BASE_URL on Render.' });
+  }
+  if (b2SyncRunning) {
+    return res.json({ ok: true, started: false, alreadyRunning: true, lastSync: lastB2SyncSummary });
+  }
+  void syncAllReadyAndModelsToB2();
+  res.json({ ok: true, started: true, message: 'Background sync started for Ready to Use images and Models.' });
+});
+
 // Start HTTP server in persistent environments (Local / Docker / Render). In serverless (Vercel) or tests, export app directly.
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && process.env.NODE_ENV !== 'test') {
   app.listen(PORT, '0.0.0.0', () => {
@@ -11458,6 +11981,11 @@ if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && process.env.
     // Run watchdog immediately on startup, then every 5 minutes
     void recoverStaleGenerations();
     setInterval(recoverStaleGenerations, 5 * 60_000);
+
+    // Automatically mirror existing Ready to Use images & Models to Storage 2 (B2) once server settles
+    if (isB2Configured()) {
+      setTimeout(() => { void syncAllReadyAndModelsToB2(); }, 12_000);
+    }
 
     // Automated Self Keep-Alive: Pings server public URL every 10 minutes to prevent Render idle spin-down
     const KEEP_ALIVE_URL = process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL || process.env.VITE_API_URL || 'https://shivnaresh-9o5q.onrender.com';

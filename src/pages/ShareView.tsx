@@ -43,7 +43,11 @@ export default function ShareView({ token: tokenProp }: { token?: string }) {
   const token =
     tokenProp ||
     (typeof window !== 'undefined'
-      ? decodeURIComponent(window.location.pathname.replace(/^\/share\/?/, '').split('/')[0] || '')
+      ? decodeURIComponent(
+          window.location.pathname.startsWith('/share/')
+            ? window.location.pathname.replace(/^\/share\/?/, '').split('/')[0] || ''
+            : window.location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] || ''
+        )
       : '');
 
   const [data, setData] = useState<SharePayload | null>(null);

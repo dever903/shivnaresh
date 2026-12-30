@@ -855,6 +855,10 @@ export default function App() {
       const shareToken = decodeURIComponent(path.slice("/share/".length).split("/")[0] || "");
       return <ShareView token={shareToken} />;
     }
+    const cleanSlugMatch = /^\/([a-z0-9][a-z0-9-]{0,58}-[a-f0-9]{6})\/?$/i.exec(path);
+    if (cleanSlugMatch) {
+      return <ShareView token={cleanSlugMatch[1].toLowerCase()} />;
+    }
 
     return (
       <div
