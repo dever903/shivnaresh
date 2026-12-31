@@ -3,7 +3,8 @@ import crypto from 'node:crypto';
 const MAX_SESSIONS = 25;
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 const TICKET_TTL_MS = 60 * 1000;
-const MAX_SNAPSHOT_BYTES = 260 * 1024;
+const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+const MAX_HEAD_BYTES = 256 * 1024;
 
 // shortcut: in-memory relay for single Render instance; move to Redis pub/sub if scaling horizontally
 const sessions = new Map();
@@ -33,9 +34,28 @@ export function sanitizeSnapshotHtml(raw) {
   s = s.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
   s = s.replace(/\s+srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
   s = s.replace(/(href|src|action|formaction)\s*=\s*(['"])\s*javascript:[\s\S]*?\2/gi, '$1=$2#$2');
-  // Defense-in-depth: mask password input values server-side even if client already masked them
-  s = s.replace(/(<input\b[^>]*type\s*=\s*["']?password["']?[^>]*?\bvalue\s*=\s*["'])[^"']*(["'])/gi, '$1••••••$2');
+  // Defense-in-depth: mask password input values regardless of attribute order
+  s = s.replace(/<input\b([^>]*\btype\s*=\s*["']?password["']?[^>]*)>/gi, (m) =>
+    m.replace(/(\bvalue\s*=\s*["'])[^"']*(["'])/i, '$1••••••$2')
+  );
   return s;
+}
+
+function sanitizeSummary(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const cleanArr = (arr, maxLen = 6, maxChars = 40) =>
+    Array.isArray(arr)
+      ? arr.slice(0, maxLen).map((v) => String(v || '').trim().slice(0, maxChars)).filter(Boolean)
+      : [];
+  return {
+    activeTabs: cleanArr(raw.activeTabs, 8, 40),
+    alerts: cleanArr(raw.alerts, 4, 120),
+    modalTitle: String(raw.modalTitle || '').trim().slice(0, 80),
+    totalImgs: Math.max(0, Math.min(50000, Number(raw.totalImgs) || 0)),
+    brokenImgs: Math.max(0, Math.min(50000, Number(raw.brokenImgs) || 0)),
+    canvasCount: Math.max(0, Math.min(500, Number(raw.canvasCount) || 0)),
+    truncated: Boolean(raw.truncated),
+  };
 }
 
 function writeSse(res, event, data) {
@@ -129,9 +149,14 @@ export function registerLiveHelpRoutes(app, { auth, requireAdmin, readState }) {
         path: String(req.body?.path || '/design').slice(0, 200),
         viewport: { w: 1280, h: 720 },
         scrollY: 0,
+        scrollX: 0,
         scrollH: 1,
         userCursor: null,
         snapshotHtml: '',
+        snapshotHead: '',
+        snapshotHeadHash: '',
+        snapshotBodyHash: '',
+        snapshotSummary: null,
         snapshotAt: 0,
         allowAdminClick: false,
         connectedAt: now,
@@ -178,8 +203,9 @@ export function registerLiveHelpRoutes(app, { auth, requireAdmin, readState }) {
       broadcast(sess.adminStreams, 'user_click', payload);
     } else if (type === 'scroll') {
       sess.scrollY = Math.max(0, Number(req.body?.scrollY) || 0);
+      sess.scrollX = Math.max(0, Number(req.body?.scrollX) || 0);
       sess.scrollH = Math.max(1, Number(req.body?.scrollH) || 1);
-      broadcast(sess.adminStreams, 'user_scroll', { scrollY: sess.scrollY, scrollH: sess.scrollH });
+      broadcast(sess.adminStreams, 'user_scroll', { scrollY: sess.scrollY, scrollX: sess.scrollX, scrollH: sess.scrollH });
     } else if (type === 'snapshot') {
       sess.path = String(req.body?.path || sess.path || '/').slice(0, 200);
       sess.viewport = {
@@ -187,20 +213,48 @@ export function registerLiveHelpRoutes(app, { auth, requireAdmin, readState }) {
         h: Math.max(240, Math.min(2400, Number(req.body?.viewport?.h) || 720)),
       };
       sess.scrollY = Math.max(0, Number(req.body?.scrollY) || 0);
+      sess.scrollX = Math.max(0, Number(req.body?.scrollX) || 0);
       sess.scrollH = Math.max(1, Number(req.body?.scrollH) || 1);
-      const html = sanitizeSnapshotHtml(req.body?.html || '');
-      if (html) {
-        sess.snapshotHtml = html;
-        sess.snapshotAt = Date.now();
+
+      const summary = sanitizeSummary(req.body?.summary);
+      if (summary) sess.snapshotSummary = summary;
+
+      const rawHead = typeof req.body?.headHtml === 'string' ? req.body.headHtml.slice(0, MAX_HEAD_BYTES) : '';
+      const headHash = String(req.body?.headHash || '').slice(0, 32);
+      const bodyHash = String(req.body?.bodyHash || '').slice(0, 32);
+      const rawHtml = typeof req.body?.html === 'string' ? req.body.html : '';
+
+      if (rawHead) {
+        sess.snapshotHead = sanitizeSnapshotHtml(rawHead);
+        sess.snapshotHeadHash = headHash || sess.snapshotHeadHash;
       }
-      broadcast(sess.adminStreams, 'snapshot', {
-        path: sess.path,
-        viewport: sess.viewport,
-        scrollY: sess.scrollY,
-        scrollH: sess.scrollH,
-        html: sess.snapshotHtml,
-        at: sess.snapshotAt,
-      });
+
+      let changed = false;
+      if (rawHtml) {
+        if (!bodyHash || bodyHash !== sess.snapshotBodyHash || !sess.snapshotHtml) {
+          const cleanHtml = sanitizeSnapshotHtml(rawHtml);
+          if (cleanHtml) {
+            sess.snapshotHtml = cleanHtml;
+            sess.snapshotBodyHash = bodyHash;
+            sess.snapshotAt = Date.now();
+            changed = true;
+          }
+        }
+      }
+
+      if (sess.adminStreams.size > 0 && (changed || rawHead || req.body?.force)) {
+        broadcast(sess.adminStreams, 'snapshot', {
+          path: sess.path,
+          viewport: sess.viewport,
+          scrollY: sess.scrollY,
+          scrollX: sess.scrollX,
+          scrollH: sess.scrollH,
+          headHtml: sess.snapshotHead,
+          html: sess.snapshotHtml,
+          summary: sess.snapshotSummary,
+          at: sess.snapshotAt,
+        });
+      }
     }
     return res.json({ ok: true });
   });
@@ -292,10 +346,13 @@ export function registerLiveHelpRoutes(app, { auth, requireAdmin, readState }) {
       path: sess.path,
       viewport: sess.viewport,
       scrollY: sess.scrollY,
+      scrollX: sess.scrollX,
       scrollH: sess.scrollH,
       allowAdminClick: sess.allowAdminClick,
       userCursor: sess.userCursor,
+      headHtml: sess.snapshotHead,
       html: sess.snapshotHtml,
+      summary: sess.snapshotSummary,
       at: sess.snapshotAt,
     });
     broadcast(sess.userStreams, 'admin_presence', { connected: true });
@@ -347,6 +404,8 @@ export function registerLiveHelpRoutes(app, { auth, requireAdmin, readState }) {
         note: String(req.body?.note || '').slice(0, 120),
         at,
       });
+    } else if (type === 'request_snapshot') {
+      broadcast(sess.userStreams, 'request_snapshot', { at });
     } else if (type === 'stop') {
       closeSession(code, 'admin_ended');
       return res.json({ ok: true, ended: true });

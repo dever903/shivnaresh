@@ -15,6 +15,62 @@ type LiveSessionSummary = {
   lastSeen: number;
 };
 
+type SnapshotMeta = {
+  activeTabs: string[];
+  alerts: string[];
+  modalTitle: string;
+  totalImgs: number;
+  brokenImgs: number;
+  canvasCount: number;
+  truncated: boolean;
+};
+
+// Keep at most 1 in-flight pointer action so rapid mouse moves never stall the UI
+function createMoveSender(sendFn: (payload: Record<string, unknown>) => Promise<void>, minGapMs = 140) {
+  let inFlight = false;
+  let lastSent = 0;
+  let pending: Record<string, unknown> | null = null;
+  let timer: number | null = null;
+
+  const flush = () => {
+    if (inFlight || !pending) return;
+    const wait = minGapMs - (Date.now() - lastSent);
+    if (wait > 0) {
+      if (timer == null) {
+        timer = window.setTimeout(() => {
+          timer = null;
+          flush();
+        }, wait);
+      }
+      return;
+    }
+    const next = pending;
+    pending = null;
+    inFlight = true;
+    lastSent = Date.now();
+    sendFn(next)
+      .catch(() => {})
+      .finally(() => {
+        inFlight = false;
+        if (pending) flush();
+      });
+  };
+
+  return {
+    push(payload: Record<string, unknown>) {
+      pending = payload;
+      flush();
+    },
+    destroy() {
+      pending = null;
+      if (timer != null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
+}
+
 export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
   const [sessions, setSessions] = useState<LiveSessionSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -25,18 +81,84 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
   const [scrollState, setScrollState] = useState<{ scrollY: number; scrollH: number }>({ scrollY: 0, scrollH: 1 });
   const [allowAdminClick, setAllowAdminClick] = useState(false);
   const [mode, setMode] = useState<'guide' | 'click'>('guide');
-  const [snapshotHtml, setSnapshotHtml] = useState('');
-  const [userCursor, setUserCursor] = useState<{ xPct: number; yPct: number } | null>(null);
-  const [userClick, setUserClick] = useState<{ xPct: number; yPct: number; label: string; at: number } | null>(null);
+  const [summary, setSummary] = useState<SnapshotMeta | null>(null);
+  const [lastSnapAt, setLastSnapAt] = useState(0);
+  const [userClick, setUserClick] = useState<{ xPct: number; yPct: number; label: string } | null>(null);
   const [noteInput, setNoteInput] = useState('');
   const [status, setStatus] = useState('');
   const [stageWidth, setStageWidth] = useState(960);
 
+  // Double-buffered iframe state: load new snapshot in hidden back frame, swap cleanly onLoad (zero blank flash!)
+  const [frontSlot, setFrontSlot] = useState<0 | 1>(0);
+  const [frameDocs, setFrameDocs] = useState<[string, string]>(['', '']);
+  const frontSlotRef = useRef<0 | 1>(0);
+  const frameDocsRef = useRef<[string, string]>(['', '']);
+  const swapTimerRef = useRef<number | null>(null);
+  const pendingBackRef = useRef<0 | 1 | null>(null);
+
   const esRef = useRef<EventSource | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const lastMoveRef = useRef(0);
+  const cursorDotRef = useRef<HTMLDivElement>(null);
+  const clickTimerRef = useRef<number | null>(null);
+  const activeCodeRef = useRef('');
+  const noteRef = useRef('');
+  const moveSenderRef = useRef<ReturnType<typeof createMoveSender> | null>(null);
+
+  useEffect(() => {
+    activeCodeRef.current = activeCode;
+  }, [activeCode]);
+
+  useEffect(() => {
+    noteRef.current = noteInput;
+  }, [noteInput]);
+
+  useEffect(() => {
+    frontSlotRef.current = frontSlot;
+  }, [frontSlot]);
+
+  const applyCursorDom = (cursor: { xPct: number; yPct: number } | null) => {
+    const dot = cursorDotRef.current;
+    if (!dot) return;
+    if (!cursor) {
+      dot.style.opacity = '0';
+      return;
+    }
+    dot.style.opacity = '1';
+    dot.style.left = `${cursor.xPct}%`;
+    dot.style.top = `${cursor.yPct}%`;
+  };
+
+  const commitFrame = (slot: 0 | 1) => {
+    if (pendingBackRef.current !== slot) return;
+    pendingBackRef.current = null;
+    if (swapTimerRef.current != null) {
+      window.clearTimeout(swapTimerRef.current);
+      swapTimerRef.current = null;
+    }
+    frontSlotRef.current = slot;
+    setFrontSlot(slot);
+  };
+
+  const pushSnapshotHtml = (html: string, at?: number) => {
+    if (!html) return;
+    if (at) setLastSnapAt(at);
+    const hasFront = Boolean(frameDocsRef.current[frontSlotRef.current]);
+    const targetSlot: 0 | 1 = hasFront ? (frontSlotRef.current === 0 ? 1 : 0) : frontSlotRef.current;
+    pendingBackRef.current = targetSlot;
+    if (swapTimerRef.current != null) window.clearTimeout(swapTimerRef.current);
+    const next: [string, string] = [frameDocsRef.current[0], frameDocsRef.current[1]];
+    next[targetSlot] = html;
+    frameDocsRef.current = next;
+    setFrameDocs(next);
+    if (!hasFront) {
+      commitFrame(targetSlot);
+    } else {
+      swapTimerRef.current = window.setTimeout(() => commitFrame(targetSlot), 750);
+    }
+  };
 
   const loadSessions = async () => {
+    if (document.hidden) return;
     const token = getToken();
     if (!token) return;
     setLoading(true);
@@ -52,7 +174,7 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
 
   useEffect(() => {
     void loadSessions();
-    const timer = window.setInterval(() => void loadSessions(), 4000);
+    const timer = window.setInterval(() => void loadSessions(), 6000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -65,14 +187,49 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
     return () => window.removeEventListener('resize', update);
   }, [activeCode]);
 
+  const sendAction = async (payload: Record<string, unknown>, codeOverride?: string) => {
+    const code = codeOverride || activeCodeRef.current;
+    if (!code) return;
+    const token = getToken();
+    if (!token) return;
+    await fetch(`${API_BASE}/api/admin/live-help/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ code, ...payload }),
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    const sender = createMoveSender((p) => sendAction(p), 140);
+    moveSenderRef.current = sender;
+    return () => {
+      sender.destroy();
+      moveSenderRef.current = null;
+    };
+  }, []);
+
   const disconnect = () => {
     if (esRef.current) {
       esRef.current.close();
       esRef.current = null;
     }
+    if (swapTimerRef.current != null) {
+      window.clearTimeout(swapTimerRef.current);
+      swapTimerRef.current = null;
+    }
+    if (clickTimerRef.current != null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    pendingBackRef.current = null;
+    frameDocsRef.current = ['', ''];
     setActiveCode('');
-    setSnapshotHtml('');
-    setUserCursor(null);
+    setFrameDocs(['', '']);
+    setFrontSlot(0);
+    frontSlotRef.current = 0;
+    setSummary(null);
+    setLastSnapAt(0);
+    applyCursorDom(null);
     setUserClick(null);
     setAllowAdminClick(false);
     setMode('guide');
@@ -113,8 +270,9 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
           if (d.viewport?.w && d.viewport?.h) setViewport(d.viewport);
           setScrollState({ scrollY: d.scrollY || 0, scrollH: Math.max(1, d.scrollH || 1) });
           setAllowAdminClick(Boolean(d.allowAdminClick));
-          if (d.html) setSnapshotHtml(d.html);
-          if (d.userCursor) setUserCursor(d.userCursor);
+          if (d.summary) setSummary(d.summary);
+          if (d.html) pushSnapshotHtml(d.html, d.at);
+          if (d.userCursor) applyCursorDom(d.userCursor);
         } catch { }
       });
       es.addEventListener('snapshot', (ev) => {
@@ -123,17 +281,26 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
           if (d.path) setActiveUser((u) => ({ ...u, path: d.path }));
           if (d.viewport?.w && d.viewport?.h) setViewport(d.viewport);
           setScrollState({ scrollY: d.scrollY || 0, scrollH: Math.max(1, d.scrollH || 1) });
-          if (d.html) setSnapshotHtml(d.html);
+          if (d.summary) setSummary(d.summary);
+          if (d.html) pushSnapshotHtml(d.html, d.at);
         } catch { }
       });
       es.addEventListener('user_cursor', (ev) => {
-        try { setUserCursor(JSON.parse((ev as MessageEvent).data)); } catch { }
+        try { applyCursorDom(JSON.parse((ev as MessageEvent).data)); } catch { }
       });
       es.addEventListener('user_click', (ev) => {
-        try { setUserClick({ ...JSON.parse((ev as MessageEvent).data), at: Date.now() }); } catch { }
+        try {
+          const d = JSON.parse((ev as MessageEvent).data);
+          setUserClick({ xPct: d.xPct, yPct: d.yPct, label: d.label || '' });
+          if (clickTimerRef.current != null) window.clearTimeout(clickTimerRef.current);
+          clickTimerRef.current = window.setTimeout(() => setUserClick(null), 2000);
+        } catch { }
       });
       es.addEventListener('user_scroll', (ev) => {
-        try { setScrollState(JSON.parse((ev as MessageEvent).data)); } catch { }
+        try {
+          const d = JSON.parse((ev as MessageEvent).data);
+          setScrollState({ scrollY: d.scrollY || 0, scrollH: Math.max(1, d.scrollH || 1) });
+        } catch { }
       });
       es.addEventListener('consent', (ev) => {
         try {
@@ -158,29 +325,18 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
   useEffect(() => {
     return () => {
       if (esRef.current) esRef.current.close();
+      if (swapTimerRef.current != null) window.clearTimeout(swapTimerRef.current);
+      if (clickTimerRef.current != null) window.clearTimeout(clickTimerRef.current);
     };
   }, []);
 
-  const sendAction = async (payload: Record<string, unknown>) => {
-    if (!activeCode) return;
-    const token = getToken();
-    if (!token) return;
-    await fetch(`${API_BASE}/api/admin/live-help/action`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ code: activeCode, ...payload }),
-    }).catch(() => {});
-  };
-
   const handleStageMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const now = Date.now();
-    if (now - lastMoveRef.current < 80 || !activeCode) return;
-    lastMoveRef.current = now;
+    if (!activeCodeRef.current || !moveSenderRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const xPct = ((e.clientX - rect.left) / rect.width) * 100;
     const yPct = ((e.clientY - rect.top) / rect.height) * 100;
-    void sendAction({ type: 'move', xPct, yPct, note: noteInput.trim().slice(0, 80) });
+    moveSenderRef.current.push({ type: 'move', xPct, yPct, note: noteRef.current.trim().slice(0, 80) });
   };
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -199,6 +355,9 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
 
   const scale = Math.min(1, stageWidth / Math.max(1, viewport.w));
   const scaledH = Math.round(viewport.h * scale);
+  const maxScroll = Math.max(1, scrollState.scrollH - viewport.h);
+  const scrollPct = Math.max(0, Math.min(100, Math.round((scrollState.scrollY / maxScroll) * 100)));
+  const hasAnyFrame = Boolean(frameDocs[0] || frameDocs[1]);
 
   return (
     <div className="space-y-4">
@@ -297,8 +456,25 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
             <div className="text-xs">
               <strong>{activeUser.name}</strong> <span className="opacity-65">({activeUser.path})</span>
               <span className="ml-2 font-mono text-[11px] opacity-70">Code {activeCode}</span>
+              {lastSnapAt > 0 && (
+                <span className="ml-2 text-[10px] opacity-55">
+                  Updated {new Date(lastSnapAt).toLocaleTimeString()}
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void sendAction({ type: 'request_snapshot' });
+                  setStatus('Refreshing live view...');
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer ${isLight ? 'border-gray-300 hover:bg-gray-100' : 'border-white/15 hover:bg-white/10'}`}
+                title="Request an instant fresh snapshot of user screen"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh View
+              </button>
               <button
                 type="button"
                 onClick={() => setMode('guide')}
@@ -336,6 +512,40 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
             </div>
           </div>
 
+          {summary && (
+            <div className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-[11px] ${isLight ? 'border-gray-200 bg-gray-50 text-gray-800' : 'border-white/10 bg-black/25 text-white/85'}`}>
+              <span className="font-semibold">Images: {summary.totalImgs}</span>
+              {summary.brokenImgs > 0 && (
+                <span className="rounded bg-red-500/20 px-1.5 py-0.5 font-semibold text-red-400">
+                  Broken: {summary.brokenImgs}
+                </span>
+              )}
+              {summary.canvasCount > 0 && (
+                <span className="opacity-75">Canvases: {summary.canvasCount}</span>
+              )}
+              {summary.modalTitle && (
+                <span className="rounded border border-[#264173] bg-[#0f1f3d] px-2 py-0.5 font-medium text-[#eef4ff]">
+                  Modal: {summary.modalTitle}
+                </span>
+              )}
+              {summary.activeTabs.map((t, i) => (
+                <span key={`${t}-${i}`} className="rounded bg-white/10 px-1.5 py-0.5 font-medium">
+                  Tab: {t}
+                </span>
+              ))}
+              {summary.truncated && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-400">
+                  Large DOM trimmed
+                </span>
+              )}
+              {summary.alerts.map((a, i) => (
+                <span key={`al-${i}`} className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-300">
+                  Alert: {a}
+                </span>
+              ))}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
@@ -356,10 +566,10 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
               type="range"
               min={0}
               max={100}
-              defaultValue={Math.round((scrollState.scrollY / Math.max(1, scrollState.scrollH)) * 100)}
+              value={scrollPct}
               onChange={(e) => void sendAction({ type: 'scroll', scrollPct: Number(e.target.value) })}
               className="w-28 accent-[#264173] cursor-pointer"
-              title="Scroll user page (when Allow Clicks is ON)"
+              title={`Scroll user page (${scrollPct}%) when Allow Clicks is ON`}
             />
           </div>
 
@@ -370,41 +580,65 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
               className="relative cursor-crosshair select-none"
               style={{ width: '100%', height: `${scaledH}px` }}
             >
-              {snapshotHtml ? (
-                <iframe
-                  title="User Live Website Preview"
-                  sandbox=""
-                  srcDoc={snapshotHtml}
-                  className="pointer-events-none border-0 origin-top-left"
-                  style={{ width: `${viewport.w}px`, height: `${viewport.h}px`, transform: `scale(${scale})` }}
-                />
+              {hasAnyFrame ? (
+                <>
+                  {[0, 1].map((slot) => {
+                    const idx = slot as 0 | 1;
+                    const doc = frameDocs[idx];
+                    if (!doc) return null;
+                    const isFront = frontSlot === idx;
+                    return (
+                      <iframe
+                        key={idx}
+                        title={`User Live Website Preview ${idx}`}
+                        sandbox=""
+                        srcDoc={doc}
+                        onLoad={() => commitFrame(idx)}
+                        className="pointer-events-none absolute top-0 left-0 border-0 origin-top-left"
+                        style={{
+                          width: `${viewport.w}px`,
+                          height: `${viewport.h}px`,
+                          transform: `scale(${scale})`,
+                          opacity: isFront ? 1 : 0,
+                          zIndex: isFront ? 1 : 0,
+                        }}
+                      />
+                    );
+                  })}
+                </>
               ) : (
                 <div className="flex h-full items-center justify-center text-xs text-white/60">
                   Waiting for user page snapshot...
                 </div>
               )}
 
-              {/* User Live Cursor */}
-              {userCursor && (
-                <div
-                  className="pointer-events-none absolute -translate-x-1 -translate-y-1 transition-[left,top] duration-75"
-                  style={{ left: `${userCursor.xPct}%`, top: `${userCursor.yPct}%` }}
-                >
-                  <span className="block h-3 w-3 rounded-full bg-emerald-400 border-2 border-white shadow" />
-                </div>
-              )}
+              {/* User Live Cursor (positioned directly via ref — zero React re-render lag) */}
+              <div
+                ref={cursorDotRef}
+                className="pointer-events-none absolute z-10 -translate-x-1 -translate-y-1 transition-[left,top] duration-100 ease-out"
+                style={{ left: '0%', top: '0%', opacity: 0 }}
+              >
+                <span className="block h-3 w-3 rounded-full bg-emerald-400 border-2 border-white shadow" />
+              </div>
 
               {/* User Last Click */}
-              {userClick && Date.now() - userClick.at < 2500 && (
+              {userClick && (
                 <div
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-emerald-400 h-8 w-8"
+                  className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5"
                   style={{ left: `${userClick.xPct}%`, top: `${userClick.yPct}%` }}
-                />
+                >
+                  <span className="rounded-full border-2 border-emerald-400 h-8 w-8" />
+                  {userClick.label && (
+                    <span className="whitespace-nowrap rounded bg-[#0f1f3d] border border-[#264173] px-1.5 py-0.5 text-[9px] text-[#eef4ff] shadow">
+                      {userClick.label}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
           </div>
           <p className="text-[11px] opacity-60">
-            Move cursor to guide user live. Click sends a ring in Guide Pointer mode, or clicks safe controls in Co-Click mode (passwords, billing, delete, and sign-out are blocked on user side).
+            Double-buffered live view (zero flash). Shows images, canvases, tabs, form states, modals, and scroll position in real time (passwords, billing, delete, and sign-out stay blocked).
           </p>
         </div>
       )}
