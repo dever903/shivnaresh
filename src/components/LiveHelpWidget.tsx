@@ -9,32 +9,91 @@ const MAX_THUMB_CACHE = 80;
 const CURSOR_INTERVAL_MS = 140;
 
 const UNSAFE_REMOTE_RE =
-  /password|sign\s*out|log\s*out|delete|permanent|remove\s+account|refund|billing|payment|checkout|upgrade|pay\b|stripe|razorpay|upi|secret|api[\s_-]*key|token/i;
+  /password|sign\s*out|log\s*out|delete|permanent|remove\s+account|refund|billing|payment|checkout|\bupgrade\b|\bpay\b|stripe|razorpay|\bupi\b|api[\s_-]*key|secret/i;
 
+const UNSAFE_INPUT_RE = /password|secret|api[\s_-]*key|token|\botp\b|card|cvv|\bpin\b/i;
+
+// Inspect ONLY the resolved target control (never walk up sibling text that false-blocks header/card buttons!)
 function isUnsafeRemoteTarget(el: Element | null): boolean {
   if (!el) return true;
-  let cur: Element | null = el;
-  for (let i = 0; i < 4 && cur; i++) {
-    if (cur.hasAttribute('data-no-remote-click') || cur.hasAttribute('data-live-help-ui')) return true;
-    const tag = cur.tagName.toLowerCase();
-    if (tag === 'input' && (cur as HTMLInputElement).type === 'password') return true;
-    const meta = [
-      cur.getAttribute('aria-label') || '',
-      cur.getAttribute('title') || '',
-      cur.getAttribute('name') || '',
-      cur.getAttribute('href') || '',
-      (cur.textContent || '').trim().slice(0, 80),
-    ].join(' ');
-    if (UNSAFE_REMOTE_RE.test(meta)) return true;
-    if (tag === 'button' || tag === 'a' || tag === 'input' || tag === 'select' || tag === 'textarea') break;
+  if (el.closest('[data-no-remote-click], [data-live-help-ui]')) return true;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'input') {
+    const inp = el as HTMLInputElement;
+    if (inp.type === 'password' || inp.type === 'hidden') return true;
+    const meta = `${inp.name} ${inp.id} ${inp.placeholder} ${inp.getAttribute('aria-label') || ''}`;
+    if (UNSAFE_INPUT_RE.test(meta)) return true;
+  }
+  const meta = [
+    el.getAttribute('aria-label') || '',
+    el.getAttribute('title') || '',
+    el.getAttribute('name') || '',
+    tag === 'a' ? el.getAttribute('href') || '' : '',
+    (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+  ].join(' ');
+  return UNSAFE_REMOTE_RE.test(meta);
+}
+
+function isUnsafeInputTarget(el: Element | null): boolean {
+  if (!el) return true;
+  if (el.closest('[data-no-remote-click], [data-live-help-ui]')) return true;
+  const tag = el.tagName.toLowerCase();
+  if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') return true;
+  const inp = el as HTMLInputElement;
+  if (inp.type === 'password' || inp.type === 'file') return true;
+  const meta = `${inp.name} ${inp.id} ${inp.placeholder} ${inp.getAttribute('aria-label') || ''}`;
+  return UNSAFE_INPUT_RE.test(meta);
+}
+
+function fireRealClick(target: HTMLElement, x: number, y: number) {
+  const opts = { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window };
+  try {
+    if (typeof PointerEvent === 'function') {
+      target.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, button: 0 }));
+    }
+    target.dispatchEvent(new MouseEvent('mousedown', { ...opts, button: 0 }));
+    if (typeof PointerEvent === 'function') {
+      target.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, button: 0 }));
+    }
+    target.dispatchEvent(new MouseEvent('mouseup', { ...opts, button: 0 }));
+  } catch { }
+  if (typeof target.focus === 'function') {
+    try { target.focus({ preventScroll: true }); } catch { }
+  }
+  target.click();
+}
+
+function setReactControlValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, val: string) {
+  const proto =
+    el.tagName === 'TEXTAREA'
+      ? window.HTMLTextAreaElement.prototype
+      : el.tagName === 'SELECT'
+        ? window.HTMLSelectElement.prototype
+        : window.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  if (setter) setter.call(el, val);
+  else el.value = val;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function findScrollableTarget(x: number, y: number): HTMLElement | null {
+  let cur = document.elementFromPoint(x, y) as HTMLElement | null;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    if (!cur.closest('[data-live-help-ui]')) {
+      const st = window.getComputedStyle(cur);
+      const canY = /(auto|scroll)/.test(st.overflowY) && cur.scrollHeight > cur.clientHeight + 4;
+      const canX = /(auto|scroll)/.test(st.overflowX) && cur.scrollWidth > cur.clientWidth + 4;
+      if (canY || canX) return cur;
+    }
     cur = cur.parentElement;
   }
-  return false;
+  return null;
 }
 
 function resolveClickable(el: Element | null): HTMLElement | null {
   if (!el) return null;
-  const match = el.closest('button, a, [role="button"], [role="switch"], [role="tab"], input, select, textarea, label');
+  const match = el.closest('button, a, [role="button"], [role="switch"], [role="tab"], [role="option"], [role="menuitem"], input, select, textarea, label, canvas');
   return (match || el) as HTMLElement;
 }
 
@@ -613,6 +672,20 @@ export function LiveHelpWidget() {
         window.setTimeout(() => scheduleSnapshot(false), 300);
       } catch { }
     });
+    es.addEventListener('admin_wheel', (ev) => {
+      if (!allowClickRef.current) return;
+      try {
+        const d = JSON.parse((ev as MessageEvent).data);
+        const x = (Number(d.xPct) / 100) * window.innerWidth;
+        const y = (Number(d.yPct) / 100) * window.innerHeight;
+        const dx = Number(d.deltaX) || 0;
+        const dy = Number(d.deltaY) || 0;
+        const scroller = findScrollableTarget(x, y);
+        if (scroller) scroller.scrollBy({ left: dx, top: dy, behavior: 'auto' });
+        else window.scrollBy({ left: dx, top: dy, behavior: 'auto' });
+        window.setTimeout(() => scheduleSnapshot(false), 180);
+      } catch { }
+    });
     es.addEventListener('admin_remote_click', (ev) => {
       if (!allowClickRef.current) return;
       try {
@@ -621,13 +694,62 @@ export function LiveHelpWidget() {
         const y = (Number(d.yPct) / 100) * window.innerHeight;
         const rawEl = document.elementFromPoint(x, y);
         const target = resolveClickable(rawEl);
-        if (!target || isUnsafeRemoteTarget(target)) {
-          setClickRing({ xPct: d.xPct, yPct: d.yPct, label: 'Blocked (protected control)', at: Date.now() });
+        if (!target) {
+          setClickRing({ xPct: d.xPct, yPct: d.yPct, label: 'Nothing clickable here', at: Date.now() });
+          void postEvent({ type: 'click_result', ok: false, reason: 'No element at that spot', xPct: d.xPct, yPct: d.yPct });
           return;
         }
-        setClickRing({ xPct: d.xPct, yPct: d.yPct, label: 'Admin clicked', at: Date.now() });
-        target.click();
+        if (isUnsafeRemoteTarget(target)) {
+          const lbl = (target.textContent || target.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+          setClickRing({ xPct: d.xPct, yPct: d.yPct, label: 'Blocked (protected control)', at: Date.now() });
+          void postEvent({ type: 'click_result', ok: false, reason: 'Protected control blocked', label: lbl, xPct: d.xPct, yPct: d.yPct });
+          return;
+        }
+        const tag = target.tagName.toLowerCase();
+        const label = (target.textContent || target.getAttribute('aria-label') || target.getAttribute('title') || tag).replace(/\s+/g, ' ').trim().slice(0, 50);
+        setClickRing({ xPct: d.xPct, yPct: d.yPct, label: `Admin clicked ${label.slice(0, 22)}`, at: Date.now() });
+        fireRealClick(target, x, y);
+
+        const extra: Record<string, unknown> = { tag };
+        if (tag === 'input' && !isUnsafeInputTarget(target)) {
+          const inp = target as HTMLInputElement;
+          extra.inputType = inp.type || 'text';
+          extra.value = (inp.value || '').slice(0, 300);
+        } else if (tag === 'textarea' && !isUnsafeInputTarget(target)) {
+          extra.inputType = 'textarea';
+          extra.value = ((target as HTMLTextAreaElement).value || '').slice(0, 300);
+        } else if (tag === 'select' && !isUnsafeInputTarget(target)) {
+          const sel = target as HTMLSelectElement;
+          extra.inputType = 'select';
+          extra.value = sel.value;
+          extra.options = Array.from(sel.options).slice(0, 40).map((o) => ({ value: o.value, label: o.text }));
+        }
+        void postEvent({ type: 'click_result', ok: true, label, xPct: d.xPct, yPct: d.yPct, ...extra });
         window.setTimeout(() => scheduleSnapshot(true), 220);
+      } catch { }
+    });
+    es.addEventListener('admin_remote_input', (ev) => {
+      if (!allowClickRef.current) return;
+      try {
+        const d = JSON.parse((ev as MessageEvent).data);
+        const x = (Number(d.xPct) / 100) * window.innerWidth;
+        const y = (Number(d.yPct) / 100) * window.innerHeight;
+        const activeEl = document.activeElement;
+        const raw = document.elementFromPoint(x, y);
+        const candidate = (resolveClickable(raw) || activeEl) as HTMLElement | null;
+        if (!candidate || isUnsafeInputTarget(candidate)) {
+          void postEvent({ type: 'click_result', ok: false, reason: 'Field blocked or not an input', xPct: d.xPct, yPct: d.yPct });
+          return;
+        }
+        if (typeof d.value === 'string') {
+          setReactControlValue(candidate as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, d.value);
+        }
+        if (d.key === 'Enter' || d.key === 'Escape') {
+          candidate.dispatchEvent(new KeyboardEvent('keydown', { key: d.key, bubbles: true, cancelable: true }));
+          candidate.dispatchEvent(new KeyboardEvent('keyup', { key: d.key, bubbles: true, cancelable: true }));
+        }
+        void postEvent({ type: 'click_result', ok: true, label: d.key ? `Pressed ${d.key}` : 'Updated field', xPct: d.xPct, yPct: d.yPct });
+        window.setTimeout(() => scheduleSnapshot(true), 180);
       } catch { }
     });
     es.addEventListener('session_end', () => {

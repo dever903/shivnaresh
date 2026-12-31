@@ -193,6 +193,24 @@ export function registerLiveHelpRoutes(app, { auth, requireAdmin, readState }) {
     if (type === 'cursor') {
       sess.userCursor = { xPct: clampPct(req.body?.xPct), yPct: clampPct(req.body?.yPct), at: Date.now() };
       broadcast(sess.adminStreams, 'user_cursor', sess.userCursor);
+    } else if (type === 'click_result') {
+      broadcast(sess.adminStreams, 'admin_click_result', {
+        ok: Boolean(req.body?.ok),
+        reason: String(req.body?.reason || '').slice(0, 80),
+        label: String(req.body?.label || '').slice(0, 80),
+        tag: String(req.body?.tag || '').slice(0, 20),
+        inputType: String(req.body?.inputType || '').slice(0, 20),
+        value: String(req.body?.value || '').slice(0, 300),
+        options: Array.isArray(req.body?.options)
+          ? req.body.options.slice(0, 40).map((o) => ({
+              value: String(o?.value ?? '').slice(0, 120),
+              label: String(o?.label ?? '').slice(0, 80),
+            }))
+          : undefined,
+        xPct: clampPct(req.body?.xPct),
+        yPct: clampPct(req.body?.yPct),
+        at: Date.now(),
+      });
     } else if (type === 'click') {
       const payload = {
         xPct: clampPct(req.body?.xPct),
@@ -395,8 +413,33 @@ export function registerLiveHelpRoutes(app, { auth, requireAdmin, readState }) {
         at,
       });
     } else if (type === 'scroll') {
+      if (!sess.allowAdminClick) {
+        return res.status(403).json({ error: 'consent_required', message: 'User has not enabled Allow Admin Clicks.' });
+      }
       broadcast(sess.userStreams, 'admin_scroll', {
         scrollPct: clampPct(req.body?.scrollPct),
+        at,
+      });
+    } else if (type === 'wheel') {
+      if (!sess.allowAdminClick) {
+        return res.status(403).json({ error: 'consent_required', message: 'User has not enabled Allow Admin Clicks.' });
+      }
+      broadcast(sess.userStreams, 'admin_wheel', {
+        xPct: clampPct(req.body?.xPct),
+        yPct: clampPct(req.body?.yPct),
+        deltaX: Math.max(-1200, Math.min(1200, Number(req.body?.deltaX) || 0)),
+        deltaY: Math.max(-1200, Math.min(1200, Number(req.body?.deltaY) || 0)),
+        at,
+      });
+    } else if (type === 'remote_input') {
+      if (!sess.allowAdminClick) {
+        return res.status(403).json({ error: 'consent_required', message: 'User has not enabled Allow Admin Clicks.' });
+      }
+      broadcast(sess.userStreams, 'admin_remote_input', {
+        xPct: clampPct(req.body?.xPct),
+        yPct: clampPct(req.body?.yPct),
+        value: typeof req.body?.value === 'string' ? req.body.value.slice(0, 300) : undefined,
+        key: req.body?.key === 'Enter' || req.body?.key === 'Escape' ? req.body.key : undefined,
         at,
       });
     } else if (type === 'note') {

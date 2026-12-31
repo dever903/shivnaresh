@@ -87,6 +87,15 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
   const [noteInput, setNoteInput] = useState('');
   const [status, setStatus] = useState('');
   const [stageWidth, setStageWidth] = useState(960);
+  const [remoteField, setRemoteField] = useState<{
+    xPct: number;
+    yPct: number;
+    tag: string;
+    inputType: string;
+    value: string;
+    label: string;
+    options?: Array<{ value: string; label: string }>;
+  } | null>(null);
 
   // Double-buffered iframe state: load new snapshot in hidden back frame, swap cleanly onLoad (zero blank flash!)
   const [frontSlot, setFrontSlot] = useState<0 | 1>(0);
@@ -174,7 +183,7 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
 
   useEffect(() => {
     void loadSessions();
-    const timer = window.setInterval(() => void loadSessions(), 6000);
+    const timer = window.setInterval(() => void loadSessions(), 4000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -208,6 +217,48 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
     };
   }, []);
 
+  const allowClickRef = useRef(false);
+  const modeRef = useRef<'guide' | 'click'>('guide');
+  useEffect(() => { allowClickRef.current = allowAdminClick; }, [allowAdminClick]);
+  useEffect(() => { modeRef.current = mode; }, [mode]);
+
+  // Forward mouse wheel scroll over the preview straight to the user's page / inner scrollable panel
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !activeCode) return;
+    let wheelPending: { xPct: number; yPct: number; dx: number; dy: number } | null = null;
+    let wheelTimer: number | null = null;
+    const onWheel = (e: WheelEvent) => {
+      if (!allowClickRef.current || modeRef.current !== 'click') return;
+      e.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const xPct = ((e.clientX - rect.left) / rect.width) * 100;
+      const yPct = ((e.clientY - rect.top) / rect.height) * 100;
+      if (wheelPending) {
+        wheelPending.dx += e.deltaX;
+        wheelPending.dy += e.deltaY;
+        wheelPending.xPct = xPct;
+        wheelPending.yPct = yPct;
+      } else {
+        wheelPending = { xPct, yPct, dx: e.deltaX, dy: e.deltaY };
+      }
+      if (wheelTimer == null) {
+        wheelTimer = window.setTimeout(() => {
+          wheelTimer = null;
+          const p = wheelPending;
+          wheelPending = null;
+          if (p) void sendAction({ type: 'wheel', xPct: p.xPct, yPct: p.yPct, deltaX: p.dx, deltaY: p.dy });
+        }, 90);
+      }
+    };
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      stage.removeEventListener('wheel', onWheel);
+      if (wheelTimer != null) window.clearTimeout(wheelTimer);
+    };
+  }, [activeCode]);
+
   const disconnect = () => {
     if (esRef.current) {
       esRef.current.close();
@@ -231,6 +282,7 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
     setLastSnapAt(0);
     applyCursorDom(null);
     setUserClick(null);
+    setRemoteField(null);
     setAllowAdminClick(false);
     setMode('guide');
   };
@@ -269,7 +321,9 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
           setActiveUser({ name: d.userName || 'User', email: d.userEmail || '', path: d.path || '/' });
           if (d.viewport?.w && d.viewport?.h) setViewport(d.viewport);
           setScrollState({ scrollY: d.scrollY || 0, scrollH: Math.max(1, d.scrollH || 1) });
-          setAllowAdminClick(Boolean(d.allowAdminClick));
+          const canClick = Boolean(d.allowAdminClick);
+          setAllowAdminClick(canClick);
+          setMode(canClick ? 'click' : 'guide');
           if (d.summary) setSummary(d.summary);
           if (d.html) pushSnapshotHtml(d.html, d.at);
           if (d.userCursor) applyCursorDom(d.userCursor);
@@ -296,6 +350,29 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
           clickTimerRef.current = window.setTimeout(() => setUserClick(null), 2000);
         } catch { }
       });
+      es.addEventListener('admin_click_result', (ev) => {
+        try {
+          const d = JSON.parse((ev as MessageEvent).data);
+          if (d.ok) {
+            setStatus(`✓ ${d.label ? `Clicked: ${d.label}` : 'Action applied'}`);
+            if (d.tag === 'input' || d.tag === 'textarea' || d.tag === 'select') {
+              setRemoteField({
+                xPct: d.xPct,
+                yPct: d.yPct,
+                tag: d.tag,
+                inputType: d.inputType || 'text',
+                value: d.value || '',
+                label: d.label || d.tag,
+                options: Array.isArray(d.options) ? d.options : undefined,
+              });
+            } else {
+              setRemoteField(null);
+            }
+          } else {
+            setStatus(`Blocked: ${d.reason || 'protected control'}${d.label ? ` (${d.label})` : ''}`);
+          }
+        } catch { }
+      });
       es.addEventListener('user_scroll', (ev) => {
         try {
           const d = JSON.parse((ev as MessageEvent).data);
@@ -306,7 +383,8 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
         try {
           const allowed = Boolean(JSON.parse((ev as MessageEvent).data).allowAdminClick);
           setAllowAdminClick(allowed);
-          if (!allowed) setMode('guide');
+          setMode(allowed ? 'click' : 'guide');
+          setStatus(allowed ? 'Co-Click ON — click, scroll, and interact directly with user site.' : 'Guide Pointer mode (user disabled Allow Clicks).');
         } catch { }
       });
       es.addEventListener('session_end', () => {
@@ -543,6 +621,70 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
                   Alert: {a}
                 </span>
               ))}
+            </div>
+          )}
+
+          <div className={`rounded-xl border px-3 py-1.5 text-[11px] font-medium ${
+            allowAdminClick && mode === 'click'
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+              : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+          }`}>
+            {allowAdminClick && mode === 'click'
+              ? 'Co-Click ON — click buttons/tabs/inputs, or scroll mouse wheel right on the preview below.'
+              : allowAdminClick
+                ? 'Guide Pointer mode — switch to Co-Click to operate the user site directly.'
+                : 'Guide only — ask the user to tap "Allow Clicks" in their bottom-left Live Help pill to click, scroll & type directly.'}
+          </div>
+
+          {remoteField && allowAdminClick && (
+            <div className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs ${isLight ? 'border-gray-200 bg-gray-50' : 'border-[#264173] bg-[#0f1f3d]/60'}`}>
+              <span className="font-semibold opacity-85">Field: {remoteField.label}</span>
+              {remoteField.inputType === 'select' && remoteField.options ? (
+                <select
+                  value={remoteField.value}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setRemoteField((f) => (f ? { ...f, value: v } : null));
+                    void sendAction({ type: 'remote_input', xPct: remoteField.xPct, yPct: remoteField.yPct, value: v });
+                  }}
+                  className={`rounded-lg border px-2 py-1 text-xs ${isLight ? 'border-gray-300 bg-white text-gray-900' : 'border-white/20 bg-black/50 text-white'}`}
+                >
+                  {remoteField.options.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    value={remoteField.value}
+                    onChange={(e) => setRemoteField((f) => (f ? { ...f, value: e.target.value } : null))}
+                    placeholder="Type value to send into user's field..."
+                    className={`flex-1 min-w-[180px] rounded-lg border px-2.5 py-1 text-xs ${isLight ? 'border-gray-300 bg-white text-gray-900' : 'border-white/20 bg-black/50 text-white'}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void sendAction({ type: 'remote_input', xPct: remoteField.xPct, yPct: remoteField.yPct, value: remoteField.value })}
+                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void sendAction({ type: 'remote_input', xPct: remoteField.xPct, yPct: remoteField.yPct, value: remoteField.value, key: 'Enter' })}
+                    className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-xs font-semibold hover:bg-white/15 cursor-pointer"
+                  >
+                    Enter
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setRemoteField(null)}
+                className="text-[11px] opacity-65 hover:opacity-100 cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           )}
 
