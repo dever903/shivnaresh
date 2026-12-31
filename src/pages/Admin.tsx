@@ -588,7 +588,7 @@ export default function Admin() {
         setAdminOtp(res.emergencyOtp);
         setAdmin2FaSuccess(`2FA Code: ${res.emergencyOtp}`);
       } else {
-        setAdmin2FaSuccess(res.message || '6-digit authorization code dispatched to Jaatshab11223315@gmail.com');
+        setAdmin2FaSuccess(res.message || '6-digit authorization code dispatched to the configured admin email');
       }
     } catch (err: any) {
       setAdmin2FaError(err.message || 'Failed to dispatch 2FA verification code. Please try again.');
@@ -604,15 +604,21 @@ export default function Admin() {
     setAdmin2FaBusy(true);
     setAdmin2FaError('');
     setAdmin2FaSuccess('');
+    const adminEmail = String(me?.email || '').trim().toLowerCase();
+    if (!adminEmail) {
+      setAdmin2FaError('Please sign in with the administrator account first.');
+      setAdmin2FaBusy(false);
+      return;
+    }
     try {
       const res = await api.adminLoginStep1({
-        email: 'Jaatshab11223315@gmail.com',
+        email: adminEmail,
         password: adminPassword,
       });
       if (res.token) {
         setToken(res.token);
         if (res.user) setMe(res.user);
-        setAccess({ claimed: true, signedIn: true, admin: true, email: 'jaatshab11223315@gmail.com', requires2fa: false, isPrimaryAdmin: true });
+        setAccess({ claimed: true, signedIn: true, admin: true, email: res.user?.email || adminEmail, requires2fa: false, isPrimaryAdmin: true });
         setAdmin2FaSuccess('Administrator verified! Unlocking terminal…');
         void loadSettings();
         void loadCustomRequests();
@@ -628,7 +634,7 @@ export default function Admin() {
         setAdminOtp(res.emergencyOtp);
         setAdmin2FaSuccess(`Emergency 2FA Code: ${res.emergencyOtp} (Email note: ${res.deliveryNote || 'Check Spam folder'})`);
       } else {
-        setAdmin2FaSuccess(res.message || '2FA code sent to Jaatshab11223315@gmail.com (Check Inbox and Spam)');
+        setAdmin2FaSuccess(res.message || '2FA code sent to your admin email (Check Inbox and Spam)');
       }
     } catch (err: any) {
       setAdmin2FaError(err.message || 'Incorrect administrator password.');
@@ -641,14 +647,20 @@ export default function Admin() {
     setForgotBusy(true);
     setForgotError('');
     setForgotMsg('');
+    const adminEmail = String(me?.email || '').trim().toLowerCase();
+    if (!adminEmail) {
+      setForgotError('Please sign in with the administrator account first.');
+      setForgotBusy(false);
+      return;
+    }
     try {
-      const res = await api.forgotPassword('Jaatshab11223315@gmail.com');
+      const res = await api.forgotPassword(adminEmail);
       setAdminForgotMode('verify');
       if (res.emergencyOtp) {
         setForgotOtp(res.emergencyOtp);
         setForgotMsg(`Emergency Code: ${res.emergencyOtp} (Email note: ${res.deliveryNote || 'Check Spam folder'})`);
       } else {
-        setForgotMsg(res.message || 'Password reset OTP sent to Jaatshab11223315@gmail.com (Check Inbox and Spam)');
+        setForgotMsg(res.message || 'Password reset OTP sent to your admin email (Check Inbox and Spam)');
       }
     } catch (err: any) {
       setForgotError(err.message || 'Failed to dispatch reset code');
@@ -666,8 +678,14 @@ export default function Admin() {
     setForgotBusy(true);
     setForgotError('');
     setForgotMsg('');
+    const adminEmail = String(me?.email || '').trim().toLowerCase();
+    if (!adminEmail) {
+      setForgotError('Please sign in with the administrator account first.');
+      setForgotBusy(false);
+      return;
+    }
     try {
-      const otpRes = await api.verifyOtp('Jaatshab11223315@gmail.com', forgotOtp);
+      const otpRes = await api.verifyOtp(adminEmail, forgotOtp);
       await api.resetPassword(otpRes.resetToken, forgotNewPassword);
       setAdminForgotMode('none');
       setAdminPassword(forgotNewPassword);
@@ -683,9 +701,15 @@ export default function Admin() {
     e.preventDefault();
     setAdmin2FaBusy(true);
     setAdmin2FaError('');
+    const adminEmail = String(me?.email || '').trim().toLowerCase();
+    if (!adminEmail) {
+      setAdmin2FaError('Please sign in with the administrator account first.');
+      setAdmin2FaBusy(false);
+      return;
+    }
     try {
       const res = await api.adminLoginStep2({
-        email: 'Jaatshab11223315@gmail.com',
+        email: adminEmail,
         otp: adminOtp,
       });
       setToken(res.token);
@@ -1387,7 +1411,7 @@ export default function Admin() {
       setTestEmailMsg({
         ok: res.ok,
         text: res.ok
-          ? `✓ Live email dispatched to jaatshab11223315@gmail.com via ${res.provider}! (ID: ${res.id}). Check Inbox & Spam.`
+          ? `✓ Live email dispatched to configured admin email via ${res.provider}! (ID: ${res.id}). Check Inbox & Spam.`
           : `✗ Email delivery failed: ${res.error || res.message}`,
       });
     } catch (err: any) {
@@ -2478,7 +2502,7 @@ ${log.stack || 'None'}
   }
 
   if (!access.admin) {
-    const isPrimaryEmail = (me?.email || '').trim().toLowerCase() === 'jaatshab11223315@gmail.com';
+    const isPrimaryEmail = Boolean(access.isPrimaryAdmin);
 
     return shell(
       <div className="mx-auto max-w-md py-12 text-center">
@@ -2487,7 +2511,7 @@ ${log.stack || 'None'}
         </div>
         <h1 className="text-2xl font-semibold tracking-tight">Enterprise admin portal</h1>
         <p className="mt-2 text-xs opacity-60 max-w-sm mx-auto">
-          Two-factor authentication is required. Restricted exclusively to <span className="text-[#ff9aa0] font-semibold">jaatshab11223315@gmail.com</span>.
+          Two-factor authentication is required. Restricted exclusively to the <span className="text-[#ff9aa0] font-semibold">designated administrator account</span>.
         </p>
 
         {!isPrimaryEmail && (
@@ -2569,7 +2593,7 @@ ${log.stack || 'None'}
                   <input
                     type="email"
                     disabled
-                    value="Jaatshab11223315@gmail.com"
+                    value={me?.email || access.email || ''}
                     className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-xs text-white/70"
                   />
                 </div>
@@ -2586,7 +2610,7 @@ ${log.stack || 'None'}
                     disabled={admin2FaBusy}
                     className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 py-2.5 text-xs font-semibold text-white shadow-sm transition disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                   >
-                    {admin2FaBusy ? 'Dispatching 2FA Code…' : 'Send 2FA Code to Jaatshab11223315@gmail.com'}
+                    {admin2FaBusy ? 'Dispatching 2FA Code…' : 'Send 2FA Code to Admin Email'}
                   </button>
                 </div>
 
@@ -2649,7 +2673,7 @@ ${log.stack || 'None'}
                   <span className={`text-[10px] font-bold uppercase tracking-wider ${isLight ? 'text-amber-950 font-black' : 'text-amber-400'}`}>
                     Reset Admin Password &middot; Email Verification
                   </span>
-                  <p className="text-xs opacity-50 mt-0.5">Enter the 6-digit OTP code sent to Jaatshab11223315@gmail.com and your new password.</p>
+                  <p className="text-xs opacity-50 mt-0.5">Enter the 6-digit OTP code sent to {access.email || 'your admin email'} and your new password.</p>
                 </div>
 
                 {forgotMsg && (
@@ -2713,7 +2737,7 @@ ${log.stack || 'None'}
                   <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
                     Step 2 of 2 &middot; Two-Factor Security Code
                   </span>
-                  <p className="text-xs opacity-50 mt-0.5">We sent a 6-digit OTP code to Jaatshab11223315@gmail.com.</p>
+                  <p className="text-xs opacity-50 mt-0.5">We sent a 6-digit OTP code to {access.email || 'your admin email'}.</p>
                 </div>
 
                 <div className="flex items-center justify-between rounded-xl border border-white/10 bg-black/40 px-3.5 py-2 text-xs">
@@ -4963,7 +4987,7 @@ ${log.stack || 'None'}
           <div className={`mt-3 p-3 rounded-xl border ${isLight ? 'border-gray-200 bg-gray-50 text-gray-900' : 'border-white/10 bg-white/[0.03]'}`}>
             <div className="flex items-center justify-between">
               <span className={`text-[11px] font-semibold ${isLight ? 'text-gray-700' : 'text-white/70'}`}>Master Admin Email:</span>
-              <span className={`text-[11px] font-mono font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>jaatshab11223315@gmail.com</span>
+              <span className={`text-[11px] font-mono font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>{access?.email || me?.email || 'Configured on server'}</span>
             </div>
           </div>
           <div className="mt-3 flex items-center justify-between gap-3">
@@ -4975,7 +4999,7 @@ ${log.stack || 'None'}
             >
               {testEmailBusy ? 'Sending test email…' : 'Send test email to admin'}
             </button>
-            <p className="text-[10px] text-white/40">Sends live OTP test to jaatshab11223315@gmail.com</p>
+            <p className="text-[10px] text-white/40">Sends live OTP test to configured admin email</p>
           </div>
           {testEmailMsg && (
             <div className={`mt-3 p-3 rounded-xl text-xs font-semibold ${testEmailMsg.ok ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400' : 'bg-red-500/10 border border-red-500/30 text-red-400'}`}>
@@ -5110,7 +5134,7 @@ ${log.stack || 'None'}
                   type="email"
                   value={devProfile.email}
                   onChange={(e) => setDevProfile((prev) => ({ ...prev, email: e.target.value }))}
-                  placeholder="lpawankumar015221684@gmail.com"
+                  placeholder="support@pixeljadu.live"
                   className={`${inputClass} mt-1`}
                 />
               </div>
@@ -5120,7 +5144,7 @@ ${log.stack || 'None'}
                   type="text"
                   value={devProfile.mobile}
                   onChange={(e) => setDevProfile((prev) => ({ ...prev, mobile: e.target.value }))}
-                  placeholder="6398743132"
+                  placeholder="10-digit WhatsApp number"
                   className={`${inputClass} mt-1 font-mono`}
                 />
               </div>
@@ -7757,7 +7781,7 @@ ${log.stack || 'None'}
                   type="text"
                   value={gwUpiId}
                   onChange={(e) => setGwUpiId(e.target.value)}
-                  placeholder="e.g. 6398743132@paytm"
+                  placeholder="e.g. yourupi@bank"
                   className={inputClass}
                 />
               </div>

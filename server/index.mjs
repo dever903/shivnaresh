@@ -130,7 +130,11 @@ process.on('unhandledRejection', (reason) => {
   } catch { }
 });
 
-const PRIMARY_ADMIN_EMAIL = 'jaatshab11223315@gmail.com';
+const PRIMARY_ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const EXTRA_ADMIN_EMAILS = String(process.env.ADMIN_EXTRA_EMAILS || '')
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
 const RESEND_DEFAULT_KEY = process.env.RESEND_API_KEY || '';
 const getDefaultBrevoKey = () => process.env.BREVO_API_KEY || '';
 
@@ -180,7 +184,7 @@ const SEED_STATE = {
   descriptionPrompt: DEFAULT_DESCRIPTION_PROMPT,
   authSecret: process.env.AUTH_SECRET || '',
   adminEmail: PRIMARY_ADMIN_EMAIL,
-  adminEmails: [PRIMARY_ADMIN_EMAIL, '45059@arsd.du.ac.in'],
+  adminEmails: [PRIMARY_ADMIN_EMAIL, ...EXTRA_ADMIN_EMAILS].filter(Boolean),
   imgbbKey: process.env.IMGBB_KEY || '',
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
@@ -270,7 +274,7 @@ const DEFAULTS = {
   authSecret: '',
   /* the accounts allowed into /admin (owner may have more than one) */
   adminEmail: PRIMARY_ADMIN_EMAIL,
-  adminEmails: [PRIMARY_ADMIN_EMAIL],
+  adminEmails: [PRIMARY_ADMIN_EMAIL].filter(Boolean),
   /* image hosting */
   imgbbKey: '',
   /* cloudinary — for upload sets */
@@ -2697,20 +2701,24 @@ const maskUri = (uri) => {
 };
 
 /* ------------------------------------------------------------ admin gate
-   Jaatshab11223315@gmail.com is the exclusive primary admin account.
+   Admin email is loaded strictly from ADMIN_EMAIL env (or DB state.adminEmail).
    Access to /admin is only granted after authenticating with the correct password. */
+const getPrimaryAdmin = (state) =>
+  String(PRIMARY_ADMIN_EMAIL || state?.adminEmail || '').trim().toLowerCase();
+
 const adminList = (state) => {
-  const custom = [state.adminEmail, ...(Array.isArray(state.adminEmails) ? state.adminEmails : [])]
+  const custom = [state?.adminEmail, ...(Array.isArray(state?.adminEmails) ? state.adminEmails : []), ...EXTRA_ADMIN_EMAILS]
     .map((entry) => String(entry || '').trim().toLowerCase())
     .filter(Boolean);
-  return Array.from(new Set([PRIMARY_ADMIN_EMAIL.toLowerCase(), ...custom]));
+  return Array.from(new Set([PRIMARY_ADMIN_EMAIL, ...custom].filter(Boolean)));
 };
 
 const isAdmin = async (req) => {
   if (!req.user || !req.user.email) return false;
   const email = String(req.user.email).trim().toLowerCase();
-  if (email !== PRIMARY_ADMIN_EMAIL.toLowerCase()) return false;
   const state = await readState();
+  const owner = getPrimaryAdmin(state);
+  if (!owner || email !== owner) return false;
   if (!state.admin2faEnabled) return true;
   return Boolean(req.user.admin2fa || req.tokenPayload?.admin2fa);
 };
@@ -2729,13 +2737,14 @@ const requireAdmin = async (req, res, next) => {
     });
   }
   const email = String(req.user.email).trim().toLowerCase();
-  if (email !== PRIMARY_ADMIN_EMAIL.toLowerCase()) {
+  const state = await readState();
+  const owner = getPrimaryAdmin(state);
+  if (!owner || email !== owner) {
     return res.status(403).json({
       error: 'forbidden',
-      message: `Admin access is restricted to ${PRIMARY_ADMIN_EMAIL}.`,
+      message: 'Admin access is restricted to the designated administrator.',
     });
   }
-  const state = await readState();
   if (!state.admin2faEnabled) return next();
   if (Boolean(req.user.admin2fa || req.tokenPayload?.admin2fa)) return next();
   return res.status(403).json({
@@ -2746,8 +2755,9 @@ const requireAdmin = async (req, res, next) => {
 
 app.get('/api/admin/access', async (req, res) => {
   const email = String(req.user?.email || '').trim().toLowerCase();
-  const isPrimary = email === PRIMARY_ADMIN_EMAIL.toLowerCase();
   const state = await readState();
+  const owner = getPrimaryAdmin(state);
+  const isPrimary = Boolean(owner && email === owner);
   const is2faEnforced = Boolean(state.admin2faEnabled);
   const has2fa = Boolean(req.user?.admin2fa || req.tokenPayload?.admin2fa);
   const isAuthorized = Boolean(isPrimary && (!is2faEnforced || has2fa));
@@ -2757,7 +2767,7 @@ app.get('/api/admin/access', async (req, res) => {
     isPrimaryAdmin: isPrimary,
     requires2fa: Boolean(isPrimary && is2faEnforced && !has2fa),
     signedIn: Boolean(req.user),
-    email: PRIMARY_ADMIN_EMAIL.replace(/^(.)[^@]*(@.*)$/, '$1•••$2'),
+    email: owner ? owner.replace(/^(.)[^@]*(@.*)$/, '$1•••$2') : '',
   });
 });
 
@@ -2821,7 +2831,7 @@ app.post('/api/admin/claim', async (req, res) => {
   if (!owners.includes(email)) {
     return res.status(403).json({
       error: 'forbidden',
-      message: 'Only the primary designated administrator (Jaatshab11223315@gmail.com) can access this panel.',
+      message: 'Only the primary designated administrator can access this panel.',
     });
   }
   res.json({ ok: true, admin: true });
@@ -2903,8 +2913,13 @@ app.put('/api/admin/plans', requireAdmin, async (req, res) => {
 
 app.post('/api/admin/test-email', requireAdmin, async (_req, res) => {
   const testOtp = String(Math.floor(100000 + Math.random() * 900000));
+  const s = await readState();
+  const targetEmail = getPrimaryAdmin(s);
+  if (!targetEmail) {
+    return res.status(400).json({ ok: false, error: 'admin_not_configured', message: 'Set ADMIN_EMAIL on the server first.' });
+  }
   const sendRes = await auth.sendOtpEmail({
-    email: 'jaatshab11223315@gmail.com',
+    email: targetEmail,
     otp: testOtp,
     title: 'Brevo Delivery Test OTP',
     purpose: 'This is a live test email dispatched directly from your Shutterbug AI Studio to verify deliverability.',
@@ -10746,7 +10761,7 @@ app.post('/api/admin/users/:id/photoshoots-progress', requireAdmin, async (req, 
         const s = await readState();
         const rawBrevoKey = s.brevoApiKey || process.env.BREVO_API_KEY || '';
         const brevoKey = String(rawBrevoKey).split(/[\r\n]/)[0].trim();
-        const brevoSenderEmail = String(s.brevoSenderEmail || process.env.BREVO_SENDER_EMAIL || PRIMARY_ADMIN_EMAIL).split(/[\r\n]/)[0].trim();
+        const brevoSenderEmail = String(s.brevoSenderEmail || process.env.BREVO_SENDER_EMAIL || getPrimaryAdmin(s)).split(/[\r\n]/)[0].trim();
         const brevoSenderName = String(s.brevoSenderName || process.env.BREVO_SENDER_NAME || 'Shutterbug AI Studio').split(/[\r\n]/)[0].trim();
 
         const rawResendKey = s.resendApiKey || process.env.RESEND_API_KEY || RESEND_DEFAULT_KEY || '';
@@ -10793,7 +10808,7 @@ app.post('/api/admin/users/:id/photoshoots-progress', requireAdmin, async (req, 
             headers: { accept: 'application/json', 'api-key': brevoKey, 'content-type': 'application/json' },
             body: JSON.stringify({
               sender: { name: brevoSenderName, email: brevoSenderEmail },
-              replyTo: { name: 'Shutterbug Support', email: PRIMARY_ADMIN_EMAIL },
+              replyTo: { name: 'PixelJadu Support', email: brevoSenderEmail },
               to: [{ email: recipientEmail }],
               subject,
               htmlContent: html,

@@ -648,7 +648,11 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
   });
 
   /* ------------------------------------------------ Brevo & Resend OTP & Password Reset */
-  const PRIMARY_ADMIN_EMAIL = 'jaatshab11223315@gmail.com';
+  const getPrimaryAdminEmail = async () => {
+    const saved = await getState().catch(() => ({}));
+    return String(env.ADMIN_EMAIL || process.env.ADMIN_EMAIL || saved?.adminEmail || '').trim().toLowerCase();
+  };
+  const PRIMARY_ADMIN_EMAIL = String(env.ADMIN_EMAIL || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const getBrevoKey = async () => {
     const saved = await getState().catch(() => ({}));
     if (saved?.brevoApiKey && String(saved.brevoApiKey).trim()) return String(saved.brevoApiKey).trim();
@@ -671,13 +675,13 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
     if (!apiKey) throw new Error('Brevo API key not configured');
     const cleanTo = String(toEmail || '').trim().toLowerCase();
     const saved = await getState().catch(() => ({}));
-    const senderEmail = String(saved.brevoSenderEmail || env.BREVO_SENDER_EMAIL || PRIMARY_ADMIN_EMAIL).trim();
+    const senderEmail = String(saved.brevoSenderEmail || env.BREVO_SENDER_EMAIL || PRIMARY_ADMIN_EMAIL || saved.adminEmail || '').trim();
     const senderName = String(saved.brevoSenderName || env.BREVO_SENDER_NAME || 'Shiv-Naresh AI Studio').trim();
 
     return new Promise((resolve, reject) => {
       const payload = JSON.stringify({
         sender: { name: senderName, email: senderEmail },
-        replyTo: { name: 'Shiv-Naresh Support', email: PRIMARY_ADMIN_EMAIL },
+        replyTo: { name: 'PixelJadu Support', email: senderEmail },
         to: [{ email: cleanTo }],
         subject,
         htmlContent: html,
@@ -852,7 +856,8 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
         purpose: 'We received a request to reset your password. Use the verification code below to authorize the update.',
       });
 
-      const isPrimaryAdmin = email === PRIMARY_ADMIN_EMAIL;
+      const primaryAdmin = await getPrimaryAdminEmail();
+      const isPrimaryAdmin = Boolean(primaryAdmin && email === primaryAdmin);
 
       res.json({
         ok: true,
@@ -972,7 +977,8 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
 
   // Send Admin 2FA Code directly to primary admin email
   router.post('/admin/send-otp', async (req, res) => {
-    const email = PRIMARY_ADMIN_EMAIL;
+    const email = await getPrimaryAdminEmail();
+    if (!email) return res.status(503).json({ error: 'admin_not_configured', message: 'ADMIN_EMAIL is not configured on the server.' });
     if (Date.now() - lastAdminOtpSentAt < 60_000) {
       return res.status(429).json({
         error: 'rate_limited',
@@ -1013,7 +1019,7 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
     res.json({
       ok: true,
       requires2fa: true,
-      email: PRIMARY_ADMIN_EMAIL,
+      email: await getPrimaryAdminEmail(),
       delivered: sendRes.ok,
       message: sendRes.ok
         ? 'A 6-digit 2FA authorization code has been sent to your email (check inbox and spam folder).'
@@ -1026,10 +1032,11 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
     const email = normalise(req.body?.email);
     const password = String(req.body?.password || '');
 
-    if (email !== PRIMARY_ADMIN_EMAIL) {
+    const primaryAdmin = await getPrimaryAdminEmail();
+    if (!primaryAdmin || email !== primaryAdmin) {
       return res.status(403).json({
         error: 'forbidden',
-        message: 'Access denied. The Admin terminal is strictly restricted to Jaatshab11223315@gmail.com.',
+        message: 'Access denied. Administrator credentials required.',
       });
     }
 
@@ -1106,7 +1113,7 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
     res.json({
       ok: true,
       requires2fa: true,
-      email: PRIMARY_ADMIN_EMAIL,
+      email: await getPrimaryAdminEmail(),
       delivered: sendRes.ok,
       message: sendRes.ok
         ? 'A 6-digit 2FA authorization code has been sent to your email (check inbox and spam folder).'
@@ -1119,7 +1126,8 @@ export function createAuth({ dataDir, getState, patchState, getMongoDb, env = {}
     const email = normalise(req.body?.email);
     const otp = String(req.body?.otp || '').trim().replace(/\D/g, '');
 
-    if (email !== PRIMARY_ADMIN_EMAIL) {
+    const primaryAdmin = await getPrimaryAdminEmail();
+    if (!primaryAdmin || email !== primaryAdmin) {
       return res.status(403).json({ error: 'forbidden', message: 'Access denied.' });
     }
 

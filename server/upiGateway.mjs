@@ -24,6 +24,13 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   const ORDERS_FILE = path.join(dataDir, 'gateway_orders.json');
   const ACCOUNTS_FILE = path.join(dataDir, 'gateway_accounts.json');
 
+  const isGatewayAdmin = async (req) => {
+    const state = await getState().catch(() => ({}));
+    const owner = String(process.env.ADMIN_EMAIL || state?.adminEmail || '').trim().toLowerCase();
+    const email = String(req.user?.email || '').trim().toLowerCase();
+    return Boolean(owner && email === owner);
+  };
+
   const logGatewayError = (title, err, details = {}) => {
     console.error(`[gateway] ${title}:`, err);
     if (typeof recordProblem === 'function') {
@@ -732,7 +739,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   router.post('/orders/:orderNo/approve', auth.requireUser, async (req, res) => {
     try {
       const email = String(req.user?.email || '').trim().toLowerCase();
-      if (email !== 'jaatshab11223315@gmail.com') {
+      if (!(await isGatewayAdmin(req))) {
         return res.status(403).json({ success: false, error: 'Unauthorized: Master Admin only.' });
       }
 
@@ -776,7 +783,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   router.post('/orders/:orderNo/reject', auth.requireUser, async (req, res) => {
     try {
       const email = String(req.user?.email || '').trim().toLowerCase();
-      if (email !== 'jaatshab11223315@gmail.com') {
+      if (!(await isGatewayAdmin(req))) {
         return res.status(403).json({ success: false, error: 'Unauthorized: Master Admin only.' });
       }
 
@@ -815,7 +822,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   router.put('/orders/:orderNo', auth.requireUser, async (req, res) => {
     try {
       const email = String(req.user?.email || '').trim().toLowerCase();
-      if (email !== 'jaatshab11223315@gmail.com') {
+      if (!(await isGatewayAdmin(req))) {
         return res.status(403).json({ success: false, error: 'Unauthorized: Master Admin only.' });
       }
 
@@ -884,7 +891,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   router.delete('/orders/:orderNo', auth.requireUser, async (req, res) => {
     try {
       const email = String(req.user?.email || '').trim().toLowerCase();
-      if (email !== 'jaatshab11223315@gmail.com') {
+      if (!(await isGatewayAdmin(req))) {
         return res.status(403).json({ success: false, error: 'Unauthorized: Master Admin only.' });
       }
 
@@ -907,7 +914,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   router.get('/admin/orders', auth.requireUser, async (req, res) => {
     try {
       const email = String(req.user?.email || '').trim().toLowerCase();
-      if (email !== 'jaatshab11223315@gmail.com') {
+      if (!(await isGatewayAdmin(req))) {
         return res.status(403).json({ success: false, error: 'Forbidden' });
       }
 
@@ -943,7 +950,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   router.get('/admin/settings', auth.requireUser, async (req, res) => {
     try {
       const email = String(req.user?.email || '').trim().toLowerCase();
-      if (email !== 'jaatshab11223315@gmail.com') {
+      if (!(await isGatewayAdmin(req))) {
         return res.status(403).json({ success: false, error: 'Forbidden' });
       }
 
@@ -970,7 +977,7 @@ export function createUpiGateway({ dataDir, getState, patchState, auth, recordPr
   router.put('/admin/settings', auth.requireUser, async (req, res) => {
     try {
       const email = String(req.user?.email || '').trim().toLowerCase();
-      if (email !== 'jaatshab11223315@gmail.com') {
+      if (!(await isGatewayAdmin(req))) {
         return res.status(403).json({ success: false, error: 'Forbidden' });
       }
 
