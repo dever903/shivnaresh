@@ -205,8 +205,10 @@ function buildSnapshotHead(): { headHtml: string; headHash: string } {
   document.head.querySelectorAll('link[rel="stylesheet"]').forEach((lnk) => {
     const href = lnk.getAttribute('href');
     if (!href) return;
-    // Strip crossorigin/integrity/media="print" so stylesheets load reliably inside sandbox="" opaque origin
-    parts.push(`<link rel="stylesheet" href="${absolutizeUrl(href).replace(/"/g, '&quot;')}">`);
+    const abs = absolutizeUrl(href);
+    // Skip render-blocking Google Fonts CSS so srcDoc renders fast without stalling on external fonts
+    if (/fonts\.googleapis\.com/i.test(abs)) return;
+    parts.push(`<link rel="stylesheet" href="${abs.replace(/"/g, '&quot;')}">`);
   });
   document.head.querySelectorAll('style').forEach((st) => {
     const txt = st.textContent || '';
@@ -287,6 +289,16 @@ function buildSafeDomSnapshot(thumbCache: Map<string, string>): SnapshotPayload 
       dst.setAttribute('referrerpolicy', 'no-referrer');
 
       const rawSrc = src.getAttribute('src') || '';
+      // Lock rendered size on oversized assets (e.g. 2000x2000 logo shown at 22px) so they never expand if CSS swaps
+      if (src.complete && src.naturalWidth > 250 && (rawSrc.includes('pixeljadu-logo') || src.naturalWidth > 600)) {
+        const r = src.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.width < src.naturalWidth * 0.5) {
+          dst.setAttribute(
+            'style',
+            `${dst.getAttribute('style') || ''};width:${Math.round(r.width)}px;height:${Math.round(r.height)}px;max-width:${Math.round(r.width)}px;max-height:${Math.round(r.height)}px;object-fit:contain;`
+          );
+        }
+      }
       if (rawSrc.startsWith('blob:') || (rawSrc.startsWith('data:image/') && rawSrc.length > 48_000)) {
         const cached = thumbCache.get(rawSrc);
         if (cached) {
@@ -431,7 +443,7 @@ function buildSafeDomSnapshot(thumbCache: Map<string, string>): SnapshotPayload 
     }
 
     // Wrap normal flow in relative top/left offset (no transform!) so position:fixed headers/modals stay pinned
-    const html = `<!doctype html><html class="${htmlCls}"${htmlTheme ? ` data-theme="${htmlTheme}"` : ''}${htmlStyle ? ` style="${htmlStyle}"` : ''}><head><meta charset="utf-8">${headHtml}<style>html,body{margin:0;padding:0;pointer-events:none!important;overflow:hidden!important;width:${window.innerWidth}px;height:${window.innerHeight}px;}#__lh_flow{position:relative;top:-${scrollY}px;left:-${scrollX}px;min-height:100%;}</style></head><body class="${bodyCls}"><div id="__lh_flow">${bodyHtml}</div></body></html>`;
+    const html = `<!doctype html><html class="${htmlCls}"${htmlTheme ? ` data-theme="${htmlTheme}"` : ''}${htmlStyle ? ` style="${htmlStyle}"` : ''}><head><meta charset="utf-8">${headHtml}<style>html,body{margin:0;padding:0;pointer-events:none!important;overflow:hidden!important;width:${window.innerWidth}px;height:${window.innerHeight}px;}img,svg{max-width:100%;}#__lh_flow{position:relative;top:-${scrollY}px;left:-${scrollX}px;min-height:100%;}</style></head><body class="${bodyCls}"><div id="__lh_flow">${bodyHtml}</div></body></html>`;
 
     return {
       html,
@@ -575,8 +587,8 @@ export function LiveHelpWidget() {
       }).then(() => {});
 
     const cursorSender = createCoalescedSender(postEvent, CURSOR_INTERVAL_MS);
-    const scrollSender = createCoalescedSender(postEvent, 180);
-    const snapSender = createCoalescedSender(postEvent, 450);
+    const scrollSender = createCoalescedSender(postEvent, 220);
+    const snapSender = createCoalescedSender(postEvent, 800);
 
     let snapScheduled = false;
     const scheduleSnapshot = (force = false) => {
@@ -810,7 +822,7 @@ export function LiveHelpWidget() {
       mutTimer = window.setTimeout(() => {
         mutTimer = null;
         scheduleSnapshot(false);
-      }, 400);
+      }, 700);
     });
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'src', 'aria-selected', 'open', 'data-state', 'hidden'] });
 
@@ -821,7 +833,7 @@ export function LiveHelpWidget() {
     window.addEventListener('change', onInput, true);
     const snapTimer = window.setInterval(() => {
       if (adminConnectedRef.current) scheduleSnapshot(false);
-    }, 2200);
+    }, 4000);
     const ringCleanup = window.setInterval(() => {
       setClickRing((cur) => (cur && Date.now() - cur.at > 2000 ? null : cur));
     }, 500);

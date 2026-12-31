@@ -1834,10 +1834,46 @@ export default function ColorSwapStudio({
   };
 
   const copyToClipboard = (hex: string) => {
-    navigator.clipboard.writeText(hex);
-    setCopiedHex(hex);
-    showToast(`Copied: ${hex}`);
-    setTimeout(() => setCopiedHex(null), 1800);
+    const value = String(hex || '').trim().toUpperCase();
+    if (!value) return;
+    const markCopied = () => {
+      setCopiedHex(value);
+      showToast(`Copied: ${value}`);
+      setTimeout(() => setCopiedHex(null), 1800);
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(value).then(markCopied).catch(() => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = value;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          markCopied();
+        } catch {
+          setError('Could not copy color code. Copy it manually from the input box.');
+        }
+      });
+      return;
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      markCopied();
+    } catch {
+      setError('Could not copy color code. Copy it manually from the input box.');
+    }
   };
 
   return (
@@ -2265,29 +2301,47 @@ export default function ColorSwapStudio({
                         <Pipette className="w-4 h-4" />
                         <span>1. Kis Colour Ko Swap Karna Hai:</span>
                       </label>
-                      <span className="text-[10px] font-mono font-bold text-rose-400">{sourceHex}</span>
+                      <span className="text-[10px] font-mono font-bold tabular-nums text-rose-400">{sourceHex}</span>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
                       <div
-                        className="w-12 h-12 rounded-xl border-2 border-white/50 shadow-inner shrink-0"
+                        className="w-11 h-11 rounded-lg border border-white/30 shadow-inner shrink-0"
                         style={{ backgroundColor: sourceHex }}
                       />
                       <input
                         type="color"
                         value={sourceHex}
                         onChange={(e) => setSourceHex(e.target.value.toUpperCase())}
-                        className="w-12 h-10 rounded-lg cursor-pointer bg-transparent border-0"
+                        className="w-11 h-10 rounded-lg cursor-pointer bg-transparent border-0 shrink-0"
                         title="Pick color"
                       />
                       <input
                         type="text"
                         value={sourceHex}
                         onChange={(e) => setSourceHex(e.target.value.toUpperCase())}
-                        className={`flex-1 px-3 py-2 rounded-xl text-xs font-mono font-bold border ${isLight ? 'border-gray-300 bg-white' : 'border-zinc-800 bg-zinc-900'
+                        className={`flex-1 min-w-0 px-3 py-2 rounded-lg text-xs font-mono font-semibold tabular-nums border ${isLight ? 'border-gray-300 bg-white text-gray-900' : 'border-zinc-700 bg-zinc-900 text-white'
                           }`}
                         placeholder="#B0ABA7"
                       />
+                      <button
+                        type="button"
+                        onClick={() => void handleNativeEyedropper('source')}
+                        title="Pick source color from screen"
+                        aria-label="Pick source color"
+                        className={`h-9 w-9 shrink-0 rounded-lg border flex items-center justify-center transition-colors active:scale-[0.98] cursor-pointer ${isLight ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100' : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'}`}
+                      >
+                        <Pipette className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(sourceHex)}
+                        title={`Copy ${sourceHex}`}
+                        aria-label="Copy source color code"
+                        className={`h-9 w-9 shrink-0 rounded-lg border flex items-center justify-center transition-colors active:scale-[0.98] cursor-pointer ${isLight ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100' : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'}`}
+                      >
+                        {copiedHex === sourceHex.toUpperCase() ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                      </button>
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1">
@@ -2309,29 +2363,47 @@ export default function ColorSwapStudio({
                         <Palette className="w-4 h-4" />
                         <span>2. Kiske Sath Karna Hai (Target Color):</span>
                       </label>
-                      <span className="text-[10px] font-mono font-bold text-emerald-400">{targetHex}</span>
+                      <span className="text-[10px] font-mono font-bold tabular-nums text-emerald-400">{targetHex}</span>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
                       <div
-                        className="w-12 h-12 rounded-xl border-2 border-white/50 shadow-inner shrink-0"
+                        className="w-11 h-11 rounded-lg border border-white/30 shadow-inner shrink-0"
                         style={{ backgroundColor: targetHex }}
                       />
                       <input
                         type="color"
                         value={targetHex}
                         onChange={(e) => setTargetHex(e.target.value.toUpperCase())}
-                        className="w-12 h-10 rounded-lg cursor-pointer bg-transparent border-0"
+                        className="w-11 h-10 rounded-lg cursor-pointer bg-transparent border-0 shrink-0"
                         title="Pick from 16.7M spectrum"
                       />
                       <input
                         type="text"
                         value={targetHex}
                         onChange={(e) => setTargetHex(e.target.value.toUpperCase())}
-                        className={`flex-1 px-3 py-2 rounded-xl text-xs font-mono font-bold border ${isLight ? 'border-gray-300 bg-white' : 'border-zinc-800 bg-zinc-900'
+                        className={`flex-1 min-w-0 px-3 py-2 rounded-lg text-xs font-mono font-semibold tabular-nums border ${isLight ? 'border-gray-300 bg-white text-gray-900' : 'border-zinc-700 bg-zinc-900 text-white'
                           }`}
                         placeholder="#E52B38"
                       />
+                      <button
+                        type="button"
+                        onClick={() => void handleNativeEyedropper('target')}
+                        title="Pick target color from screen"
+                        aria-label="Pick target color"
+                        className={`h-9 w-9 shrink-0 rounded-lg border flex items-center justify-center transition-colors active:scale-[0.98] cursor-pointer ${isLight ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100' : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'}`}
+                      >
+                        <Pipette className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(targetHex)}
+                        title={`Copy ${targetHex}`}
+                        aria-label="Copy target color code"
+                        className={`h-9 w-9 shrink-0 rounded-lg border flex items-center justify-center transition-colors active:scale-[0.98] cursor-pointer ${isLight ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100' : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'}`}
+                      >
+                        {copiedHex === targetHex.toUpperCase() ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                      </button>
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1">
@@ -2347,7 +2419,18 @@ export default function ColorSwapStudio({
                     <span className="text-[11px] font-bold uppercase tracking-wider opacity-75">
                        Quick Brand Athletic Colors:
                     </span>
-                    <span className="text-[10px] font-bold text-[#e5373f]">{getColorName(targetHex)}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold text-[#e5373f]">{getColorName(targetHex)}</span>
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(targetHex)}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-mono font-semibold tabular-nums transition-colors active:scale-[0.98] cursor-pointer ${isLight ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-100' : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'}`}
+                        title="Copy selected color code"
+                      >
+                        {copiedHex === targetHex.toUpperCase() ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        <span>{targetHex}</span>
+                      </button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-6 sm:grid-cols-12 gap-2">
                     {ATHLETIC_SWATCHES.map((swatch) => (

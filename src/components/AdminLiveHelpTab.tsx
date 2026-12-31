@@ -71,6 +71,33 @@ function createMoveSender(sendFn: (payload: Record<string, unknown>) => Promise<
   };
 }
 
+// Always replace stale user stylesheet links with Admin's active same-origin CSS and drop blocking font CSS
+function patchSnapshotStyles(rawHtml: string): string {
+  if (!rawHtml) return '';
+  let out = rawHtml
+    .replace(/<link\b[^>]*fonts\.googleapis\.com[^>]*>/gi, '')
+    .replace(/<link\b[^>]*\/assets\/index-[^"'>\s]+\.css[^>]*>/gi, '');
+
+  const activeLinks: string[] = [];
+  if (typeof document !== 'undefined') {
+    document.head.querySelectorAll('link[rel="stylesheet"]').forEach((lnk) => {
+      const href = lnk.getAttribute('href') || '';
+      if (!href || /fonts\.googleapis\.com/i.test(href)) return;
+      try {
+        const abs = new URL(href, window.location.origin);
+        if (abs.origin === window.location.origin) {
+          activeLinks.push(`<link rel="stylesheet" href="${abs.toString().replace(/"/g, '&quot;')}">`);
+        }
+      } catch { }
+    });
+  }
+  const safeStyle = `${activeLinks.join('')}<style>img,svg{max-width:100%;}img[src*="pixeljadu-logo"]{max-height:64px;width:auto;}</style>`;
+  if (/<head\b[^>]*>/i.test(out)) {
+    return out.replace(/<head\b[^>]*>/i, (m) => `${m}${safeStyle}`);
+  }
+  return `${safeStyle}${out}`;
+}
+
 export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
   const [sessions, setSessions] = useState<LiveSessionSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -148,7 +175,8 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
     setFrontSlot(slot);
   };
 
-  const pushSnapshotHtml = (html: string, at?: number) => {
+  const pushSnapshotHtml = (rawHtml: string, at?: number) => {
+    const html = patchSnapshotStyles(rawHtml);
     if (!html) return;
     if (at) setLastSnapAt(at);
     const hasFront = Boolean(frameDocsRef.current[frontSlotRef.current]);
@@ -162,7 +190,8 @@ export function AdminLiveHelpTab({ isLight }: { isLight: boolean }) {
     if (!hasFront) {
       commitFrame(targetSlot);
     } else {
-      swapTimerRef.current = window.setTimeout(() => commitFrame(targetSlot), 750);
+      // Wait up to 2.5s for CSS & images in hidden back iframe before swapping so unstyled frames never flash
+      swapTimerRef.current = window.setTimeout(() => commitFrame(targetSlot), 2500);
     }
   };
 
